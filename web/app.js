@@ -7479,6 +7479,8 @@ async function loadProjectList(activeId) {
 }
 
 function setActiveProjectInList(id) {
+  const canvasButton = document.getElementById("btn-project-canvas");
+  if (canvasButton) canvasButton.disabled = !id;
   document.querySelectorAll(".lab-project-frame, .lab-tree-edges, .lab-project-nodes").forEach((el) => {
     const active = el.dataset.projectId === id;
     el.classList.toggle("is-active", active);
@@ -13168,6 +13170,20 @@ async function init() {
   if (!hubMode) void initWidgets({ api: KoiApi, skip: false });
   if (!hubMode) {
     initKnowledge();
+  document.getElementById("btn-project-canvas")?.addEventListener("click", async () => {
+    const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+    if (!projectId) {
+      setStatus("Выберите дерево, чтобы открыть холст");
+      return;
+    }
+    const title = state.lab?.projectsById?.[projectId]?.title || state.project?.title || projectId;
+    try {
+      const { openProjectCanvas } = await import("./project-canvas.js");
+      openProjectCanvas(projectId, title);
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  });
     initPaper();
   }
   initTheme();
