@@ -204,7 +204,8 @@ def run_codex_exec(
         cmd[2:2] = ["-m", model]
     # Research tasks need APIs and local preview servers inside the workspace.
     extra = ["-c", "sandbox_workspace_write.network_access=true"] if allow_edits and not externally_sandboxed else []
-    if allow_edits and not externally_sandboxed:
+    host_handles_registry = bool(mcp_args) and os.environ.get('KOI_CODEX_DOCKER_MCP') == '1'
+    if allow_edits and not externally_sandboxed and not host_handles_registry:
         # Desktop state lives outside the code workspace. SQLite also needs
         # permission to create its journal beside the registry.
         run_dir = get_workspace().run_dir

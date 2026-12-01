@@ -20,8 +20,8 @@ def test_frozen_commands_use_server_flags(monkeypatch):
     assert research.tool_commands()['dispatch']==[sys.executable,'--research-runtime']
 
 
-@pytest.mark.parametrize('allow_edits', [False, True])
-def test_desktop_codex_registry_is_writable_only_for_editing_agents(monkeypatch, tmp_path, allow_edits):
+@pytest.mark.parametrize('allow_edits,docker_mcp', [(False, False), (True, False), (True, True)])
+def test_desktop_codex_registry_is_writable_only_for_editing_agents(monkeypatch, tmp_path, allow_edits, docker_mcp):
     from types import SimpleNamespace
     from koi.adapters import agent_backends
     registry = tmp_path / 'Application Support' / '.run'
@@ -33,10 +33,12 @@ def test_desktop_codex_registry_is_writable_only_for_editing_agents(monkeypatch,
         calls.append(command)
         return SimpleNamespace(returncode=0, stdout='ok')
     monkeypatch.setattr(agent_backends.subprocess, 'run', execute)
-    assert agent_backends.run_codex_exec('task', cwd=tmp_path, allow_edits=allow_edits) == 'ok'
+    monkeypatch.setenv('KOI_CODEX_DOCKER_MCP', '1' if docker_mcp else '0')
+    assert agent_backends.run_codex_exec('task', cwd=tmp_path, allow_edits=allow_edits,
+                                         mcp_args=['-c', 'test=true']) == 'ok'
     command = calls[0]
-    assert ('--add-dir' in command) is allow_edits
-    if allow_edits:
+    assert ('--add-dir' in command) is (allow_edits and not docker_mcp)
+    if allow_edits and not docker_mcp:
         assert command[command.index('--add-dir') + 1] == str(registry.resolve())
         assert registry.is_dir()
         assert command[command.index('-s') + 1] == 'workspace-write'
