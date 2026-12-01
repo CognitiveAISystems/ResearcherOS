@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import secrets
+import socketserver
+import threading
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -19,21 +23,70 @@ def command(context):
     return [sys.executable, '-c', code, run_id, parent_id, str(research.PATH)]
 
 
+# Runs with the container's Python. One connection carries one JSON-RPC line,
+# including notifications (which have no response).
+_DOCKER_CLIENT = r"""
+import socket, sys
+port, token = sys.argv[1:]
+for line in sys.stdin.buffer:
+    with socket.create_connection(('host.docker.internal', int(port))) as sock:
+        sock.sendall(token.encode() + b'\n' + line.rstrip(b'\n') + b'\n')
+        with sock.makefile('rb') as stream:
+            sys.stdout.buffer.write(stream.readline())
+            sys.stdout.buffer.flush()
+"""
+
+
+@contextmanager
+def codex_command(context):
+    if os.environ.get('KOI_CODEX_DOCKER_MCP') != '1':
+        yield command(context)
+        return
+    token = secrets.token_hex(32).encode()
+    closed = threading.Event()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(10)
+            if not secrets.compare_digest(self.rfile.readline(66), token + b'\n'):
+                return
+            # Reject oversized or incomplete messages before parsing them.
+            line = self.rfile.readline(16 * 1024 * 1024)
+            if line.endswith(b'\n') and not closed.is_set():
+                response = rpc_response(*context, line)
+                if response is not None:
+                    self.wfile.write(json.dumps(response).encode() + b'\n')
+
+    with socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler) as server:
+        server.daemon_threads = True
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield ['python3', '-c', _DOCKER_CLIENT, str(server.server_address[1]), token.decode()]
+        finally:
+            closed.set()
+            server.shutdown()
+            thread.join()
+
+
 @contextmanager
 def configuration(backend, context):
     """Launch-scoped configuration; never edit the user's agent settings."""
     if context is None:
         yield [], {}
         return
+    if backend == 'codex':
+        with codex_command(context) as cmd:
+            args = []
+            for key, value in {'command': cmd[0], 'args': cmd[1:], 'tool_timeout_sec': 1800,
+                               'default_tools_approval_mode': 'approve'}.items():
+                args += ['-c', f'mcp_servers.researcheros.{key}={json.dumps(value, ensure_ascii=False)}']
+            yield args, {}
+        return
     cmd = command(context)
     server = {'command': cmd[0], 'args': cmd[1:]}
     config = {'mcpServers': {'researcheros': {'type': 'stdio', **server}}}
-    if backend == 'codex':
-        args = []
-        for key, value in {**server, 'tool_timeout_sec': 1800, 'default_tools_approval_mode': 'approve'}.items():
-            args += ['-c', f'mcp_servers.researcheros.{key}={json.dumps(value, ensure_ascii=False)}']
-        yield args, {}
-    elif backend == 'claude':
+    if backend == 'claude':
         yield ['--mcp-config', json.dumps(config)], {'MCP_TOOL_TIMEOUT': '1800000'}
     elif backend == 'cursor':
         with tempfile.TemporaryDirectory(prefix='researcheros-mcp-') as directory:
@@ -45,7 +98,6 @@ def configuration(backend, context):
             (root / 'mcp.json').write_text(json.dumps(config))
             yield ['--plugin-dir', directory, '--approve-mcps'], {}
     elif backend == 'opencode':
-        import os
         config = json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT', '{}'))
         mcp = config.setdefault('mcp', {}).setdefault('servers', {})
         mcp['researcheros'] = {'type': 'local', 'command': cmd, 'codemode': False}
@@ -94,34 +146,40 @@ def main(argv=None):
     run_id, parent_id, registry = (sys.argv[1:] if argv is None else argv)
     research.PATH = Path(registry)
     for line in sys.stdin:
-        request = None
-        try:
-            request = json.loads(line)
-            if not isinstance(request, dict):
-                raise ValueError('Expected a JSON-RPC object')
-            if 'id' not in request:
-                continue
-            method, params = request.get('method'), request.get('params', {})
-            if method == 'initialize':
-                result = {'protocolVersion': params.get('protocolVersion', '2024-11-05'),
-                          'capabilities': {'tools': {}}, 'serverInfo': {'name': 'researcheros', 'version': '1.0.0'}}
-            elif method == 'ping':
-                result = {}
-            elif method == 'tools/list':
-                result = {'tools': TOOLS}
-            elif method == 'tools/call':
-                try:
-                    value = call(run_id, parent_id, params['name'], params.get('arguments', {}))
-                    result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
-                except Exception as exc:
-                    result = {'isError': True, 'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}]}
-            else:
-                raise ValueError('Unsupported method')
-            response = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
-        except (ValueError, KeyError, TypeError) as exc:
-            response = {'jsonrpc': '2.0', 'id': request.get('id') if isinstance(request, dict) else None,
-                        'error': {'code': -32600, 'message': str(exc)}}
-        print(json.dumps(response), flush=True)
+        response = rpc_response(run_id, parent_id, line)
+        if response is not None:
+            print(json.dumps(response), flush=True)
+
+
+def rpc_response(run_id, parent_id, line):
+    request = None
+    try:
+        request = json.loads(line)
+        if not isinstance(request, dict):
+            raise ValueError('Expected a JSON-RPC object')
+        if 'id' not in request:
+            return None
+        method, params = request.get('method'), request.get('params', {})
+        if method == 'initialize':
+            result = {'protocolVersion': params.get('protocolVersion', '2024-11-05'),
+                      'capabilities': {'tools': {}}, 'serverInfo': {'name': 'researcheros', 'version': '1.0.0'}}
+        elif method == 'ping':
+            result = {}
+        elif method == 'tools/list':
+            result = {'tools': TOOLS}
+        elif method == 'tools/call':
+            try:
+                value = call(run_id, parent_id, params['name'], params.get('arguments', {}))
+                result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False)}]}
+            except Exception as exc:
+                result = {'isError': True, 'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}]}
+        else:
+            raise ValueError('Unsupported method')
+        response = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
+    except (ValueError, KeyError, TypeError) as exc:
+        response = {'jsonrpc': '2.0', 'id': request.get('id') if isinstance(request, dict) else None,
+                    'error': {'code': -32600, 'message': str(exc)}}
+    return response
 
 
 if __name__ == '__main__':
