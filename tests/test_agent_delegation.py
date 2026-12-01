@@ -1,5 +1,6 @@
 """Delegation exercises the host, real CLI subprocesses and stdio MCP, without models."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -217,3 +218,74 @@ def test_frozen_mcp_entrypoint_does_not_start_http_server(chat, monkeypatch):
     monkeypatch.setattr(desktop_server, 'DesktopServer', lambda **kw: pytest.fail('Unexpected HTTP server'))
     assert desktop_server.main() == 0
     assert calls == [[*context, str(research.PATH)]]
+
+
+def test_docker_mcp_rejects_unknown_token_and_closes_with_session(chat, monkeypatch):
+    import socket
+
+    _, context, _ = chat
+    monkeypatch.setenv('KOI_CODEX_DOCKER_MCP', '1')
+    with research_mcp.codex_command(context) as cmd:
+        address = ('127.0.0.1', int(cmd[-2]))
+        with socket.create_connection(address, timeout=2) as sock:
+            sock.sendall(b'wrong-token\n')
+            assert sock.recv(1) == b''
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(address, timeout=2)
+
+
+@pytest.mark.skipif(not os.environ.get('KOI_TEST_DOCKER_IMAGE'),
+                    reason='requires Docker Desktop and an image with python3')
+def test_docker_mcp_delegation_and_approval(chat, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from koi.agent_chat import approvals
+
+    item, context, cwd = chat
+    image = os.environ['KOI_TEST_DOCKER_IMAGE']
+    docker = ['docker', 'run', '--rm', '-i', '--entrypoint']
+    project = cwd / 'project'
+    project.mkdir()
+    (project / 'review.txt').write_text('Review from mounted project')
+    # Stand in for model output, while executing the reviewer inside Linux.
+    reviewer = cwd / 'docker-reviewer'
+    reviewer.write_text(f'#!{sys.executable}\n' + '''import os, subprocess, sys
+from pathlib import Path
+assert sys.argv[sys.argv.index('-s') + 1] == 'read-only'
+cwd = os.getcwd()
+result = subprocess.check_output([
+    'docker', 'run', '--rm', '-v', f'{cwd}:{cwd}:ro', '-w', cwd,
+    os.environ['KOI_TEST_DOCKER_IMAGE'], 'cat', 'review.txt',
+], text=True)
+Path(sys.argv[sys.argv.index('-o') + 1]).write_text(result)
+''')
+    reviewer.chmod(0o755)
+    monkeypatch.setenv('KOI_CODEX_BIN', str(reviewer))
+    native = research_mcp.command(context)
+    before = subprocess.run([*docker, native[0], image, *native[1:]], capture_output=True)
+    assert before.returncode != 0 and native[0].encode() in before.stderr
+
+    monkeypatch.setenv('KOI_CODEX_DOCKER_MCP', '1')
+    with research_runtime.broker(item['id']), research_mcp.codex_command(context) as cmd:
+        def invoke(name, arguments):
+            request = {'id': 1, 'jsonrpc': '2.0', 'method': 'tools/call',
+                       'params': {'name': name, 'arguments': arguments}}
+            proc = subprocess.run([*docker, cmd[0], image, *cmd[1:]],
+                                  input=json.dumps(request) + '\n', capture_output=True,
+                                  text=True, check=True, timeout=25)
+            result = json.loads(proc.stdout)['result']
+            assert not result.get('isError'), result
+            return json.loads(result['content'][0]['text'])
+
+        assert invoke('list_agents', {})[0]['id'] == context[1]
+        task = {'backend': 'codex', 'cwd': str(project), 'task': 'LEAF_REVIEW', 'readonly': True}
+        child, = invoke('spawn_agents', {'tasks': [task], 'timeout': 10})
+        assert (child['status'], child['result']) == ('completed', 'Review from mounted project')
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(invoke, 'request_approval', {'title': 'Continue?'})
+            deadline = time.monotonic() + 8
+            while not (snapshot := approvals.snapshot(item['conversation_id'])):
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+            assert approvals.decide(item['conversation_id'], snapshot['permission']['id'], 'approve')
+            assert pending.result(timeout=5)['approved']
