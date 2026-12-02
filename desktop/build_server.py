@@ -28,6 +28,7 @@ def main() -> None:
     python = Path(env_python) if env_python else Path(sys.executable)
     command = [
         str(python), "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
+        "--python-option", "X utf8",
         "--name", "researchos-server", "--distpath", str(root / "dist"),
         "--workpath", str(root / "build" / "pyinstaller"),
         "--specpath", str(root / "build"), "--paths", str(root),
