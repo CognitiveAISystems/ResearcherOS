@@ -602,6 +602,42 @@ def test_chat_sends_only_selected_card_content(tree):
     assert "local_only" not in json.loads(git(remote, "show", ref + "research.json"))
 
 
+def test_selected_card_round_trips_utf8_under_cp1251(tree, monkeypatch):
+    import io
+    import json
+
+    mount, remote = tree
+    seed_card(mount)
+    project = mount.koi_root / 'project.md'
+    method_title = 'Сравнение моделей — α'
+    project.write_text(card_document('running').replace('Memory check', method_title), encoding='utf-8')
+    git(mount.repo_root, 'commit', '-am', 'Unicode method baseline')
+    git(mount.repo_root, 'push', 'origin', 'koi/research')
+    title = 'Исследование α → β'
+    project.write_text(card_document('done').replace('Memory check', method_title)
+                       .replace('Проверить сокращение памяти', title), encoding='utf-8')
+    questions = {'questions': [{'id': 'q-utf8', 'card_id': 'c-memory', 'narrative': 'Результаты — проверены'}]}
+    (mount.koi_root / 'research.json').write_text(json.dumps(questions, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(io, 'text_encoding', lambda encoding, stacklevel=2: encoding or 'cp1251')
+    monkeypatch.setattr(subprocess, '_text_encoding', lambda: 'cp1251')
+
+    chat = notice(mount)
+    row = next(r for r in chat['git_panel']['outgoing'] if r['id'] == 'b/c-memory')
+    assert row['title'] == title
+    assert row['detail'] == questions['questions'][0]['narrative']
+    item = queue.enqueue_question('demo', 'Отправить выбранное', purpose='git_chat',
+                                  conversation_id=chat['id'], git_snapshot=chat['git_snapshot'],
+                                  git_selection=['b/c-memory'])
+    changes.process(item)
+    assert 'Отправлено в Git' in queue.find_item(item['id'])['answer']
+    sent = subprocess.check_output(['git', 'show', 'koi/research:koi-structure/project.md'], cwd=remote).decode('utf-8')
+    assert title in sent and method_title in sent
+    sent_questions = subprocess.check_output(['git', 'show', 'koi/research:koi-structure/research.json'], cwd=remote).decode('utf-8')
+    assert json.loads(sent_questions) == questions
+    message = subprocess.check_output(['git', 'log', '-1', '--format=%s', 'koi/research'], cwd=remote).decode('utf-8')
+    assert title in message
+
+
 def test_hourly_check_notifies_for_incoming_commits(tree):
     mount, remote = tree
     seed_card(mount)
