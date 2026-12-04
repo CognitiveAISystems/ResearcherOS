@@ -21,7 +21,7 @@ from koi.core.models import EdgeType, KanbanBoard, Node, NodeType, Project
 
 _LOCK = threading.RLock()
 SKILL_PATH = Path(__file__).resolve().parents[2] / "agents/skills/koi-project-onboard/SKILL.md"
-TREE_APPROVAL_MESSAGE = "**Пришли ОК, если одобряешь дерево, или правки как поправить.** Можно отредактировать дерево вручную; после правок тоже пришли ОК."
+TREE_APPROVAL_MESSAGE = "Можно отредактировать дерево вручную. **Пришли ОК, если одобряешь дерево, или напиши, что поправить.**"
 PROGRAM_QUESTION = (
     "Отлично, дерево согласовано. Теперь определим общее направление твоих исследований.\n\n"
     "Общее направление объединяет несколько тем исследования. **Пришли короткое обозначение общего направления твоих исследований** — лучше аббревиатуру, максимум два слова. Если направления пока нет, напиши «Общая».\n\n"
@@ -416,10 +416,13 @@ def _apply_reply(state: dict, reply: dict) -> None:
                     raise InterviewError("Пояснение вместе с вопросом должно помещаться в три предложения.")
             else:
                 message = question["text"]
+        text = question["text"].strip("* ")
+        explanation = message.replace(f"**{text}**", "").replace(text, "").strip()
+        message = f"{explanation}\n\n**{text}**" if explanation else f"**{text}**"
     else:
         message = TREE_APPROVAL_MESSAGE
         if state.get("tutorial_required") and not state.get("tutorial_seen"):
-            message = TREE_APPROVAL_MESSAGE + " Наведи на подсвеченный узел, чтобы увидеть «+»; двойной щелчок позволяет редактировать."
+            message = "Наведи на подсвеченный узел, чтобы увидеть «+»; двойной щелчок позволяет редактировать.\n\n" + TREE_APPROVAL_MESSAGE
     state["tree_approved"] = False
     state.update(nodes=nodes, brief=brief, method_status=status, question=question, complete=question is None, phase="complete" if question is None else "structure", changes=str(reply.get("changes", "Нет"))[:2000])
     state["messages"].append({"role": "assistant", "text": message, "tree_text": _tree_text(nodes), "brief": _brief_sections(brief), "question": question, "changes": state["changes"], "question_count": state["question_count"], "confirmation_count": state["confirmation_count"]})
@@ -563,8 +566,8 @@ def _program_dialog(state: dict, answer: str, repo: Path, *, cli_agent: str = "c
             state["program_candidate"] = {"title": title.strip(), "expansion": expansion.strip()}
             display = title.strip() + (f" ({expansion.strip()})" if expansion.strip() else "")
             state["program_confirmation_pending"] = not initial
-            message = (PROGRAM_QUESTION + f"\n\nЯ думаю, может подойти **{display}**. Что думаешь?" if initial
-                       else f"Тогда выбираем **{display}**. Подтверждаешь? Ответь «да», «нет» или пришли правку.")
+            message = (PROGRAM_QUESTION + f"\n\nЯ думаю, может подойти **{display}**.\n\n**Что думаешь?**" if initial
+                       else f"Предлагаю **{display}**. Ответь «да», «нет» или пришли правку.\n\n**Подтверждаешь?**")
     state["messages"].append({"role": "assistant", "text": message})
 
 
