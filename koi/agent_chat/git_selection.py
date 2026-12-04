@@ -25,7 +25,7 @@ def _load(mount, ref, name):
     if ref:
         return _text_at(sync._koi_git_cwd(mount), ref, sync._koi_rel(mount) + "/" + name)
     path = mount.koi_root / name
-    return path.read_text() if path.is_file() and not path.is_symlink() else ""
+    return path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else ""
 
 
 def _json(text):

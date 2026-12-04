@@ -63,3 +63,42 @@ def test_codex_exec_round_trips_unicode_prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, 'run', echo_prompt)
     prompt = 'Compare method A → method B.'
     assert agent_backends.run_codex_exec(prompt, cwd=tmp_path) == prompt
+
+
+@pytest.mark.parametrize('text_stream', [False, True])
+def test_dispatch_stdin_preserves_unicode_agent_role(monkeypatch, tmp_path, capsys, text_stream):
+    import io
+    import json
+
+    monkeypatch.setattr(research, 'PATH', tmp_path / 'runs.sqlite3')
+    run_id = research.create_run('chat-utf8', 'aq-utf8', 'demo', 'Проверить метод')
+    task = {'role': 'Критик методики — α → β', 'task': 'Проверить расчёты', 'backend': 'codex'}
+    payload = {'run_id': run_id, 'tasks': [task]}
+    text = json.dumps(payload, ensure_ascii=False)
+    stream = io.StringIO(text) if text_stream else io.TextIOWrapper(io.BytesIO(text.encode('utf-8')), encoding='cp1251')
+    monkeypatch.setattr(sys, 'stdin', stream)
+
+    def dispatch(run_id, tasks, **kwargs):
+        agent_id = research.register(run_id, tasks[0]['role'], tasks[0]['task'], tasks[0]['backend'])
+        with research._db() as db:
+            role = db.execute('SELECT role FROM participants WHERE id=?', (agent_id,)).fetchone()['role']
+        return [{'role': role}]
+
+    monkeypatch.setattr(research_runtime, 'dispatch', dispatch)
+    research_runtime.main()
+    assert json.loads(capsys.readouterr().out) == [{'role': task['role']}]
+
+
+@pytest.mark.parametrize('text_stream', [False, True])
+def test_research_tools_stdin_preserves_unicode_arguments(monkeypatch, capsys, text_stream):
+    import io
+    import json
+
+    args = {'title': 'Исследование α → β', 'content': 'Результаты проверки'}
+    payload = {'run_id': 'run-utf8', 'operation': 'view', 'args': args}
+    text = json.dumps(payload, ensure_ascii=False)
+    stream = io.StringIO(text) if text_stream else io.TextIOWrapper(io.BytesIO(text.encode('utf-8')), encoding='cp1251')
+    monkeypatch.setattr(sys, 'stdin', stream)
+    monkeypatch.setattr(research_tools, 'request', lambda run, operation, arguments: arguments)
+    research_tools.main()
+    assert json.loads(capsys.readouterr().out) == args

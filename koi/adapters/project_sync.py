@@ -41,6 +41,7 @@ def _run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
             cwd=cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=GIT_COMMAND_TIMEOUT_SEC,
             env=env,
         )

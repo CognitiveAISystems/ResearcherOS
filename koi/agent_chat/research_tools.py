@@ -323,7 +323,8 @@ def request(run_id, operation, args, *, timeout=60):
 
 
 def main():
-    payload = json.load(sys.stdin)
+    # Bypass the locale-dependent stdin wrapper when reading JSON bytes.
+    payload = json.load(getattr(sys.stdin, 'buffer', sys.stdin))
     try:
         result = request(payload["run_id"], payload["operation"], payload.get("args", {}))
     except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
