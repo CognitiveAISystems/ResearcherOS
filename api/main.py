@@ -46,11 +46,13 @@ for router in (
 @app.on_event("startup")
 def _startup() -> None:
     from koi.adapters.project_discovery_watch import start_project_discovery_watch
+    from koi.adapters.project_install import repair_installed_research_links
     from koi.adapters.settings_store import load_env_file
     from koi.agent_chat.interrupt import interrupt_open_turns
 
     load_env_file()
     interrupt_open_turns()
+    repair_installed_research_links()
     start_project_discovery_watch()
     from koi.agent_chat.git_changes import start as start_git_changes
 
