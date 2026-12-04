@@ -9,6 +9,7 @@ ResearcherOS связывает дерево исследования, эксп�
 <p align="center">
   <a href="#возможности">Возможности</a> ·
   <a href="#установка">Установка</a> ·
+  <a href="skills-instalation.md">Навыки для агентов</a> ·
   <a href="#starterkit">StarterKit</a> ·
   <a href="#новости-проекта">Новости</a>
 </p>
