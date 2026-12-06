@@ -1,9 +1,19 @@
+import { openGlossary } from "./glossary.js";
+import { projectTreeNodes } from "./tree-projection.js";
+import { EDGE_LABELS, edgeCaption, edgeLabelHeight, treeEdgeDefs, appendTreeEdge } from "./tree-edges.js";
 import { ChatConversations } from "./chat-conversations.js";
 import { ResearchChatNavigation } from "./research-chat-navigation.js";
 import { initAppVariant, usesChatNavigation, preserveVariantDrafts, restoreVariantDrafts } from "./app-variant.js";
+import { createTreeOverview } from "./tree-overview.js";
+import { createCanvasNavigation } from "./canvas-navigation.js";
+import { createTreeStructure } from "./tree-structure.js";
+import { openTreeWizard } from "./tree-wizard.js";
+import { subgraphView } from "./subgraph-view.js";
+import { researchGrid, gridNeighbor, inferGridMode, fullyVisibleTree } from "./research-grid.js";
 import { attachReportChatResize, attachMainChatResize } from "./report-chat-resize.js";
 import { createPaperEditPanel } from "./paper-edit-tasks.js";
 import { attachSkillMenu, reportChatCommand } from "./chat-skills.js";
+import { confirmResearchScope, isResearchStart } from "./research-scope.js";
 import { ReportEditor, EMPTY_REPORT, applySetup, setupWouldShrink } from "./report-editor.js";
 import {
   bindCardLiveModal,
@@ -19,7 +29,7 @@ import {
   mergeComputeCost,
 } from "./compute-cost.js";
 import { KoiApi } from "./api.js?v=20261021paper-edits";
-import { openNewProjectWizard } from "./desktop-onboarding.js";
+import { openNewProjectWizard, openLocalTreeInterview } from "./desktop-onboarding.js";
 import { createPaperCollabClient, localUserName } from "./paper-collab.js?v=20260829d";
 import {
   refreshInlineLoaderHints,
@@ -48,7 +58,6 @@ import {
   formatAddChildContextHint,
   formatAddChildFormatHint,
   formatAddParentIntro,
-  mountAddNodeButton,
   mountNodeTypeHelp,
 } from "./node-tree-help.js";
 
@@ -207,17 +216,21 @@ const VERDICT_BADGES = {
 };
 
 const TYPE_LABELS = {
+  topic: "Тема",
+  direction: "Направление",
+  program: "Инженерное решение",
   problem: "Проблема",
   cause: "Причина",
   cause_evidence: "Доказательство",
   remediation: "Гипотеза",
+  sub: "Сабграф",
   method: "Метод",
   experiment: "Эксперимент",
 };
 
 const LAYOUT = {
-  vGap: 44,
-  hGap: 32,
+  vGap: 88,
+  hGap: 44,
   edgeCurve: 12,
   pad: 48,
   topPad: 52,
@@ -228,26 +241,12 @@ const LAYOUT = {
 const KANBAN_BELOW_H = 34;
 const KANBAN_BELOW_W = 88;
 
-const TYPE_ORDER = {
-  problem: 0,
-  cause: 1,
-  cause_evidence: 2,
-  remediation: 3,
-  method: 4,
-  experiment: 5,
-};
-
 const PROBLEM_MIN_W = 200;
 const PROBLEM_MAX_W = 300;
 const PROBLEM_MIN_H = 72;
 const EXP_SIZE = 48;
 function canShowAddButton(node) {
-  return (
-    node.node_type === "problem" ||
-    node.node_type === "cause" ||
-    node.node_type === "cause_evidence" ||
-    node.node_type === "remediation"
-  );
+  return allowedChildTypes(node.node_type).length > 0;
 }
 
 function shouldShowAddSlot(node) {
@@ -262,7 +261,7 @@ const TEXT_METRICS = {
   padY: 9,
   labelH: 13,
   lineH: 12.5,
-  titleFont: "600 10.5px Outfit, system-ui, sans-serif",
+  titleFont: "400 14px Inter, system-ui, sans-serif",
   labelFont: "700 8px Outfit, system-ui, sans-serif",
 };
 
@@ -278,8 +277,6 @@ const HYPOTHESIS_METRICS = {
   round: "4px",
 };
 
-const RQ_BADGE_HOLD_MS = 2500;
-const RQ_BADGE_FADE_MS = 5_000;
 const RQ_IMPORTANCE_FILTER_KEY = "koi-rq-importance-min";
 const RQ_IMPORTANCE_FILTER_OPTIONS = [
   { min: 1, label: "Все", title: "Показать все выводы" },
@@ -315,8 +312,15 @@ let state = {
 };
 
 let labCamera = null;
+let autoViewMode = false;
+const nodeSelection = { projectId: null, ids: new Set() };
+const subgraphState = { projectId: null, stack: [] };
+let nodeDrag = null;
+let suppressNodeClick = false;
+let spacePanning = false;
 /** @type {string | null} projectId:nodeId pinned by fly-to-method */
 let labWorldLayoutFull = null;
+let labLastRenderedLayout = null;
 /** @type {Map<string, Record<string, string>>} */
 const runningAuthorsByProject = new Map();
 let labWorldLayout = null;
@@ -343,9 +347,18 @@ function wrapTitleLines(title, maxInnerW) {
     const test = line ? `${line} ${word}` : word;
     if (ctx.measureText(test).width > maxInnerW && line) {
       lines.push(line);
-      line = word;
+      line = "";
+    }
+    if (ctx.measureText(word).width > maxInnerW) {
+      for (const char of word) {
+        if (line && ctx.measureText(line + char).width > maxInnerW) {
+          lines.push(line);
+          line = "";
+        }
+        line += char;
+      }
     } else {
-      line = test;
+      line = line ? `${line} ${word}` : word;
     }
   }
   if (line) lines.push(line);
@@ -357,43 +370,13 @@ function computeNodeSize(node) {
     return { w: EXP_SIZE, h: EXP_SIZE, round: "50%" };
   }
 
-  const isHypothesis =
-    node.node_type === "remediation" || node.node_type === "method";
-  const m = isHypothesis ? HYPOTHESIS_METRICS : TEXT_METRICS;
-  const label = TYPE_LABELS[node.node_type] || "";
-  const maxInnerW = m.maxW - m.padX * 2;
-  const lines = wrapTitleLines(displayTitle(node), maxInnerW);
-  const ctx = measureCtx();
-  ctx.font = TEXT_METRICS.labelFont;
-  const labelW = ctx.measureText(label).width;
-  ctx.font = TEXT_METRICS.titleFont;
-  const textW = Math.max(labelW, ...lines.map((l) => ctx.measureText(l).width), 0);
-
-  const w = Math.ceil(Math.min(m.maxW, Math.max(m.minW, textW + m.padX * 2)));
-  let h = m.padY * 2 + m.labelH + lines.length * m.lineH;
-  h = Math.ceil(Math.min(m.maxH, Math.max(isHypothesis ? 44 : 50, h)));
-
-  if (node.node_type === "problem") {
-    const pw = Math.ceil(
-      Math.min(PROBLEM_MAX_W, Math.max(PROBLEM_MIN_W, textW + m.padX * 2 + 8))
-    );
-    const ph = Math.ceil(
-      Math.max(PROBLEM_MIN_H, h + 24)
-    );
-    return { w: pw, h: ph, round: "50%", shape: "oval", lines };
-  }
-
-  return {
-    w,
-    h,
-    round: isHypothesis ? HYPOTHESIS_METRICS.round : "12px",
-    lines,
-  };
+  const lines = wrapTitleLines(displayTitle(node), 246);
+  return { w: 300, h: Math.max(84, 30 + lines.length * 22), round: "10px", lines };
 }
 
 function buildSizeCache() {
   const sizes = {};
-  for (const n of state.project.nodes) {
+  for (const n of projectTreeNodes(state.project.nodes)) {
     sizes[n.id] = computeNodeSize(n);
   }
   state.nodeSizes = sizes;
@@ -506,49 +489,6 @@ function researchQuestionNarrative(q) {
   return (q.answer || "").trim();
 }
 
-const rqBadgeTimers = new WeakMap();
-
-function clearRqBadgeTimers(wrap) {
-  const t = rqBadgeTimers.get(wrap);
-  if (!t) return;
-  if (t.hold) clearTimeout(t.hold);
-  if (t.fadeEnd) clearTimeout(t.fadeEnd);
-  rqBadgeTimers.delete(wrap);
-}
-
-function showResearchQuestionBadge(wrap, qBtn) {
-  clearRqBadgeTimers(wrap);
-  qBtn.classList.remove("is-fading", "is-hidden");
-  void qBtn.offsetWidth;
-  qBtn.classList.add("is-visible");
-}
-
-function scheduleResearchQuestionBadgeFade(wrap, qBtn) {
-  clearRqBadgeTimers(wrap);
-  const hold = setTimeout(() => {
-    qBtn.classList.remove("is-visible");
-    void qBtn.offsetWidth;
-    qBtn.classList.add("is-fading");
-    const fadeEnd = setTimeout(() => {
-      qBtn.classList.remove("is-fading");
-      qBtn.classList.add("is-hidden");
-      rqBadgeTimers.delete(wrap);
-    }, RQ_BADGE_FADE_MS);
-    rqBadgeTimers.set(wrap, { fadeEnd });
-  }, RQ_BADGE_HOLD_MS);
-  rqBadgeTimers.set(wrap, { hold });
-}
-
-function wireResearchQuestionBadge(wrap, qBtn) {
-  qBtn.classList.add("is-hidden");
-  wrap.addEventListener("mouseenter", () => showResearchQuestionBadge(wrap, qBtn));
-  wrap.addEventListener("mouseleave", () =>
-    scheduleResearchQuestionBadgeFade(wrap, qBtn)
-  );
-  qBtn.addEventListener("focus", () => showResearchQuestionBadge(wrap, qBtn));
-  qBtn.addEventListener("blur", () => scheduleResearchQuestionBadgeFade(wrap, qBtn));
-}
-
 function methodRegionKey(projectId, nodeId) {
   return `${projectId}:${nodeId}`;
 }
@@ -653,7 +593,8 @@ function syncKanbanProgressBar(el, s) {
 
 function activityContextForProject(project) {
   const pid = project?.id;
-  const authors = pid ? runningAuthorsByProject.get(pid) || {} : {};
+  const people = pid ? runningAuthorsByProject.get(pid) || {} : {};
+  const authors = Object.fromEntries(Object.entries(people).map(([id, names]) => [id, names.join(", ")]));
   const hubOwner = window.__HUB__?.meta?.owner_login || "";
   return {
     projectTitle: project?.title || pid || "",
@@ -733,7 +674,10 @@ async function ensureRunningAuthors(projectId, { force = false } = {}) {
     } else {
       const data = await KoiApi.getKanbanRunningActivity(projectId);
       authors = Object.fromEntries(
-        (data.items || []).map((item) => [item.card_id, item.author || "коллега"])
+        (data.items || []).map((item) => [
+          item.card_id,
+          Array.isArray(item.authors) ? item.authors : (item.author ? [item.author] : []),
+        ])
       );
     }
     runningAuthorsByProject.set(projectId, authors);
@@ -758,7 +702,6 @@ function applyRunningCardAuthorTitles(root, projectId) {
     state.lab?.projectsById?.[projectId] ||
     (state.project?.id === projectId ? state.project : null);
   if (!project) return;
-  const fallbackAuthor = window.__HUB__?.meta?.owner_login || "";
 
   const cardsById = new Map();
   for (const board of Object.values(project.boards || {})) {
@@ -770,7 +713,7 @@ function applyRunningCardAuthorTitles(root, projectId) {
     const cardId = el.dataset.cardId;
     const card = cardsById.get(cardId);
     if (!card || card.column_id !== "running") return;
-    const author = authors[cardId] || fallbackAuthor;
+    const author = (authors[cardId] || []).join(", ");
     if (!author) return;
     let task = card.title;
     const body = String(card.description || "").replace(/\\n/g, "\n");
@@ -826,12 +769,9 @@ function authorMapsForProject(project) {
   return maps;
 }
 
-function resolveRunningAuthor(project, cardId) {
-  for (const map of authorMapsForProject(project)) {
-    const who = String(map[cardId] || "").trim();
-    if (who) return who;
-  }
-  return String(window.__HUB__?.meta?.owner_login || "").trim();
+function resolveRunningAuthors(project, cardId) {
+  const authors = authorMapsForProject(project).flatMap((map) => map[cardId] || []);
+  return [...new Map(authors.filter(Boolean).map((name) => [name.toLowerCase(), name])).values()];
 }
 
 /**
@@ -849,10 +789,12 @@ function runningWorkersUnderNode(project, nodeId) {
     const board = getBoardForNode(project, node);
     for (const card of board?.cards || []) {
       if (card.column_id !== "running") continue;
-      const login = resolveRunningAuthor(project, card.id) || "коллега";
+      const authors = resolveRunningAuthors(project, card.id);
       const task = String(card.title || card.id).trim();
-      if (!byAuthor.has(login)) byAuthor.set(login, []);
-      if (task) byAuthor.get(login).push(task);
+      for (const login of authors.length ? authors : [""]) {
+        if (!byAuthor.has(login)) byAuthor.set(login, []);
+        if (task && !byAuthor.get(login).includes(task)) byAuthor.get(login).push(task);
+      }
     }
   }
 
@@ -867,8 +809,10 @@ function runningWorkersForCard(project, cardId) {
     if (card) break;
   }
   if (!card || card.column_id !== "running") return [];
-  const login = resolveRunningAuthor(project, cardId) || "коллега";
-  return [{ login, tasks: [String(card.title || cardId).trim()].filter(Boolean) }];
+  const authors = resolveRunningAuthors(project, cardId);
+  return (authors.length ? authors : [""]).map((login) => ({
+    login, tasks: [String(card.title || cardId).trim()].filter(Boolean),
+  }));
 }
 
 function ensureNodeWorkersPanel() {
@@ -891,21 +835,35 @@ function ensureNodeWorkersPanel() {
 function positionNodeWorkersPanel(anchor) {
   const panel = ensureNodeWorkersPanel();
   if (!anchor) return;
-  const rect = anchor.getBoundingClientRect();
-  const margin = 12;
-  const panelRect = panel.getBoundingClientRect();
-  let left = rect.right + margin;
-  let top = rect.top;
-  if (left + panelRect.width > window.innerWidth - margin) {
-    left = rect.left - panelRect.width - margin;
-  }
-  if (left < margin) left = margin;
-  if (top + panelRect.height > window.innerHeight - margin) {
-    top = Math.max(margin, window.innerHeight - panelRect.height - margin);
-  }
-  if (top < margin) top = margin;
-  panel.style.left = `${left}px`;
-  panel.style.top = `${top}px`;
+  const node = anchor.querySelector(".map-node") || anchor;
+  const rect = node.getBoundingClientRect();
+  const viewport = anchor.closest(".mindmap-viewport")?.getBoundingClientRect();
+  const bounds = {
+    left: Math.max(8, (viewport?.left || 0) + 8),
+    top: Math.max(8, (viewport?.top || 0) + 8),
+    right: Math.min(innerWidth, viewport?.right ?? innerWidth) - 8,
+    bottom: Math.min(innerHeight, viewport?.bottom ?? innerHeight) - 8,
+  };
+  panel.style.width = `${Math.min(240, bounds.right - bounds.left)}px`;
+  panel.style.maxHeight = `${Math.min(240, Math.max(80, (bounds.bottom - bounds.top) / 3))}px`;
+  const { width, height } = panel.getBoundingClientRect();
+  const obstacles = [...document.querySelectorAll(".map-node, .mindmap-view-chrome")]
+    .map(el => ({ rect: el.getBoundingClientRect(), weight: el === node ? 20 : 1 }))
+    .filter(({rect: r}) => r.right > bounds.left && r.left < bounds.right && r.bottom > bounds.top && r.top < bounds.bottom);
+  const candidates = [
+    [rect.right + 10, rect.top], [rect.left - width - 10, rect.top],
+    [rect.left, rect.bottom + 10], [rect.left, rect.top - height - 10],
+  ].map(([x, y]) => {
+    const left = Math.max(bounds.left, Math.min(x, bounds.right - width));
+    const top = Math.max(bounds.top, Math.min(y, bounds.bottom - height));
+    const score = obstacles.reduce((sum, {rect: r, weight}) => sum + weight *
+      Math.max(0, Math.min(left + width, r.right) - Math.max(left, r.left)) *
+      Math.max(0, Math.min(top + height, r.bottom) - Math.max(top, r.top)), 0);
+    return { left, top, score };
+  });
+  const best = candidates.reduce((a, b) => a.score <= b.score ? a : b);
+  panel.style.left = `${best.left}px`;
+  panel.style.top = `${best.top}px`;
 }
 
 function githubAvatarUrl(login) {
@@ -937,7 +895,7 @@ function renderNodeWorkersPanel(workers, _scopeLabel) {
     `<ul class="node-workers-panel__list" role="list">` +
     workers
       .map((w) => {
-        const login = String(w.login || "коллега").trim() || "коллега";
+        const login = String(w.login || "").trim().replace(/^@/, "");
         const avatar = resolveWorkerAvatar(login);
         const initials = escapeHtml(workerInitials(login));
         const avatarHtml = avatar
@@ -946,7 +904,7 @@ function renderNodeWorkersPanel(workers, _scopeLabel) {
         return (
           `<li class="node-workers-panel__item">` +
           avatarHtml +
-          `<span class="node-workers-panel__nick">@${escapeHtml(login)}</span>` +
+          `<span class="node-workers-panel__nick">${login ? `@${escapeHtml(login)}` : "Автор не указан"}</span>` +
           `</li>`
         );
       })
@@ -1016,6 +974,10 @@ function wireNodeWorkersHover(wrap, project, node) {
 
   const show = () => {
     const reveal = () => {
+      if (document.querySelector(".node-action-menu:popover-open") || wrap.querySelector(".node-actions:hover")) {
+        hideNodeWorkersPanel(true);
+        return;
+      }
       const workers = runningWorkersUnderNode(project, node.id);
       if (!workers.length) {
         hideNodeWorkersPanel(true);
@@ -1082,7 +1044,7 @@ function rebuildLabWorldLayoutFull() {
     return null;
   }
   labWorldLayoutFull = layoutLaboratory(
-    filterGroupedHiddenTrees(state.lab.grouped),
+    filterGroupedHiddenTrees(state.lab.grouped, { includeHidden: true }),
     state.lab.projectsById
   );
   return labWorldLayoutFull;
@@ -1095,19 +1057,10 @@ function runningActivityProjectIds() {
   if (mode === "chief") return null;
 
   if (mode === "teamlead") {
-    const programId = findProgramIdForProject(grouped, state.project?.id) ?? "";
-    const ids = new Set();
-    for (const g of grouped.groups || []) {
-      if (g.id !== programId) continue;
-      for (const c of g.composites || []) ids.add(compositeVirtualId(c.id));
-      for (const p of g.projects || []) {
-        if (!state.lab?.hiddenMemberIds?.has(p.id)) ids.add(p.id);
-      }
-    }
-    if (programId === "") {
-      for (const p of grouped.ungrouped || []) ids.add(p.id);
-    }
-    return ids;
+    const active = labWorldLayoutFull?.projectRegions[state.project?.id];
+    return new Set(Object.values(labWorldLayoutFull?.projectRegions || {})
+      .filter(region => region.row === active?.row && !offMapTreeIds().has(region.projectId))
+      .map(region => region.projectId));
   }
 
   const pid = state.project?.id;
@@ -1187,11 +1140,12 @@ function syncLabActivityOverlay() {
   syncMethodActivityZoomMode(viewport, labCamera, showOverlay);
   if (showOverlay && overlayRebuilt && !isHubMode()) {
     const layer = document.getElementById("method-activity-overlay");
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
       const project = state.lab.projectsById[item.projectId];
-      if (!project || !layer) continue;
+      const pin = layer?.children[index];
+      if (!project || !pin) continue;
       const board = getBoardForNode(project, item.node);
-      bindMethodLiveInspect(layer, item.node, board, project);
+      bindMethodLiveInspect(pin, item.node, board, project);
     }
   }
 }
@@ -1669,10 +1623,6 @@ function isVisualNode(node) {
 function buildTree(nodes, parentId = null) {
   return nodes
     .filter((n) => n.parent_id === parentId && isVisualNode(n))
-    .sort(
-      (a, b) =>
-        (TYPE_ORDER[a.node_type] ?? 9) - (TYPE_ORDER[b.node_type] ?? 9)
-    )
     .map((n) => ({ ...n, children: buildTree(nodes, n.id) }));
 }
 
@@ -1691,17 +1641,19 @@ function halfH(node) {
 /** Y center for each tree level (top → bottom). */
 function buildDepthY(root) {
   const maxH = {};
+  const edgeGaps = {};
   function walk(n, d) {
     maxH[d] = Math.max(maxH[d] || 0, halfH(n));
+    edgeGaps[d] = Math.max(edgeGaps[d] || 0, edgeLabelHeight(n));
     (n.children || []).forEach((c) => walk(c, d + 1));
   }
-  walk(root, 0);
+  for (const tree of Array.isArray(root) ? root : [root]) walk(tree, 0);
   const maxDepth = Math.max(0, ...Object.keys(maxH).map(Number));
   const y = {};
   let cur = LAYOUT.topPad + (maxH[0] || 0);
   y[0] = cur;
   for (let d = 1; d <= maxDepth; d++) {
-    cur += maxH[d - 1] + LAYOUT.vGap + maxH[d];
+    cur += maxH[d - 1] + LAYOUT.vGap + (edgeGaps[d] || 0) + maxH[d];
     y[d] = cur;
   }
   return y;
@@ -1711,7 +1663,7 @@ function subtreeWidth(node) {
   const kids = node.children || [];
   const childrenWidth = kids.reduce((width, child) => width + subtreeWidth(child), 0)
     + Math.max(0, kids.length - 1) * LAYOUT.hGap;
-  return Math.max(nodeSize(node).w, childrenWidth);
+  return Math.max(nodeSize(node).w, edgeCaption(node) ? 200 : 0, childrenWidth);
 }
 
 /** Only research nodes participate in layout; editing controls stay attached. */
@@ -1743,7 +1695,7 @@ function collectDescendants(nodeId, nodes) {
 }
 
 function shiftSubtree(nodeId, dx, dy, positions) {
-  for (const id of collectDescendants(nodeId, state.project.nodes)) {
+  for (const id of collectDescendants(nodeId, projectTreeNodes(state.project.nodes))) {
     if (positions[id]) {
       positions[id].x += dx;
       positions[id].y += dy;
@@ -1753,9 +1705,9 @@ function shiftSubtree(nodeId, dx, dy, positions) {
 
 /** Children always below parent with a vertical gap. */
 function enforceVerticalOrder(positions) {
-  for (const n of state.project.nodes) {
+  for (const { node: n } of Object.values(positions)) {
     if (!n.parent_id || !isVisualNode(n)) continue;
-    const parent = state.project.nodes.find((p) => p.id === n.parent_id);
+    const parent = positions[n.parent_id]?.node;
     const pPos = positions[n.parent_id];
     const cPos = positions[n.id];
     if (!parent || !pPos || !cPos) continue;
@@ -1795,8 +1747,9 @@ function bboxesOverlap(a, b, margin = 14) {
 }
 
 function isParentChild(idA, idB) {
-  const a = state.project.nodes.find((n) => n.id === idA);
-  const b = state.project.nodes.find((n) => n.id === idB);
+  const nodes = projectTreeNodes(state.project.nodes);
+  const a = nodes.find((n) => n.id === idA);
+  const b = nodes.find((n) => n.id === idB);
   if (!a || !b) return false;
   return a.parent_id === idB || b.parent_id === idA;
 }
@@ -1837,8 +1790,9 @@ function scaleTreeToFit(positions, width, height) {
     maxY = -Infinity;
   for (const p of Object.values(positions)) {
     const b = bboxFromPos(p, p.node);
-    minX = Math.min(minX, b.left);
-    maxX = Math.max(maxX, b.right);
+    const labelHalfWidth = edgeCaption(p.node) ? 100 : 0;
+    minX = Math.min(minX, b.left, p.x - labelHalfWidth);
+    maxX = Math.max(maxX, b.right, p.x + labelHalfWidth);
     minY = Math.min(minY, b.top);
     maxY = Math.max(maxY, b.bottom);
   }
@@ -1885,59 +1839,29 @@ function boundaryPoint(fromX, fromY, toX, toY, size) {
 }
 
 function renderEdges(svg, positions, width, height) {
+  svg.removeAttribute("aria-hidden");
+  svg.setAttribute("aria-label", "Связи дерева");
   svg.setAttribute("width", String(width));
   svg.setAttribute("height", String(height));
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-  svg.innerHTML = `
-    <defs>
-      <linearGradient id="edge-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stop-color="#ff6bcb"/>
-        <stop offset="50%" stop-color="#7b5cff"/>
-        <stop offset="100%" stop-color="#3de8ff"/>
-      </linearGradient>
-      <filter id="edge-glow" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="2" result="blur"/>
-        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="#3de8ff"/>
-      </marker>
-    </defs>`;
-
-  const drawEdge = (from, to, fs, ts) => {
+  svg.innerHTML = treeEdgeDefs("focus-edge");
+  const drawEdge = (from, to, fs, ts, node) => {
     if (!from || !to) return;
-    const start = boundaryPoint(from.x, from.y, to.x, to.y, fs);
-    const end = boundaryPoint(to.x, to.y, from.x, from.y, ts);
-    const x1 = start.x;
-    const y1 = start.y;
-    const x2 = end.x;
-    const y2 = end.y;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const dist = Math.hypot(dx, dy) || 1;
-    const ux = dx / dist;
-    const curve = Math.min(LAYOUT.edgeCurve, dist * 0.08);
-    const mx = (x1 + x2) / 2 + (Math.abs(ux) > 0.5 ? curve * Math.sign(dx || 1) : 0);
-    const my = (y1 + y2) / 2;
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`);
-    path.setAttribute("class", "edge");
-    path.setAttribute("stroke", "url(#edge-grad)");
-    path.setAttribute("filter", "url(#edge-glow)");
-    path.setAttribute("marker-end", "url(#arrow)");
-    svg.appendChild(path);
+    appendTreeEdge(svg, {x: from.x, y: from.y + fs.h / 2 + kanbanBelowExtra(from.node)},
+      {x: to.x, y: to.y - ts.h / 2}, node, "focus-edge", openEdgeEditor);
   };
 
-  state.project.nodes.forEach((n) => {
+  Object.values(positions).forEach(({ node: n }) => {
     if (!n.parent_id || !isVisualNode(n)) return;
-    const parent = state.project.nodes.find((x) => x.id === n.parent_id);
+    const parent = positions[n.parent_id]?.node;
     if (!parent || !isVisualNode(parent)) return;
     drawEdge(
       positions[n.parent_id],
       positions[n.id],
       nodeSize(parent),
-      nodeSize(n)
+      nodeSize(n),
+      n
     );
   });
 
@@ -1977,8 +1901,9 @@ function positionsBBox(positions) {
   let maxY = -Infinity;
   for (const p of Object.values(positions)) {
     const b = bboxFromPos(p, p.node);
-    minX = Math.min(minX, b.left);
-    maxX = Math.max(maxX, b.right);
+    const labelHalfWidth = edgeCaption(p.node) ? 100 : 0;
+    minX = Math.min(minX, b.left, p.x - labelHalfWidth);
+    maxX = Math.max(maxX, b.right, p.x + labelHalfWidth);
     minY = Math.min(minY, b.top);
     maxY = Math.max(maxY, b.bottom);
   }
@@ -1991,16 +1916,22 @@ function positionsBBox(positions) {
 function computeProjectLayout(project) {
   return withProject(project, () => {
     buildSizeCache();
-    const trees = buildTree(project.nodes);
-    const root = trees[0];
-    if (!root) return null;
-    const yByDepth = buildDepthY(root);
+    const trees = buildTree(projectTreeNodes(project.nodes));
+    if (!trees.length) return null;
+    const yByDepth = buildDepthY(trees);
     const positions = {};
-    layoutTopDown(root, 0, 0, yByDepth, positions);
+    let cursor = 0;
+    for (const root of trees) cursor = layoutTopDown(root, 0, cursor, yByDepth, positions) + LAYOUT.hGap;
     enforceVerticalOrder(positions);
     resolveOverlaps(positions);
     enforceVerticalOrder(positions);
     resolveOverlaps(positions);
+    const savedPositions = state.lab?.treeLayouts?.get(project.id)?.positions || {};
+    for (const [id, offset] of Object.entries(savedPositions)) {
+      if (!positions[id] || !Number.isFinite(offset?.x) || !Number.isFinite(offset?.y)) continue;
+      positions[id].x += offset.x;
+      positions[id].y += offset.y;
+    }
     return {
       positions,
       bbox: positionsBBox(positions),
@@ -2146,7 +2077,7 @@ function filterGroupedForView(grouped) {
 }
 
 function getFilteredGrouped() {
-  return filterGroupedForView(state.lab?.grouped);
+  return filterGroupedHiddenTrees(state.lab?.grouped);
 }
 
 function projectIdsInGrouped(grouped) {
@@ -2167,32 +2098,63 @@ function layoutLaboratory(grouped, projectsById) {
   const programs = [];
   const placements = [];
   const projectRegions = {};
-  let y = LAYOUT.topPad;
-  let maxX = LAYOUT.pad;
   const hiddenMemberIds = hiddenCompositeMemberIds(grouped);
 
-  const groups = [...(grouped.groups || [])];
-  if (grouped.ungrouped?.length) {
-    groups.push({
-      id: "",
-      title: grouped.groups?.length ? "Без программы" : "Проекты",
-      description: "",
-      projects: grouped.ungrouped,
-      composites: [],
+  const allItems = new Map();
+  for (const group of grouped.groups || []) {
+    for (const item of programLayoutItems(group, hiddenMemberIds)) {
+      const meta = item.kind === 'project' ? (group.projects || []).find(project => project.id === item.id) : null;
+      if (!allItems.has(item.id)) allItems.set(item.id, {...item, ...meta});
+    }
+  }
+  for (const meta of grouped.ungrouped || []) {
+    if (!allItems.has(meta.id)) allItems.set(meta.id, {kind:'project', ...meta});
+  }
+  const rowMap = new Map();
+  for (const item of allItems.values()) {
+    const id = item.workspace_project_id || item.id;
+    if (!rowMap.has(id)) rowMap.set(id, {id, title: allItems.get(id)?.title || item.title || id, items:[]});
+    rowMap.get(id).items.push(item);
+  }
+  const groups = [...rowMap.values()];
+  for (const group of groups) group.items.sort((a, b) => {
+    if (a.tree_order != null || b.tree_order != null)
+      return (a.tree_order ?? Number.MAX_SAFE_INTEGER) - (b.tree_order ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id);
+    return Number(b.id === group.id) - Number(a.id === group.id) || a.id.localeCompare(b.id);
+  });
+  const rows = groups.map(group => group.items
+    .map(item => {
+      const project = projectsById[item.id];
+      const layout = project && computeProjectLayout(project);
+      return layout ? { item, project, layout } : null;
+    }));
+  const grid = researchGrid(rows.map(row => row.map(entry => entry?.layout.bbox)));
+  rows.forEach((row, r) => {
+    const group = groups[r];
+    const rowX = LAYOUT.pad;
+    const rowY = LAYOUT.topPad + grid.y[r];
+    programs.push({ id: group.id || "", title: group.title, description: group.description || "",
+      x: rowX, y: rowY, width: grid.x[row.length], height: grid.heights[r] });
+    row.forEach((entry, c) => {
+      if (!entry) return;
+      const { item, project, layout } = entry;
+      const region = { projectId: item.id, programId: group.id || "", title: item.title,
+        projectTitle: group.title,
+        row: r, column: c, x: rowX + grid.x[c], y: rowY, width: grid.columns[c], height: grid.heights[r] };
+      const dx = region.x + (region.width - layout.bbox.width) / 2 - layout.bbox.x;
+      const dy = region.y + (region.height - layout.bbox.height) / 2 - layout.bbox.y;
+      projectRegions[item.id] = region;
+      const positions = shiftPositions(layout.positions, dx, dy);
+      const context = subgraphState.projectId === project.id ? subgraphState.stack.at(-1)?.id ?? null : null;
+      const view = subgraphView(project.id, positions, layout.nodeSizes,
+        state.lab?.subgraphs?.get(project.id)?.groups || [], context, region);
+      placements.push({ project, positions: view.positions, allPositions: positions,
+        nodeSizes: view.nodeSizes, edges: view.edges, region });
     });
-  }
+  });
 
-  for (const group of groups) {
-    const row = layoutProgramRow(group, projectsById, y, LAYOUT.pad, hiddenMemberIds);
-    programs.push(row.program);
-    placements.push(...row.placements);
-    Object.assign(projectRegions, row.projectRegions);
-    y = row.nextY;
-    maxX = Math.max(maxX, row.rowMaxX);
-  }
-
-  const height = Math.max(y, LAYOUT.topPad + 200);
-  const width = Math.max(maxX + LAYOUT.pad, 640);
+  const height = Math.max(LAYOUT.topPad + grid.y.at(-1), LAYOUT.topPad + 200);
+  const width = Math.max(LAYOUT.pad * 2 + grid.x.at(-1), 640);
   return {
     programs,
     placements,
@@ -2239,6 +2201,8 @@ function activateAttentionProject(id) {
   setActiveProjectInList(id);
   updatePaperReviewLink();
   updateAgentChatScope();
+  renderCanvasNavigation();
+  if (changed) treeOverview?.updateActive(id);
 }
 
 function recordProjectAttention(id) {
@@ -2249,7 +2213,7 @@ function recordProjectAttention(id) {
 
 function updateProjectAttention() {
   if (document.hidden || !state.lab || document.body.classList.contains("modal-open") ||
-      labCamera?._anim) {
+      labCamera?._anim || labCamera?._drag?.elastic || nodeDrag || armedTreeMove) {
     projectAttention.reset();
     return;
   }
@@ -2257,14 +2221,194 @@ function updateProjectAttention() {
   if (id && id !== state.project?.id) activateAttentionProject(id);
 }
 
+let treeOverview = null;
+let canvasNavigation = null;
+let subgraphToolbar = null;
+let treeSelectionToolbar = null;
+let selectedTreeId = null;
+
+function setSelectedTree(id) {
+  if (!id && armedTreeMove) disarmTreeMove();
+  selectedTreeId = id;
+  if (treeSelectionToolbar) treeSelectionToolbar.hidden = !id;
+  document.querySelectorAll('.lab-project-frame').forEach(frame => {
+    const selected = !!id && frame.dataset.projectId === id;
+    frame.classList.toggle('is-tree-selected', selected);
+    frame.setAttribute('aria-pressed', String(selected));
+  });
+}
+
+function initTreeSelectionToolbar(host) {
+  treeSelectionToolbar = document.createElement('div');
+  treeSelectionToolbar.className = 'tree-selection-toolbar';
+  treeSelectionToolbar.hidden = true;
+  treeSelectionToolbar.setAttribute('role', 'toolbar');
+  treeSelectionToolbar.setAttribute('aria-label', 'Действия с деревом');
+  treeSelectionToolbar.innerHTML = '<button type="button" data-move title="Переместить дерево" aria-label="Переместить дерево"><span class="liquid-icon liquid-icon--Move" aria-hidden="true"></span></button><button type="button" data-hide title="Скрыть дерево" aria-label="Скрыть дерево"><span class="liquid-icon liquid-icon--Hide" aria-hidden="true"></span></button>';
+  treeSelectionToolbar.querySelector('[data-move]').onclick = () => {
+    const region = labWorldLayoutFull?.projectRegions[selectedTreeId];
+    if (region) armTreeMove(selectedTreeId, region);
+  };
+  treeSelectionToolbar.querySelector('[data-hide]').onclick = () => {
+    if (!selectedTreeId) return;
+    const id = selectedTreeId; setSelectedTree(null); setLabTreeVisibility([id], false);
+  };
+  host.append(treeSelectionToolbar);
+}
+let treeStructure = null;
+
+function renderCanvasNavigation() {
+  if (!canvasNavigation || !labWorldLayoutFull) return;
+  const data = state.lab?.subgraphs?.get(state.project?.id);
+  const trail = subgraphState.projectId === state.project?.id
+    ? subgraphState.stack.map(entry => data?.groups.find(group => group.id === entry.id)).filter(Boolean) : [];
+  canvasNavigation.render(Object.values(labWorldLayoutFull.projectRegions), state.project?.id,
+    offMapTreeIds(), getViewMode(), trail);
+  treeStructure?.render({regions:Object.values(labWorldLayoutFull.projectRegions), hiddenIds:offMapTreeIds()});
+}
+
+function updateAutomaticViewMode() {
+  if (!autoViewMode || !labCamera || labCamera._anim || labCamera._drag?.elastic || subgraphState.stack.length || !labWorldLayoutFull) return;
+  const groups = [];
+  for (const placement of labWorldLayoutFull.placements) {
+    if (offMapTreeIds().has(placement.project.id)) continue;
+    const cards = [];
+    for (const [id, pos] of Object.entries(placement.positions)) {
+      if (!isVisualNode(pos.node)) continue;
+      const size = placement.nodeSizes[id] || {w: 300, h: 130};
+      cards.push({x: pos.x - size.w / 2, y: pos.y - size.h / 2, width: size.w, height: size.h});
+    }
+    groups.push({id: placement.project.id, cards});
+  }
+  const viewport = labCamera.viewportWorldRect();
+  const visibleId = fullyVisibleTree(viewport, groups);
+  if (visibleId && visibleId !== state.project?.id) activateAttentionProject(visibleId);
+  const activeId = state.project?.id;
+  const region = labWorldLayoutFull.projectRegions[activeId];
+  if (!region) return;
+  const activeCards = groups.find(group => group.id === activeId)?.cards || [];
+  const otherCards = groups.filter(group => group.id !== activeId).flatMap(group => group.cards);
+  const row = labWorldLayoutFull.programs.find(program => program.id === region.programId);
+  const next = inferGridMode(viewport, activeCards, otherCards, row, getViewMode() === "researcher");
+  if (next !== getViewMode()) {
+    state.view.mode = next;
+    updateViewChrome();
+  }
+}
+
+function renderTreeOverview() {
+  if (!labWorldLayoutFull || !labCamera || !state.lab) return;
+  if (!treeOverview) {
+    const host = document.querySelector(".canvas-wrap");
+    if (!host) return;
+    treeOverview = createTreeOverview(host, {
+      focusTree: id => void focusLabProject(id, { animate: true }),
+      restoreTree: id => toggleLabTreeHidden(id),
+    });
+  }
+  const hiddenTrees = [...ensureHiddenLabTrees()].filter(id => !isTreeArchived(id)).map(id => ({
+    id, title: state.lab.projectsById?.[id]?.title || id,
+  }));
+  treeOverview.render({ layout: labWorldLayoutFull, camera: labCamera, activeId: state.project?.id, hiddenTrees });
+}
+
 function ensureLabCamera() {
   if (labCamera) return;
   const viewport = document.getElementById("mindmap-viewport");
   const canvas = document.getElementById("mindmap-canvas");
   if (!viewport || !canvas) return;
+  document.addEventListener('pointerdown', beginTreeMove, true);
+  document.addEventListener('keydown', event => {
+    if (armedTreeMove && event.key === 'Escape') {
+      disarmTreeMove(); event.preventDefault(); setStatus('Перемещение отменено');
+    }
+    if (event.key === 'Escape' && selectedTreeId) setSelectedTree(null);
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!armedTreeMove) return;
+    disarmTreeMove(); event.preventDefault(); event.stopPropagation();
+    setStatus('Перемещение отменено');
+  }, true);
+  window.addEventListener('blur', disarmTreeMove);
+  document.addEventListener('keydown', event => {
+    if (event.code !== 'Space' || event.repeat || event.target.closest?.('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])')) return;
+    if (document.body.classList.contains('modal-open')) return;
+    event.preventDefault(); spacePanning = true; viewport.classList.add('space-panning');
+  });
+  const releaseSpace = () => { spacePanning = false; viewport.classList.remove('space-panning'); };
+  document.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
+  window.addEventListener('blur', releaseSpace);
+  document.addEventListener('click', event => {
+    if (!suppressNodeClick) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  const host = document.querySelector('.canvas-wrap');
+  if (host && !treeSelectionToolbar) initTreeSelectionToolbar(host);
+  if (host && !canvasNavigation) {
+    canvasNavigation = createCanvasNavigation(host, {
+      home: () => { exitSubgraph(0); setViewMode('chief'); },
+      project: () => { exitSubgraph(0); setViewMode('teamlead'); },
+      tree: () => { exitSubgraph(0); setViewMode('researcher'); },
+      subgraph: depth => exitSubgraph(depth),
+      select: (id, fitTree) => {
+        if (fitTree) setViewMode('researcher', {rerender:false});
+        void focusLabProject(id, {animate:true, fitTree, preserveScale:!fitTree});
+      },
+    });
+  }
+  if (host && !subgraphToolbar) initSubgraphToolbar(host);
+  if (host && !treeStructure) {
+    treeStructure = createTreeStructure(host, {
+      visibility: (ids, show) => setLabTreeVisibility(ids, show),
+      centerTree: id => void focusLabProject(id, {animate:true, fitTree:true}),
+      createTree: id => {
+        const title = labWorldLayoutFull?.projectRegions[id]?.projectTitle || id;
+        const requestId = crypto.randomUUID().replaceAll('-', '');
+        openTreeWizard(title, async statements => {
+          const project = await KoiApi.addProjectTree(id, {title:statements[0], statements, request_id:requestId});
+          try {
+            await loadLab();
+            await loadProjectList(project.id);
+            await focusLabProject(project.id, {animate:true, fitTree:true});
+          } catch (error) {
+            setStatus(`Дерево создано, но обновить экран не удалось: ${error.message}`, true);
+          }
+        });
+      },
+      centerRow: row => {
+        const regions = Object.values(labWorldLayoutFull?.projectRegions || {}).filter(item => item.row === row && !offMapTreeIds().has(item.projectId));
+        if (!regions.length || !labCamera) return;
+        if (subgraphState.stack.length) exitSubgraph(0);
+        const x = Math.min(...regions.map(item => item.x)), y = Math.min(...regions.map(item => item.y));
+        const right = Math.max(...regions.map(item => item.x + item.width));
+        const bottom = Math.max(...regions.map(item => item.y + item.height));
+        labCamera.flyToRegion({x, y, width:right-x, height:bottom-y}, 600, 48);
+      },
+    });
+  }
 
   labCamera = new MindmapCamera(viewport, canvas, {
+    onUserZoom: () => { autoViewMode = true; updateAutomaticViewMode(); },
+    getPanContext: () => {
+      if (getViewMode() === "chief" || subgraphState.stack.length) return null;
+      const active = labWorldLayoutFull?.projectRegions[state.project?.id];
+      if (!active) return null;
+      const visible = Object.values(labWorldLayoutFull.projectRegions).filter(r => !offMapTreeIds().has(r.projectId));
+      return { rowTop: active.y, rowBottom: active.y + active.height,
+        hasAbove: visible.some(r => r.row < active.row), hasBelow: visible.some(r => r.row > active.row) };
+    },
+    onPanTransition: direction => {
+      const regions = Object.values(labWorldLayoutFull?.projectRegions || {});
+      const next = gridNeighbor(regions, state.project?.id, direction, offMapTreeIds());
+      if (!next) return false;
+      void focusLabProject(next, { animate: true, preserveScale: true });
+      return true;
+    },
     onChange: () => {
+      if (nodeWorkersAnchor) positionNodeWorkersPanel(nodeWorkersAnchor);
+      document.querySelectorAll(".node-action-menu:popover-open").forEach(menu => menu.hidePopover());
       if (!attentionUpdateFrame) {
         attentionUpdateFrame = requestAnimationFrame(() => {
           attentionUpdateFrame = 0;
@@ -2272,8 +2416,18 @@ function ensureLabCamera() {
         });
       }
       syncLabActivityOverlay();
+      treeOverview?.updateCamera(labCamera);
+      updateAutomaticViewMode();
     },
   });
+  viewport.addEventListener('click', event => {
+    setSelectedTree(null);
+    if (event.target.closest?.('.map-node, .node-actions, .node-inline-edit-actions, .node-create-child, .node-link-handle')) return;
+    nodeSelection.ids.clear();
+    nodeSelection.projectId = null;
+    viewport.querySelectorAll('.is-selected-node').forEach(wrap => wrap.classList.remove('is-selected-node'));
+    renderSubgraphToolbar();
+  }, true);
   // Capture before node/card handlers, including those stopping propagation.
   for (const type of ["click", "contextmenu"]) {
     viewport.addEventListener(type, event => {
@@ -2289,11 +2443,28 @@ function ensureLabCamera() {
   bindMethodActivityZoomPreview(viewport, () => labCamera);
   syncLabActivityOverlay();
 
+  document.addEventListener("keydown", event => {
+    const directions = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    const direction = directions[event.key];
+    if (!direction || document.body.classList.contains("modal-open") ||
+        document.querySelector(".workspace-section[open], .workspace-section.modal:not(.hidden), .workspace-literature:not([hidden])") ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.closest?.("input, textarea, select, button, [contenteditable]:not([contenteditable='false'])")) return;
+    const regions = Object.values(labWorldLayoutFull?.projectRegions || {});
+    const next = gridNeighbor(regions, state.project?.id, direction, offMapTreeIds());
+    if (!next) return;
+    event.preventDefault();
+    const horizontalLead = getViewMode() === "teamlead" && (direction === "left" || direction === "right");
+    if (horizontalLead) setViewMode("researcher", { rerender: false });
+    void focusLabProject(next, { animate: true, preserveScale: !horizontalLead });
+  });
+
 
 }
 
 async function loadLab() {
   await restoreArchivedTrees();
+  const hiddenTrees = await restoreHiddenLabTrees();
   const grouped = await KoiApi.listProjectsGrouped();
   const hiddenMemberIds = hiddenCompositeMemberIds(grouped);
   const ids = new Set();
@@ -2307,9 +2478,27 @@ async function loadLab() {
     for (const c of g.composites || []) compositeSlugs.add(c.id);
   }
 
-  const [projects, composites] = await Promise.all([
+  const [projects, composites, layouts, subgraphs] = await Promise.all([
     Promise.all([...ids].map((id) => KoiApi.getProject(id))),
     Promise.all([...compositeSlugs].map((id) => KoiApi.getComposite(id))),
+    Promise.all([...ids].map(async id => {
+      try {
+        const layout = await KoiApi.getTreeLayout(id);
+        return [id, typeof layout.revision === 'string' && layout.positions && typeof layout.positions === 'object' ? layout : null];
+      } catch (error) {
+        console.warn(`Tree layout unavailable for ${id}:`, error);
+        return [id, null];
+      }
+    })),
+    Promise.all([...ids].map(async id => {
+      try {
+        const data = await KoiApi.getSubgraphs(id);
+        return [id, typeof data.revision === 'string' && Array.isArray(data.groups) ? data : null];
+      } catch (error) {
+        console.warn(`Subgraphs unavailable for ${id}:`, error);
+        return [id, null];
+      }
+    })),
   ]);
 
   const projectsById = Object.fromEntries(projects.map((p) => [p.id, p]));
@@ -2321,13 +2510,671 @@ async function loadLab() {
     grouped,
     projectsById,
     hiddenMemberIds,
-    hiddenTreeIds: loadHiddenLabTrees(),
+    hiddenTreeIds: hiddenTrees,
+    treeLayouts: new Map(layouts),
+    subgraphs: new Map(subgraphs),
   };
+  labLastRenderedLayout = null;
   runningAuthorsByProject.clear();
   syncRunningSeedProvider();
   rebuildLabWorldLayoutFull();
   ensureLabCamera();
   void preloadAllRunningAuthors();
+}
+
+function wireMapNodeTitle(el, node, select, activate = () => {}, enter = null) {
+  const title = el.querySelector(".node-title");
+  let clickTimer;
+  let editing = false;
+  let saving = false;
+  let controls = null;
+  const outside = event => {
+    if (editing && !el.contains(event.target) && !controls?.contains(event.target)) void finish(true);
+  };
+  const finish = async (cancel = false, restoreFocus = false) => {
+    if (!editing || saving) return;
+    const next = title.innerText.trim();
+    if (!cancel && /[\r\n]/.test(next)) {
+      title.setAttribute("aria-invalid", "true");
+      setStatus("Название узла должно быть одной строкой", true);
+      title.focus();
+      return;
+    }
+    if (!cancel && !next) {
+      title.setAttribute("aria-invalid", "true");
+      title.focus();
+      return;
+    }
+    if (!cancel && next !== node.title) {
+      activate();
+      saving = true;
+      controls?.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      const saved = await patchNodeFields(node.id, { title: next });
+      saving = false;
+      if (!saved) {
+        controls?.querySelectorAll('button').forEach(button => { button.disabled = false; });
+        title.focus();
+        return;
+      }
+    }
+    editing = false;
+    document.removeEventListener("pointerdown", outside, true);
+    controls?.remove();
+    el.closest('.node-wrap')?.classList.remove('is-editing');
+    title.removeAttribute("contenteditable");
+    title.removeAttribute("role");
+    title.removeAttribute("aria-label");
+    title.removeAttribute("aria-invalid");
+    title.textContent = displayTitle(node);
+    if (restoreFocus && el.isConnected) el.focus();
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation();
+    clearTimeout(clickTimer);
+    if (!editing && event.detail < 2) select(event);
+  });
+  el.addEventListener("dblclick", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimeout(clickTimer);
+    if (enter) { enter(); return; }
+    if (editing) return;
+    editing = true;
+    title.textContent = node.title;
+    title.contentEditable = "plaintext-only";
+    title.setAttribute("role", "textbox");
+    title.setAttribute("aria-label", "Имя узла");
+    const wrap = el.closest('.node-wrap');
+    wrap.classList.add('is-editing');
+    controls = document.createElement('div');
+    controls.className = 'node-inline-edit-actions';
+    controls.innerHTML = '<button type="button" data-cancel>Отменить</button><button type="button" data-save>Сохранить</button>';
+    controls.querySelector('[data-cancel]').onclick = () => void finish(true, true);
+    controls.querySelector('[data-save]').onclick = () => void finish(false, true);
+    wrap.append(controls);
+    document.addEventListener("pointerdown", outside, true);
+    title.focus();
+    const selection = window.getSelection();
+    selection.selectAllChildren(title);
+  });
+  title.addEventListener("keydown", event => {
+    if (!editing) return;
+    event.stopPropagation();
+    if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault();
+      void finish(event.key === "Escape", true);
+    } else if (event.key === "Enter") event.preventDefault();
+  });
+}
+
+function selectCanvasNode(project, node, event) {
+  setSelectedTree(null);
+  if (nodeSelection.projectId !== project.id) {
+    nodeSelection.projectId = project.id;
+    nodeSelection.ids.clear();
+  }
+  if (event.shiftKey) {
+    if (nodeSelection.ids.has(node.id)) nodeSelection.ids.delete(node.id);
+    else nodeSelection.ids.add(node.id);
+  } else {
+    nodeSelection.ids.clear();
+    nodeSelection.ids.add(node.id);
+  }
+  document.querySelectorAll('.node-wrap[data-project-id][data-node-id]').forEach(wrap => {
+    wrap.classList.toggle('is-selected-node', wrap.dataset.projectId === nodeSelection.projectId && nodeSelection.ids.has(wrap.dataset.nodeId));
+  });
+  renderSubgraphToolbar();
+}
+
+function renderSubgraphToolbar() {
+  if (!subgraphToolbar) return;
+  const projectId = state.project?.id;
+  const data = state.lab?.subgraphs?.get(projectId);
+  const ids = nodeSelection.projectId === projectId ? [...nodeSelection.ids] : [];
+  const selectedGroup = ids.length === 1 && data?.groups.some(group => group.id === ids[0]);
+  const inGroup = subgraphState.projectId === projectId && subgraphState.stack.length > 0;
+  document.getElementById('mindmap-viewport')?.classList.toggle('has-single-node-selection', ids.length === 1 && !selectedGroup);
+  subgraphToolbar.hidden = !ids.length && !inGroup;
+  subgraphToolbar.querySelector('[data-group]').disabled = !data || !ids.length || selectedGroup;
+  subgraphToolbar.querySelector('[data-add]').hidden = ids.length !== 1 || selectedGroup;
+  subgraphToolbar.querySelector('[data-edit]').disabled = ids.length !== 1;
+  subgraphToolbar.querySelector('[data-enter]').hidden = !selectedGroup;
+  subgraphToolbar.querySelector('[data-ungroup]').hidden = !selectedGroup && !inGroup;
+  subgraphToolbar.querySelector('[data-back]').hidden = !inGroup;
+}
+
+async function saveProjectSubgraphs(projectId, groups) {
+  const data = state.lab?.subgraphs?.get(projectId);
+  if (!data || data.saving) return false;
+  data.saving = true;
+  try {
+    const result = await KoiApi.saveSubgraphs(projectId, data.revision, groups);
+    data.groups = groups;
+    data.revision = result.revision;
+    return true;
+  } catch (error) {
+    setStatus(`Не удалось сохранить сабграф: ${error.message}`, true);
+    return false;
+  } finally { data.saving = false; }
+}
+
+function enterSubgraph(projectId, id) {
+  if (!labCamera || !state.lab?.subgraphs?.get(projectId)?.groups.some(group => group.id === id)) return;
+  if (state.project?.id !== projectId) activateAttentionProject(projectId);
+  if (subgraphState.projectId !== projectId) { subgraphState.projectId = projectId; subgraphState.stack = []; }
+  subgraphState.stack.push({id, camera:{x:labCamera.x, y:labCamera.y, scale:labCamera.scale}, mode:getViewMode(), auto:autoViewMode});
+  nodeSelection.ids.clear(); nodeSelection.projectId = null;
+  state.view.mode = 'researcher'; autoViewMode = false;
+  renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+  const region = treeContentRegion(labWorldLayoutFull, projectId);
+  if (region) labCamera.flyToRegion(region, 600, 48, 1.1);
+  updateViewChrome(); renderSubgraphToolbar();
+}
+
+function exitSubgraph(depth = 0) {
+  if (!subgraphState.stack.length || depth >= subgraphState.stack.length) return;
+  let saved;
+  while (subgraphState.stack.length > depth) saved = subgraphState.stack.pop();
+  if (!subgraphState.stack.length) subgraphState.projectId = null;
+  nodeSelection.ids.clear(); nodeSelection.projectId = null;
+  state.view.mode = saved.mode; autoViewMode = saved.auto;
+  renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+  if (labCamera._anim) { cancelAnimationFrame(labCamera._anim); labCamera._anim = null; }
+  Object.assign(labCamera, saved.camera); labCamera._apply();
+  updateViewChrome(); renderSubgraphToolbar();
+}
+
+function initSubgraphToolbar(host) {
+  subgraphToolbar = document.createElement('div');
+  subgraphToolbar.className = 'subgraph-toolbar'; subgraphToolbar.hidden = true;
+  subgraphToolbar.setAttribute('role', 'toolbar');
+  subgraphToolbar.setAttribute('aria-label', 'Действия с узлами');
+  subgraphToolbar.innerHTML = '<button type="button" data-edit title="Редактировать" aria-label="Редактировать"><span class="liquid-icon liquid-icon--Pencil" aria-hidden="true"></span></button><button type="button" data-add title="Добавить узел" aria-label="Добавить узел"><span class="liquid-icon liquid-icon--Plus" aria-hidden="true"></span></button><button type="button" data-group title="Группировать" aria-label="Группировать"><span class="liquid-icon liquid-icon--CreateSubgraph" aria-hidden="true"></span></button><button type="button" data-ungroup title="Разгруппировать" aria-label="Разгруппировать"><span class="liquid-icon liquid-icon--UngroupSubgraph" aria-hidden="true"></span></button><button type="button" data-back title="Назад" aria-label="Назад"><span class="liquid-icon liquid-icon--Quit" aria-hidden="true"></span></button><button type="button" data-enter title="Войти" aria-label="Войти"><span class="liquid-icon liquid-icon--EnterSubgraph" aria-hidden="true"></span></button>';
+  host.append(subgraphToolbar);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'subgraph-dialog'; dialog.setAttribute('aria-labelledby', 'subgraph-dialog-title');
+  dialog.innerHTML = '<form method="dialog"><h2 id="subgraph-dialog-title">Название сабграфа</h2><input name="title" required maxlength="500" aria-label="Название сабграфа"><div><button type="button" data-cancel>Отменить</button><button type="submit">Создать</button></div></form>';
+  host.append(dialog);
+  let editingGroupId = null;
+  subgraphToolbar.querySelector('[data-add]').onclick = () => {
+    const projectId = state.project?.id, parentId = [...nodeSelection.ids][0];
+    const placement = labWorldLayoutFull?.placements.find(item => item.project.id === projectId);
+    const pos = placement?.positions[parentId];
+    if (pos) openCanvasNodeCreation(projectId, parentId, {x:pos.x + 344, y:pos.y});
+  };
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  subgraphToolbar.querySelector('[data-group]').onclick = () => {
+    editingGroupId = null;
+    dialog.querySelector('h2').textContent = 'Название сабграфа';
+    dialog.querySelector('[type=submit]').textContent = 'Создать';
+    dialog.querySelector('input').value = '';
+    dialog.showModal(); dialog.querySelector('input').focus();
+  };
+  subgraphToolbar.querySelector('[data-edit]').onclick = () => {
+    const projectId = state.project?.id, id = [...nodeSelection.ids][0];
+    const group = state.lab?.subgraphs?.get(projectId)?.groups.find(item => item.id === id);
+    if (group) {
+      editingGroupId = id;
+      dialog.querySelector('h2').textContent = 'Редактировать сабграф';
+      dialog.querySelector('[type=submit]').textContent = 'Сохранить';
+      dialog.querySelector('input').value = group.title;
+      dialog.showModal(); dialog.querySelector('input').select();
+    } else {
+      const el = [...document.querySelectorAll('.node-wrap[data-project-id][data-node-id]')]
+        .find(item => item.dataset.projectId === projectId && item.dataset.nodeId === id)?.querySelector('.map-node');
+      el?.dispatchEvent(new MouseEvent('dblclick', {bubbles:true, cancelable:true}));
+    }
+  };
+  dialog.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const projectId = state.project?.id, data = state.lab?.subgraphs?.get(projectId);
+    const title = dialog.querySelector('input').value.trim();
+    const selected = nodeSelection.projectId === projectId ? [...nodeSelection.ids] : [];
+    if (data && title && editingGroupId) {
+      const groups = data.groups.map(group => group.id === editingGroupId ? {...group, title} : group);
+      if (!await saveProjectSubgraphs(projectId, groups)) return;
+      editingGroupId = null; dialog.close(); renderLabMindmap({preserveCamera:true}); renderSubgraphToolbar();
+      return;
+    }
+    if (!data || !title || !selected.length || (selected.length === 1 && data.groups.some(group => group.id === selected[0]))) return;
+    const id = `sg-${crypto.randomUUID()}`;
+    const groups = structuredClone(data.groups);
+    const current = subgraphState.projectId === projectId ? subgraphState.stack.at(-1)?.id : null;
+    if (current) {
+      const parent = groups.find(group => group.id === current);
+      if (!parent || !selected.every(item => parent.members.includes(item))) return;
+      parent.members = [...parent.members.filter(item => !selected.includes(item)), id];
+    }
+    groups.push({id, title, members:selected});
+    if (!await saveProjectSubgraphs(projectId, groups)) return;
+    dialog.close(); nodeSelection.ids.clear(); nodeSelection.projectId = null;
+    renderLabMindmap({preserveCamera:true}); renderSubgraphToolbar();
+  });
+  subgraphToolbar.querySelector('[data-enter]').onclick = () => enterSubgraph(state.project.id, [...nodeSelection.ids][0]);
+  subgraphToolbar.querySelector('[data-back]').onclick = () => exitSubgraph(subgraphState.stack.length - 1);
+  subgraphToolbar.querySelector('[data-ungroup]').onclick = async () => {
+    const projectId = state.project?.id, data = state.lab?.subgraphs?.get(projectId);
+    const selected = nodeSelection.projectId === projectId ? [...nodeSelection.ids] : [];
+    const id = selected.length === 1 && data?.groups.some(group => group.id === selected[0])
+      ? selected[0] : subgraphState.stack.at(-1)?.id;
+    const group = data?.groups.find(item => item.id === id);
+    if (!group) return;
+    const groups = structuredClone(data.groups).filter(item => item.id !== id);
+    for (const parent of groups) {
+      const index = parent.members.indexOf(id);
+      if (index >= 0) parent.members.splice(index, 1, ...group.members);
+    }
+    if (!await saveProjectSubgraphs(projectId, groups)) return;
+    if (subgraphState.stack.at(-1)?.id === id) exitSubgraph(subgraphState.stack.length - 1);
+    nodeSelection.ids.clear(); nodeSelection.projectId = null;
+    renderLabMindmap({preserveCamera:true}); renderSubgraphToolbar();
+  };
+}
+
+function startCanvasNodeDrag(event, project, node) {
+  if (event.button !== 0 || event.target.closest("[contenteditable]:not([contenteditable='false'])") ||
+      nodeSelection.projectId !== project.id || !nodeSelection.ids.has(node.id) || isHubMode() || spacePanning) return;
+  const layout = state.lab?.treeLayouts?.get(project.id);
+  const placement = labWorldLayoutFull?.placements.find(item => item.project.id === project.id);
+  if (!layout || layout.saving || !placement || !labCamera) return;
+  const selected = [...nodeSelection.ids].filter(id => placement.positions[id]);
+  if (!selected.length) return;
+  const groups = new Map((state.lab?.subgraphs?.get(project.id)?.groups || []).map(group => [group.id, group]));
+  const moveIds = new Set();
+  const expand = (id, seen = new Set()) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const group = groups.get(id);
+    if (group) group.members.forEach(member => expand(member, seen));
+    else if (placement.allPositions[id]) moveIds.add(id);
+  };
+  selected.forEach(id => expand(id));
+  if (!moveIds.size) return;
+  event.stopPropagation();
+  const original = structuredClone(layout.positions);
+  const region = placement.region;
+  let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity;
+  for (const id of moveIds) {
+    const pos = placement.allPositions[id], size = placement.nodeSizes[id];
+    minX = Math.max(minX, region.x + 4 - (pos.x - size.w / 2));
+    maxX = Math.min(maxX, region.x + region.width - 4 - (pos.x + size.w / 2));
+    minY = Math.max(minY, region.y + 27 - (pos.y - size.h / 2));
+    maxY = Math.min(maxY, region.y + region.height - 4 - (pos.y + size.h / 2));
+  }
+  nodeDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+  const move = e => {
+    if (!nodeDrag || e.pointerId !== event.pointerId) return;
+    const dx = e.clientX - nodeDrag.x, dy = e.clientY - nodeDrag.y;
+    if (!nodeDrag.moved && Math.hypot(dx, dy) < 10) return;
+    nodeDrag.moved = true;
+    const wx = Math.max(minX, Math.min(maxX, dx / labCamera.scale));
+    const wy = Math.max(minY, Math.min(maxY, dy / labCamera.scale));
+    nodeDrag.changed = Math.abs(wx) > .001 || Math.abs(wy) > .001;
+    for (const id of moveIds) {
+      const before = original[id] || {x: 0, y: 0};
+      layout.positions[id] = {x: before.x + wx, y: before.y + wy};
+    }
+    renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+  };
+  const finish = async e => {
+    if (!nodeDrag || e.pointerId !== event.pointerId) return;
+    const drag = nodeDrag; nodeDrag = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    window.removeEventListener('keydown', cancelOnEscape, true);
+    window.removeEventListener('blur', cancelOnBlur);
+    if (!drag.moved) return;
+    suppressNodeClick = true;
+    setTimeout(() => { suppressNodeClick = false; }, 0);
+    if (e.type === 'pointercancel') {
+      layout.positions = original;
+      renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+      return;
+    }
+    if (!drag.changed) {
+      layout.positions = original;
+      renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+      return;
+    }
+    const validIds = new Set((project.nodes || []).map(item => item.id));
+    const positions = Object.fromEntries(Object.entries(layout.positions).filter(([id]) => validIds.has(id)));
+    layout.saving = true;
+    try {
+      const result = await KoiApi.saveTreeLayout(project.id, layout.revision, positions);
+      layout.revision = result.revision;
+      layout.positions = positions;
+    } catch (error) {
+      layout.positions = original;
+      setStatus(`Не удалось сохранить расположение узлов: ${error.message}`, true);
+      renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+    } finally { layout.saving = false; }
+  };
+  const cancelOnEscape = e => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault(); e.stopPropagation();
+    void finish({pointerId: event.pointerId, type:'pointercancel'});
+  };
+  const cancelOnBlur = () => void finish({pointerId: event.pointerId, type:'pointercancel'});
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+  window.addEventListener('keydown', cancelOnEscape, true);
+  window.addEventListener('blur', cancelOnBlur);
+}
+
+let canvasNodeDialog = null;
+function openCanvasNodeCreation(projectId, parentId, point) {
+  if (!projectId || isHubMode() || isCompositeVirtualId(projectId)) return;
+  if (!canvasNodeDialog) {
+    canvasNodeDialog = document.createElement('dialog');
+    canvasNodeDialog.className = 'subgraph-dialog';
+    canvasNodeDialog.setAttribute('aria-labelledby', 'canvas-node-title');
+    canvasNodeDialog.innerHTML = `<form><h2 id="canvas-node-title">Создать узел</h2>
+      <label>Тип узла <select name="type"><option value="topic">Тема</option><option value="problem">Проблема</option><option value="cause">Причина</option><option value="remediation">Гипотеза</option><option value="method">Метод</option><option value="cause_evidence">Доказательство</option></select></label>
+      <label>Название <input name="title" required maxlength="10000"></label>
+      <p role="alert"></p><div><button type="button" data-cancel>Отменить</button><button type="submit">Создать</button></div></form>`;
+    document.body.append(canvasNodeDialog);
+    canvasNodeDialog.querySelector('[data-cancel]').onclick = () => canvasNodeDialog.close();
+  }
+  const form = canvasNodeDialog.querySelector('form');
+  form.reset(); form.querySelector('[role=alert]').textContent = '';
+  const currentGroup = subgraphState.projectId === projectId ? subgraphState.stack.at(-1)?.id : null;
+  const requestId = crypto.randomUUID().replaceAll('-', '');
+  const source = state.lab?.projectsById?.[projectId]?.nodes.find(node => node.id === parentId);
+  const sourcePos = labWorldLayoutFull?.placements.find(item => item.project.id === projectId)?.allPositions?.[parentId];
+  const insertionSide = parentId && point && sourcePos && point.x < sourcePos.x ? 'left' : 'right';
+  const next = {topic:'problem', problem:'cause', cause:'cause_evidence', remediation:'method', method:'cause_evidence'};
+  form.elements.type.value = next[source?.node_type] || 'problem';
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const title = form.elements.title.value.trim();
+    if (!title) { form.elements.title.focus(); return; }
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    let result;
+    try { result = await KoiApi.addGraphNode(projectId, {parent_id:parentId, node_type:form.elements.type.value, title, request_id:requestId, insertion_side:insertionSide}); }
+    catch (error) { form.querySelector('[role=alert]').textContent = error.message; submit.disabled = false; return; }
+    state.lab.projectsById[projectId] = result.project;
+    if (state.project?.id === projectId) state.project = result.project;
+    if (currentGroup) {
+      const data = state.lab.subgraphs?.get(projectId);
+      const groups = structuredClone(data?.groups || []);
+      const group = groups.find(item => item.id === currentGroup);
+      if (!group || !await saveProjectSubgraphs(projectId, groups.map(item => item.id === currentGroup
+        ? {...item, members:[...item.members, result.node_id]} : item))) {
+        setStatus('Узел создан, но не добавлен в сабграф. Он доступен на верхнем уровне.', true);
+        exitSubgraph(0);
+      }
+    }
+    renderLabMindmap({preserveCamera:true});
+    const placement = labWorldLayoutFull?.placements.find(item => item.project.id === projectId);
+    const pos = placement?.allPositions?.[result.node_id];
+    const layout = state.lab.treeLayouts?.get(projectId);
+    // Connected children participate in the tree layout. The pointer only
+    // selects a location for a free node; applying it to a child can place it
+    // beside or above its parent and defeat the depth spacing.
+    if (!parentId && point && pos && layout && !layout.saving) {
+      const region = placement.region, size = placement.nodeSizes[result.node_id];
+      const x = Math.max(region.x + size.w / 2 + 4, Math.min(region.x + region.width - size.w / 2 - 4, point.x));
+      const y = Math.max(region.y + size.h / 2 + 27, Math.min(region.y + region.height - size.h / 2 - 4, point.y));
+      const validIds = new Set(result.project.nodes.map(node => node.id));
+      const positions = {...Object.fromEntries(Object.entries(layout.positions).filter(([id]) => validIds.has(id))),
+        [result.node_id]:{x:x-pos.x, y:y-pos.y}};
+      layout.saving = true;
+      try {
+        const saved = await KoiApi.saveTreeLayout(projectId, layout.revision, positions);
+        layout.positions = positions; layout.revision = saved.revision;
+        renderLabMindmap({preserveCamera:true});
+      } catch (error) { setStatus(`Узел создан, но положение не сохранено: ${error.message}`, true); }
+      finally { layout.saving = false; }
+    }
+    submit.disabled = false; canvasNodeDialog.close();
+  };
+  canvasNodeDialog.showModal(); form.elements.title.focus();
+}
+
+let canvasNodeContext = null;
+let armedTreeMove = null;
+function disarmTreeMove() {
+  armedTreeMove = null;
+  treeSelectionToolbar?.querySelector('[data-move]')?.setAttribute('aria-pressed', 'false');
+}
+function armTreeMove(projectId, region) {
+  if (armedTreeMove?.projectId === projectId) { disarmTreeMove(); setStatus('Перемещение отменено'); return; }
+  armedTreeMove = {projectId, row:region.row};
+  treeSelectionToolbar?.querySelector('[data-move]')?.setAttribute('aria-pressed', 'true');
+  setStatus('Перетащите дерево на новое место. Esc — отмена.');
+}
+
+function makeTreeMoveGhost(projectId, region) {
+  const ghost = document.createElement('div');
+  ghost.className = 'tree-move-ghost'; ghost.setAttribute('aria-hidden', 'true');
+  ghost.style.width = `${region.width}px`; ghost.style.height = `${region.height}px`;
+  const frame = document.createElement('div'); frame.className = 'tree-move-ghost__frame';
+  const title = document.createElement('span'); title.className = 'tree-move-ghost__title';
+  title.textContent = `${region.projectTitle} · дерево ${region.column + 1}`;
+  frame.append(title); ghost.append(frame);
+  const edges = [...document.querySelectorAll('.lab-tree-edges[data-project-id]')].find(item => item.dataset.projectId === projectId);
+  if (edges) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', String(labWorldLayoutFull.bbox.width));
+    svg.setAttribute('height', String(labWorldLayoutFull.bbox.height));
+    Object.assign(svg.style, {position:'absolute', left:`${-region.x}px`, top:`${-region.y}px`, overflow:'visible'});
+    const copy = edges.cloneNode(true); copy.removeAttribute('data-project-id');
+    svg.append(copy); ghost.append(svg);
+  }
+  const group = [...document.querySelectorAll('.lab-project-nodes[data-project-id]')].find(item => item.dataset.projectId === projectId);
+  if (group) {
+    const copy = group.cloneNode(true); copy.removeAttribute('data-project-id');
+    Object.assign(copy.style, {position:'absolute', left:`${-region.x}px`, top:`${-region.y}px`});
+    copy.querySelectorAll('.node-actions, .node-link-handle, .node-create-child, .node-inline-edit-actions, .node-subgraph-enter, .node-pages-triggers').forEach(item => item.remove());
+    copy.querySelectorAll('[id]').forEach(item => item.removeAttribute('id'));
+    copy.querySelectorAll('[data-project-id], [data-node-id]').forEach(item => {
+      item.removeAttribute('data-project-id'); item.removeAttribute('data-node-id');
+    });
+    copy.querySelectorAll('.is-selected-node').forEach(item => item.classList.remove('is-selected-node'));
+    ghost.append(copy);
+  }
+  labCamera.canvas.append(ghost);
+  return ghost;
+}
+
+function beginTreeMove(event) {
+  if (!armedTreeMove || event.button !== 0 || !labCamera) return;
+  const viewportRect = labCamera.viewport.getBoundingClientRect();
+  const worldX = (event.clientX - viewportRect.left - labCamera.x) / labCamera.scale;
+  const worldY = (event.clientY - viewportRect.top - labCamera.y) / labCamera.scale;
+  const source = labWorldLayoutFull?.projectRegions[armedTreeMove.projectId];
+  if (!source || worldX < source.x || worldX > source.x + source.width ||
+      worldY < source.y || worldY > source.y + source.height) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  if (labCamera._anim) { cancelAnimationFrame(labCamera._anim); labCamera._anim = null; }
+  const {projectId, row} = armedTreeMove;
+  const origin = {x:event.clientX, y:event.clientY};
+  let ghost = null, marker = null, destination = null;
+  const cleanup = () => {
+    disarmTreeMove(); ghost?.remove(); marker?.remove();
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', finish, true);
+    window.removeEventListener('pointercancel', cancel, true);
+    window.removeEventListener('keydown', key, true);
+    window.removeEventListener('contextmenu', context, true);
+    window.removeEventListener('blur', cancel);
+  };
+  const cancel = () => { cleanup(); setStatus('Перемещение отменено'); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancel(); } };
+  const context = e => { e.preventDefault(); e.stopImmediatePropagation(); cancel(); };
+  const move = e => {
+    if (e.pointerId !== event.pointerId) return;
+    if (!ghost && Math.hypot(e.clientX-origin.x, e.clientY-origin.y) < 4) return;
+    if (!ghost) {
+      ghost = makeTreeMoveGhost(projectId, source);
+      marker = document.createElement('div'); marker.className = 'tree-move-marker';
+      document.body.append(marker);
+    }
+    ghost.style.left = `${source.x + (e.clientX-origin.x) / labCamera.scale}px`;
+    ghost.style.top = `${source.y + (e.clientY-origin.y) / labCamera.scale}px`;
+    const rect = labCamera.viewport.getBoundingClientRect();
+    const x = (e.clientX - rect.left - labCamera.x) / labCamera.scale;
+    const y = (e.clientY - rect.top - labCamera.y) / labCamera.scale;
+    const cells = Object.values(labWorldLayoutFull.projectRegions).filter(r => r.row === row).sort((a,b) => a.column-b.column);
+    const cell = cells.find(r => y >= r.y && y <= r.y+r.height && x >= r.x && x <= r.x+r.width);
+    if (!cell) { destination = null; marker.hidden = true; return; }
+    const after = x >= cell.x + cell.width/2;
+    destination = {id:cell.projectId, after}; marker.hidden = false;
+    marker.style.left = `${rect.left + labCamera.x + (cell.x + (after ? cell.width : 0))*labCamera.scale}px`;
+    marker.style.top = `${rect.top + labCamera.y + cell.y*labCamera.scale}px`;
+    marker.style.height = `${cell.height*labCamera.scale}px`;
+  };
+  const finish = async e => {
+    if (e.pointerId !== event.pointerId) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const target = destination; cleanup();
+    if (!target || target.id === projectId) return;
+    try {
+      const current = await KoiApi.getTreeOrder(projectId);
+      const ids = current.ids.filter(id => id !== projectId);
+      const index = ids.indexOf(target.id);
+      if (index < 0) throw new Error('Состав деревьев изменился');
+      ids.splice(index + Number(target.after), 0, projectId);
+      await KoiApi.saveTreeOrder(projectId, current.revision, ids);
+      for (const group of state.lab.grouped.groups || []) for (const item of group.projects || []) {
+        const order = ids.indexOf(item.id); if (order >= 0) item.tree_order = order;
+      }
+      for (const item of state.lab.grouped.ungrouped || []) {
+        const order = ids.indexOf(item.id); if (order >= 0) item.tree_order = order;
+      }
+      renderLabMindmap({preserveCamera:true, skipCameraCompensation:true});
+      setStatus('');
+    } catch (error) { setStatus(`Не удалось переместить дерево: ${error.message}`, true); }
+  };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', finish, true);
+  window.addEventListener('pointercancel', cancel, true);
+  window.addEventListener('keydown', key, true);
+  window.addEventListener('contextmenu', context, true);
+  window.addEventListener('blur', cancel);
+}
+function showCanvasNodeContext(event, projectId, region) {
+  event.preventDefault(); event.stopPropagation();
+  if (isHubMode() || isCompositeVirtualId(projectId)) return;
+  nodeSelection.ids.clear(); nodeSelection.projectId = null; renderSubgraphToolbar();
+  document.querySelectorAll('.node-wrap.is-selected-node').forEach(wrap => wrap.classList.remove('is-selected-node'));
+  setSelectedTree(projectId);
+  if (!canvasNodeContext) {
+    canvasNodeContext = document.createElement('div');
+    canvasNodeContext.className = 'canvas-node-context';
+    canvasNodeContext.setAttribute('role', 'menu'); canvasNodeContext.hidden = true;
+    canvasNodeContext.innerHTML = '<strong></strong><button type="button" role="menuitem" data-create>Создать узел</button><button type="button" role="menuitem" data-hide>Скрыть дерево</button>';
+    document.body.append(canvasNodeContext);
+    const moveButton = document.createElement('button');
+    moveButton.type = 'button'; moveButton.dataset.move = ''; moveButton.setAttribute('role', 'menuitem');
+    moveButton.textContent = 'Переместить'; canvasNodeContext.insertBefore(moveButton, canvasNodeContext.querySelector('[data-create]'));
+    document.addEventListener('pointerdown', e => {
+      if (!canvasNodeContext.hidden && !canvasNodeContext.contains(e.target)) canvasNodeContext.hidden = true;
+    }, true);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !canvasNodeContext.hidden) { e.preventDefault(); canvasNodeContext.hidden = true; }
+    });
+  }
+  const rect = labCamera.viewport.getBoundingClientRect();
+  const point = {x:(event.clientX - rect.left - labCamera.x) / labCamera.scale,
+    y:(event.clientY - rect.top - labCamera.y) / labCamera.scale};
+  canvasNodeContext.hidden = false;
+  canvasNodeContext.querySelector('strong').textContent = `${region.projectTitle} · дерево ${region.column + 1}`;
+  const size = canvasNodeContext.getBoundingClientRect();
+  canvasNodeContext.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - size.width - 4))}px`;
+  canvasNodeContext.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - size.height - 4))}px`;
+  const button = canvasNodeContext.querySelector('[data-create]');
+  button.onclick = () => { canvasNodeContext.hidden = true; openCanvasNodeCreation(projectId, null, point); };
+  canvasNodeContext.querySelector('[data-hide]').onclick = () => {
+    canvasNodeContext.hidden = true; setSelectedTree(null); setLabTreeVisibility([projectId], false);
+  };
+  canvasNodeContext.querySelector('[data-move]').onclick = () => {
+    canvasNodeContext.hidden = true; armTreeMove(projectId, region);
+  };
+  button.focus();
+}
+
+function startCanvasLink(event, project, source, handle, incoming = false) {
+  if (event.button !== 0 || isHubMode() || isCompositeVirtualId(project.id)) return;
+  event.preventDefault(); event.stopPropagation();
+  const rect = handle.getBoundingClientRect();
+  const start = {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+  const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  overlay.setAttribute('class', 'node-link-preview');
+  overlay.innerHTML = '<line stroke="#b92461" stroke-width="2.2" stroke-dasharray="6 5" />';
+  document.body.append(overlay);
+  const line = overlay.querySelector('line');
+  const move = e => {
+    if (e.pointerId !== event.pointerId) return;
+    for (const [key, value] of Object.entries({x1:start.x, y1:start.y, x2:e.clientX, y2:e.clientY})) line.setAttribute(key, value);
+  };
+  const cleanup = () => {
+    overlay.remove();
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('contextmenu', onContext, true);
+    window.removeEventListener('blur', cancel);
+  };
+  const cancel = () => cleanup();
+  const onContext = e => { e.preventDefault(); e.stopPropagation(); cancel(); };
+  const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } };
+  const finish = async e => {
+    if (e.pointerId !== event.pointerId) return;
+    const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.node-wrap[data-node-id][data-project-id]');
+    cleanup();
+    if (!target) {
+      const rect = labCamera.viewport.getBoundingClientRect();
+      const point = {x:(e.clientX - rect.left - labCamera.x) / labCamera.scale,
+        y:(e.clientY - rect.top - labCamera.y) / labCamera.scale};
+      const region = labWorldLayoutFull?.projectRegions[project.id];
+      if (!incoming && region && point.x >= region.x && point.x <= region.x + region.width &&
+          point.y >= region.y && point.y <= region.y + region.height) openCanvasNodeCreation(project.id, source.id, point);
+      return;
+    }
+    if (target.dataset.projectId !== project.id || target.dataset.nodeId === source.id ||
+        target.querySelector('.map-node.sub')) return;
+    try {
+      const updated = await KoiApi.reparentNode(project.id,
+        incoming ? source.id : target.dataset.nodeId, incoming ? target.dataset.nodeId : source.id);
+      state.project = updated;
+      syncLabProject(updated);
+      renderLabMindmap({preserveCamera:true});
+    } catch (error) { setStatus(`Не удалось изменить связь: ${error.message}`, true); }
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', cancel);
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('contextmenu', onContext, true);
+  window.addEventListener('blur', cancel);
+  move(event);
+}
+
+function showSubgraphContext(event, trigger) {
+  document.querySelectorAll('.subgraph-context:popover-open').forEach(menu => menu.hidePopover());
+  const menu = document.createElement('div');
+  menu.className = 'canvas-node-context subgraph-context';
+  menu.popover = 'auto'; menu.setAttribute('role', 'menu');
+  for (const [action, label] of [['edit','Редактировать'], ['enter','Войти в сабграф'], ['ungroup','Разгруппировать']]) {
+    const button = document.createElement('button'); button.type = 'button';
+    button.setAttribute('role', 'menuitem'); button.textContent = label;
+    button.disabled = nodeSelection.ids.size !== 1;
+    button.onclick = () => { menu.hidePopover(); subgraphToolbar?.querySelector(`[data-${action}]`)?.click(); };
+    menu.append(button);
+  }
+  menu.addEventListener('toggle', e => { if (e.newState === 'closed') menu.remove(); });
+  menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); menu.hidePopover(); trigger.focus({preventScroll:true}); } });
+  document.body.append(menu); menu.showPopover();
+  menu.style.inset = 'auto'; menu.style.margin = '0';
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - rect.width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - rect.height - 4))}px`;
+  menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
 }
 
 function mountMapNode(pos, layer, project, node, nodeSizes) {
@@ -2337,7 +3184,7 @@ function mountMapNode(pos, layer, project, node, nodeSizes) {
   const hasKanban = node.node_type === "method" && !!getBoardForNode(project, node);
   const el = document.createElement("button");
   el.type = "button";
-  const verdictBadge = node.node_type === "cause" ? VERDICT_BADGES[node.verdict] : null;
+  const verdictBadge = (node.source_node?.node_type || node.node_type) === "cause" ? VERDICT_BADGES[node.verdict] : null;
   el.className = `map-node ${node.node_type}${hasKanban ? " has-kanban clickable" : ""}${verdictBadge ? ` verdict-${node.verdict}` : ""}`;
   el.innerHTML = `
     <span class="node-label">${TYPE_LABELS[node.node_type]}</span>
@@ -2351,27 +3198,31 @@ function mountMapNode(pos, layer, project, node, nodeSizes) {
     }
   };
 
-  el.addEventListener("click", (e) => {
-    e.stopPropagation();
+  wireMapNodeTitle(el, node, event => {
     activateProject();
-    if (hasKanban) openKanbanModal(node);
-    else openNodeModal(node);
-  });
-  el.addEventListener("dblclick", (e) => {
-    e.stopPropagation();
-    activateProject();
-    if (hasKanban) flyToMethodNode(project, node);
-    else openNodeModal(node);
-  });
+    selectCanvasNode(project, node, event);
+  }, activateProject, node.node_type === 'sub' ? () => enterSubgraph(project.id, node.id) : null);
+  el.addEventListener('pointerdown', event => startCanvasNodeDrag(event, project, node));
   el.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
     activateProject();
-    if (hasKanban) openKanbanModal(node);
-    else openNodeModal(node);
+    if (nodeSelection.projectId !== project.id || !nodeSelection.ids.has(node.id)) selectCanvasNode(project, node, e);
+    if (node.node_type === 'sub') { if (!isHubMode()) showSubgraphContext(e, el); return; }
+    const trigger = wrap.querySelector('.node-actions-trigger');
+    if (trigger) {
+      trigger.click();
+      const menu = wrap.querySelector('.node-action-menu:popover-open');
+      if (menu) {
+        const rect = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - rect.width - 4))}px`;
+        menu.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - rect.height - 4))}px`;
+      }
+    }
   });
 
   const wrap = document.createElement("div");
   wrap.className = "node-wrap" + (hasKanban ? " has-kanban-wrap" : "");
+  if (nodeSelection.projectId === project.id && nodeSelection.ids.has(node.id)) wrap.classList.add('is-selected-node');
   wrap.dataset.nodeId = node.id;
   wrap.dataset.projectId = project.id;
   wrap.style.left = `${pos.x}px`;
@@ -2388,78 +3239,71 @@ function mountMapNode(pos, layer, project, node, nodeSizes) {
   wrap.appendChild(el);
   layer.appendChild(wrap);
 
-  if (node.node_type === "method" && (node.research_questions?.length ?? 0) > 0) {
-    const counts = researchQuestionCounts(node);
-    const mapEl = wrap.firstElementChild;
-    const core = document.createElement("div");
-    core.className = "node-core has-method-questions";
-    wrap.classList.add("has-research-questions");
-    wrap.insertBefore(core, mapEl);
-    core.appendChild(mapEl);
-    const qBtn = document.createElement("button");
-    qBtn.type = "button";
-    qBtn.className = "method-questions-trigger";
-    qBtn.setAttribute(
-      "aria-label",
-      `Выводы: ${counts.definite} с чётким ответом, ${counts.tentative} предварительных`
-    );
-    qBtn.title = "Выводы по экспериментам";
-    qBtn.innerHTML = `<span class="rq-badge-q">?</span><span class="rq-badge-def">${counts.definite}</span><span class="rq-badge-sep">|</span><span class="rq-badge-tent">${counts.tentative}</span>`;
-    qBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      activateProject();
-      openMethodQuestionsModal(node);
+  if (!isHubMode() && !isCompositeVirtualId(project.id) && node.node_type !== 'sub') {
+    const plus = document.createElement('button');
+    plus.type = 'button'; plus.className = 'node-create-child';
+    plus.style.top = `${size.h / 2}px`;
+    plus.title = 'Добавить узел'; plus.setAttribute('aria-label', `Добавить узел к «${displayTitle(node)}»`);
+    plus.innerHTML = '<span class="liquid-icon liquid-icon--Plus" aria-hidden="true"></span>';
+    plus.addEventListener('pointerdown', event => event.stopPropagation());
+    plus.addEventListener('click', event => {
+      event.preventDefault(); event.stopPropagation();
+      openCanvasNodeCreation(project.id, node.id, {x:pos.x + 344, y:pos.y});
     });
-    qBtn.addEventListener("mousedown", (e) => e.stopPropagation());
-    core.appendChild(qBtn);
-    wireResearchQuestionBadge(wrap, qBtn);
+    wrap.appendChild(plus);
+    const connector = document.createElement('button');
+    connector.type = 'button'; connector.className = 'node-link-handle';
+    connector.title = 'Связать с узлом'; connector.setAttribute('aria-label', `Связать узел «${displayTitle(node)}»`);
+    connector.addEventListener('pointerdown', event => startCanvasLink(event, project, node, connector));
+    connector.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
+    wrap.appendChild(connector);
+    if (node.parent_id) {
+      const incoming = document.createElement('button');
+      incoming.type = 'button'; incoming.className = 'node-link-handle node-link-handle--incoming';
+      incoming.title = 'Переназначить связь'; incoming.setAttribute('aria-label', `Переназначить связь узла «${displayTitle(node)}»`);
+      incoming.addEventListener('pointerdown', event => startCanvasLink(event, project, node, incoming, true));
+      incoming.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
+      wrap.appendChild(incoming);
+    }
   }
 
-  mountNodeActions(wrap, project, node, activateProject, size.w);
+  if (node.node_type === 'sub') {
+    const enter = document.createElement('button');
+    enter.type = 'button'; enter.className = 'node-subgraph-enter';
+    enter.title = 'Войти в сабграф'; enter.setAttribute('aria-label', enter.title);
+    enter.innerHTML = '<span class="liquid-icon liquid-icon--EnterSubgraph" aria-hidden="true"></span>';
+    enter.onclick = event => { event.stopPropagation(); enterSubgraph(project.id, node.id); };
+    wrap.appendChild(enter);
+  } else mountNodeActions(wrap, project, node, activateProject, size.w);
   if (hasKanban) {
     appendKanbanBelow(wrap, node, project);
   }
-  mountNodePageIcons(wrap, project, node, activateProject);
-  wireNodeWorkersHover(wrap, project, node);
+  if (node.node_type !== 'sub') {
+    mountNodePageIcons(wrap, project, node, activateProject);
+    wireNodeWorkersHover(wrap, project, node);
+  }
   state.nodeSizes = savedSizes;
   return wrap;
 }
 
 function renderLabEdges(svg, placements, worldW, worldH) {
+  svg.removeAttribute("aria-hidden");
+  svg.setAttribute("aria-label", "Связи дерева");
   svg.setAttribute("width", String(worldW));
   svg.setAttribute("height", String(worldH));
   svg.setAttribute("viewBox", `0 0 ${worldW} ${worldH}`);
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
   svg.style.width = `${worldW}px`;
   svg.style.height = `${worldH}px`;
-  svg.innerHTML = `
-    <defs>
-      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
-        <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/>
-      </marker>
-    </defs>`;
-
-  const drawEdge = (group, from, to, fs, ts) => {
+  svg.innerHTML = treeEdgeDefs("lab-edge");
+  const drawEdge = (group, from, to, fs, ts, node, project) => {
     if (!from || !to) return;
-    const start = boundaryPoint(from.x, from.y, to.x, to.y, fs);
-    const end = boundaryPoint(to.x, to.y, from.x, from.y, ts);
-    const x1 = start.x;
-    const y1 = start.y;
-    const x2 = end.x;
-    const y2 = end.y;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const dist = Math.hypot(dx, dy) || 1;
-    const ux = dx / dist;
-    const curve = Math.min(LAYOUT.edgeCurve, dist * 0.08);
-    const mx = (x1 + x2) / 2 + (Math.abs(ux) > 0.5 ? curve * Math.sign(dx || 1) : 0);
-    const my = (y1 + y2) / 2;
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`);
-    path.setAttribute("class", "edge");
-    path.setAttribute("marker-end", "url(#arrow)");
-    group.appendChild(path);
+    appendTreeEdge(group, {x: from.x, y: from.y + fs.h / 2 + kanbanBelowExtra(from.node)},
+      {x: to.x, y: to.y - ts.h / 2}, node, "lab-edge", (n, label) => {
+        state.project = project;
+        setActiveProjectInList(project.id);
+        openEdgeEditor(n, label);
+      });
   };
 
   for (const placement of placements) {
@@ -2474,16 +3318,20 @@ function renderLabEdges(svg, placements, worldW, worldH) {
     state.nodeSizes = placement.nodeSizes || {};
     try {
       const { positions } = placement;
-      placement.project.nodes.forEach((n) => {
-        if (!n.parent_id || !isVisualNode(n)) return;
-        const parent = placement.project.nodes.find((x) => x.id === n.parent_id);
-        if (!parent || !isVisualNode(parent)) return;
+      const edges = placement.edges ?? Object.values(positions).filter(({node}) => node.parent_id)
+        .map(({node}) => ({from:node.parent_id, to:node.id, node}));
+      edges.forEach(({from, to, node: n}) => {
+        const parent = positions[from]?.node;
+        const child = positions[to]?.node;
+        if (!parent || !child || !isVisualNode(parent) || !isVisualNode(child)) return;
         drawEdge(
           group,
-          positions[n.parent_id],
-          positions[n.id],
+          positions[from],
+          positions[to],
           nodeSize(parent),
-          nodeSize(n)
+          nodeSize(child),
+          n,
+          placement.project
         );
       });
     } finally {
@@ -2501,9 +3349,25 @@ function renderLabMindmap(options = {}) {
   const canvas = document.getElementById("mindmap-canvas");
   if (!wrap || !layer || !svg || !canvas) return;
 
+  const previousLayout = labLastRenderedLayout || labWorldLayoutFull;
+  const anchorId = state.project?.id;
+  const previousPlacement = previousLayout?.placements.find(p => p.project.id === anchorId);
   rebuildLabWorldLayoutFull();
   const fullLayout = labWorldLayoutFull;
   if (!fullLayout) return;
+  labLastRenderedLayout = fullLayout;
+
+  if (options.preserveCamera && !options.skipCameraCompensation && labCamera && previousPlacement) {
+    const nextPlacement = fullLayout.placements.find(p => p.project.id === anchorId);
+    const sharedId = Object.keys(previousPlacement.positions).find(id => nextPlacement?.positions[id]);
+    if (sharedId) {
+      const before = previousPlacement.positions[sharedId];
+      const after = nextPlacement.positions[sharedId];
+      labCamera.x -= (after.x - before.x) * labCamera.scale;
+      labCamera.y -= (after.y - before.y) * labCamera.scale;
+      labCamera._apply();
+    }
+  }
 
   const visibleIds = projectIdsInGrouped(getFilteredGrouped());
   labWorldLayout = fullLayout;
@@ -2542,18 +3406,36 @@ function renderLabMindmap(options = {}) {
     const frame = document.createElement("button");
     frame.type = "button";
     frame.className = "lab-project-frame";
+    frame.classList.toggle('is-tree-selected', selectedTreeId === placement.project.id);
+    frame.setAttribute('aria-pressed', String(selectedTreeId === placement.project.id));
     frame.dataset.projectId = placement.project.id;
-    frame.style.left = `${region.x}px`;
-    frame.style.top = `${region.y}px`;
-    frame.style.width = `${region.width}px`;
-    frame.style.height = `${region.height}px`;
+    frame.style.left = `${region.x + 4}px`;
+    frame.style.top = `${region.y + 4}px`;
+    frame.style.width = `${region.width - 8}px`;
+    frame.style.height = `${region.height - 8}px`;
     frame.title = region.title;
-    frame.setAttribute("aria-label", `Проект: ${region.title}`);
+    frame.setAttribute("aria-label", `${region.projectTitle} · дерево ${region.column + 1}: ${region.title}`);
+    frame.innerHTML = `<svg class="lab-cell-outline" aria-hidden="true" focusable="false" viewBox="0 0 ${region.width - 8} ${region.height - 8}" preserveAspectRatio="none"><rect x="0" y="0" width="${region.width - 8}" height="${region.height - 8}" rx="28" ry="28"/></svg><span class="lab-cell-title"></span>`;
+    frame.querySelector(".lab-cell-title").textContent = `${region.projectTitle} · дерево ${region.column + 1}`;
     frame.addEventListener("click", (e) => {
       e.stopPropagation();
       void focusLabProject(placement.project.id, { animate: true });
     });
+    frame.addEventListener('contextmenu', event => {
+      showCanvasNodeContext(event, placement.project.id, region);
+    });
     layer.appendChild(frame);
+
+    const hide = document.createElement("button");
+    hide.type = "button";
+    hide.className = "lab-project-hide";
+    hide.title = `Скрыть дерево: ${region.title}`;
+    hide.setAttribute("aria-label", hide.title);
+    hide.style.left = `${region.x + region.width - 42}px`;
+    hide.style.top = `${region.y + 8}px`;
+    hide.innerHTML = '<span class="liquid-icon liquid-icon--Hide" aria-hidden="true"></span>';
+    hide.addEventListener("click", e => { e.stopPropagation(); toggleLabTreeHidden(placement.project.id); });
+    layer.appendChild(hide);
 
     const { positions, project, nodeSizes } = placement;
     const nodeGroup = document.createElement("div");
@@ -2563,7 +3445,7 @@ function renderLabMindmap(options = {}) {
     nodeGroup.style.height = `${worldH}px`;
     nodeGroup.style.transformOrigin = `${region.x + region.width / 2}px ${region.y + region.height / 2}px`;
     layer.appendChild(nodeGroup);
-    project.nodes.forEach((n) => {
+    Object.values(positions).forEach(({ node: n }) => {
       if (!isVisualNode(n)) return;
       const pos = positions[n.id];
       if (!pos) return;
@@ -2588,17 +3470,53 @@ function renderLabMindmap(options = {}) {
     void preloadAllRunningAuthors();
   }
   updateViewChrome();
+  renderTreeOverview();
+}
+
+function fitCameraToRegionRatio(region, ratio, animate = false) {
+  if (!region || !labCamera) return;
+  const viewport = labCamera.viewportSize();
+  const limit = Math.min(viewport.width / Math.max(1, region.width), viewport.height / Math.max(1, region.height)) * ratio;
+  if (animate) labCamera.flyToRegion(region, 600, 0, limit);
+  else labCamera.fitRegion(region, 0, limit);
 }
 
 function fitCameraToProgram(layout, projectId, { animate = false } = {}) {
-  const programId = findProgramIdForProject(state.lab?.grouped, projectId);
+  const programId = layout?.projectRegions?.[projectId]?.programId;
   const programRegion = findProgramRegion(layout, programId ?? "");
   if (programRegion) {
-    if (animate) labCamera.flyToRegion(programRegion);
-    else labCamera.fitRegion(programRegion);
+    fitCameraToRegionRatio(programRegion, .8, animate);
   } else {
-    labCamera.fitWorld();
+    fitCameraToRegionRatio(layout?.bbox, .85, animate);
   }
+}
+
+function treeContentRegion(layout, projectId) {
+  const placement = layout.placements.find(item => item.project.id === projectId);
+  if (!placement) return null;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const [id, pos] of Object.entries(placement.positions)) {
+    if (!isVisualNode(pos.node)) continue;
+    const size = placement.nodeSizes[id] || { w: 300, h: 130 };
+    const board = pos.node.node_type === "method" ? getBoardForNode(placement.project, pos.node) : null;
+    const activityHeight = board && (board.cards || []).some(card => card.column_id === "running") ? METHOD_ACTIVITY_H : 0;
+    const extra = board ? KANBAN_BELOW_H + activityHeight : 0;
+    left = Math.min(left, pos.x - size.w / 2 - 40);
+    right = Math.max(right, pos.x + size.w / 2 + 40);
+    top = Math.min(top, pos.y - size.h / 2 - 64);
+    bottom = Math.max(bottom, pos.y + size.h / 2 + extra + 60);
+  }
+  return Number.isFinite(left) ? { x: left, y: top, width: right - left, height: bottom - top } : placement.region;
+}
+
+function fitCameraToTree(layout, projectId, animate = false) {
+  const cell = layout.projectRegions[projectId];
+  const region = treeContentRegion(layout, projectId);
+  if (!cell || !region) return;
+  const viewport = labCamera.viewportSize();
+  const limit = Math.min(viewport.width / cell.width * 1.05, viewport.height / cell.height * .98);
+  if (animate) labCamera.flyToRegion(region, 600, 0, limit);
+  else labCamera.fitRegion(region, 0, limit);
 }
 
 function applyViewCamera(layout, options = {}) {
@@ -2613,7 +3531,7 @@ function applyViewCamera(layout, options = {}) {
   }
 
   if (options.fitLab) {
-    labCamera.fitWorld();
+    fitCameraToRegionRatio(layout.bbox, .85, options.flyAnimate);
     return;
   }
   if (options.fitProgram) {
@@ -2621,13 +3539,11 @@ function applyViewCamera(layout, options = {}) {
     return;
   }
   if (options.flyToProjectId && layout.projectRegions[options.flyToProjectId]) {
-    const region = layout.projectRegions[options.flyToProjectId];
-    if (options.flyAnimate) labCamera.flyToRegion(region);
-    else labCamera.fitRegion(region);
+    fitCameraToTree(layout, options.flyToProjectId, options.flyAnimate);
     return;
   }
   if (mode === "researcher" && projectId && layout.projectRegions[projectId]) {
-    labCamera.flyToRegion(layout.projectRegions[projectId]);
+    fitCameraToTree(layout, projectId, true);
     return;
   }
   if (mode === "teamlead") {
@@ -2635,7 +3551,7 @@ function applyViewCamera(layout, options = {}) {
     return;
   }
   if (mode === "chief") {
-    labCamera.fitWorld();
+    fitCameraToRegionRatio(layout.bbox, .85);
   }
 }
 
@@ -2657,10 +3573,12 @@ function updateViewChrome() {
     btn.setAttribute("aria-checked", active ? "true" : "false");
     btn.classList.toggle("is-active", active);
   });
+  renderCanvasNavigation();
 }
 
 function setViewMode(mode, { rerender = true } = {}) {
   if (!VIEW_MODES[mode]) mode = "chief";
+  autoViewMode = false;
   state.view.mode = mode;
   localStorage.setItem(VIEW_MODE_KEY, mode);
   updateViewChrome();
@@ -2670,6 +3588,7 @@ function setViewMode(mode, { rerender = true } = {}) {
     fitLab: mode === "chief",
     fitProgram: mode === "teamlead",
     flyToProjectId: mode === "researcher" ? state.project?.id : null,
+    flyAnimate: true,
   });
 }
 
@@ -2708,8 +3627,9 @@ function initViewControls() {
   updateViewChrome();
 }
 
-async function focusLabProject(projectId, { animate = false, reload = false } = {}) {
+async function focusLabProject(projectId, { animate = false, reload = false, fitTree = false, preserveScale = false } = {}) {
   if (!state.lab?.projectsById) return;
+  if (subgraphState.stack.length && subgraphState.projectId !== projectId) exitSubgraph(0);
   if (ensureLabTreeVisible(projectId)) {
     void loadProjectList(projectId);
   }
@@ -2741,7 +3661,15 @@ async function focusLabProject(projectId, { animate = false, reload = false } = 
   updateAgentChatScope();
   void refreshAgentChat();
   const mode = getViewMode();
-  if (mode === "teamlead") {
+  if (preserveScale && labCamera && labWorldLayoutFull?.projectRegions[projectId]) {
+    renderLabMindmap({ preserveCamera: true });
+    const region = labWorldLayoutFull.projectRegions[projectId];
+    const size = labCamera.viewportSize();
+    const x = size.width / 2 - (region.x + region.width / 2) * labCamera.scale;
+    const y = size.height / 2 - (region.y + region.height / 2) * labCamera.scale;
+    if (animate) labCamera._animateTo(x, y, labCamera.scale, 600);
+    else { labCamera.x = x; labCamera.y = y; labCamera._apply(); }
+  } else if (mode === "teamlead" && !fitTree) {
     renderLabMindmap({ fitProgram: true, flyAnimate: animate });
   } else {
     renderLabMindmap({
@@ -2806,7 +3734,7 @@ function renderMindmap(options = {}) {
     return;
   }
 
-  const trees = buildTree(state.project.nodes);
+  const trees = buildTree(projectTreeNodes(state.project.nodes));
   const root = trees[0];
   if (!root) {
     setStatus("В проекте нет корневого узла (problem)", true);
@@ -2861,7 +3789,7 @@ function renderMindmap(options = {}) {
     svg.setAttribute("height", String(h));
   }
 
-  state.project.nodes.forEach((n) => {
+  Object.values(positions).forEach(({ node: n }) => {
     if (!isVisualNode(n)) return;
     const pos = positions[n.id];
     if (!pos) return;
@@ -2870,54 +3798,20 @@ function renderMindmap(options = {}) {
     const el = document.createElement("button");
     el.type = "button";
     const verdictBadge =
-      n.node_type === "cause" ? VERDICT_BADGES[n.verdict] : null;
+      (n.source_node?.node_type || n.node_type) === "cause" ? VERDICT_BADGES[n.verdict] : null;
     el.className = `map-node ${n.node_type}${hasKanban ? " has-kanban clickable" : ""}${verdictBadge ? ` verdict-${n.verdict}` : ""}`;
     el.innerHTML = `
       <span class="node-label">${TYPE_LABELS[n.node_type]}</span>
       <span class="node-title">${escapeHtml(displayTitle(n))}</span>
       ${verdictBadge ? `<span class="node-verdict node-verdict--${n.verdict}" title="${verdictBadge.label}">${verdictBadge.mark}</span>` : ""}`;
-    el.addEventListener("click", (e) => {
-      e.stopPropagation();
+    wireMapNodeTitle(el, n, () => {
       if (hasKanban) openKanbanModal(n);
-      else openNodeModal(n);
-    });
-    el.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      if (!hasKanban) openNodeModal(n);
     });
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       if (hasKanban) openKanbanModal(n);
-      else openNodeModal(n);
     });
     const wrap = mountNode(pos, el, size, hasKanban, n.id);
-    if (n.node_type === "method" && hasResearchQuestions(n)) {
-      const counts = researchQuestionCounts(n);
-      const mapEl = wrap.firstElementChild;
-      const core = document.createElement("div");
-      core.className = "node-core has-method-questions";
-      wrap.classList.add("has-research-questions");
-      wrap.insertBefore(core, mapEl);
-      core.appendChild(mapEl);
-
-      const qBtn = document.createElement("button");
-      qBtn.type = "button";
-      qBtn.className = "method-questions-trigger";
-      qBtn.setAttribute(
-        "aria-label",
-        `Выводы: ${counts.definite} с чётким ответом, ${counts.tentative} предварительных`
-      );
-      qBtn.title = "Выводы по экспериментам";
-      qBtn.innerHTML = `<span class="rq-badge-q">?</span><span class="rq-badge-def">${counts.definite}</span><span class="rq-badge-sep">|</span><span class="rq-badge-tent">${counts.tentative}</span>`;
-      qBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        openMethodQuestionsModal(n);
-      });
-      qBtn.addEventListener("mousedown", (e) => e.stopPropagation());
-      core.appendChild(qBtn);
-      wireResearchQuestionBadge(wrap, qBtn);
-    }
     mountNodeActions(wrap, state.project, n, () => {}, size.w);
     if (hasKanban) appendKanbanBelow(wrap, n);
     mountNodePageIcons(wrap, state.project, n);
@@ -2930,6 +3824,7 @@ function renderMindmap(options = {}) {
 
 function showModal(id) {
   document.getElementById(id).classList.remove("hidden");
+  if (["knowledge-modal", "paper-modal"].includes(id)) updateWorkspaceSectionSelection();
   document.body.classList.add("modal-open");
   if (rqBellPanelOpen) setRqBellPanelOpen(false);
   if (["kanban-modal", "card-report-modal"].includes(id)) void syncWorkspaceChatContext();
@@ -2945,6 +3840,7 @@ function hideModal(id) {
     if (frame) frame.src = "about:blank";
   }
   document.getElementById(id).classList.add("hidden");
+  if (["knowledge-modal", "paper-modal"].includes(id)) updateWorkspaceSectionSelection();
   if (id === "kanban-modal") for (const popup of document.querySelectorAll('.kanban-header-popover:popover-open')) popup.hidePopover();
   if (id === "node-modal") resetNodeModal();
   if (id === "method-questions-modal") resetMethodQuestionsEditMode();
@@ -2981,6 +3877,7 @@ function getReportBlockEditor() {
       reportAutoSaveTimer = setTimeout(() => void saveCardReport(), 900);
     },
     onAgent: idea => void openReportInterview(idea),
+    onGlossary: term => void openGlossary(reportWriteProjectId(), term),
     onPaste: async (event, input, commit) => {
       const file = clipboardImageFile(event.clipboardData);
       if (!file) return;
@@ -3002,7 +3899,7 @@ function getReportBlockEditor() {
 }
 function reportGrillDraft(idea = "") {
   const seed = String(idea || "").trim();
-  if (/^\/(?:grill-me|grill_me|prose|question|run|make_report)(?:\s|$)/i.test(seed)) return seed;
+  if (/^\/(?:grill-me|grill_me|prose|compress|question|run|make_report)(?:\s|$)/i.test(seed)) return seed;
   return seed ? `/grill-me ${seed}` : "";
 }
 function formatReportGrillAnswer(text) {
@@ -3104,11 +4001,11 @@ async function refreshReportInterview() {
 async function refreshOpenReportFromServer(identity) {
   if (reportSyncBusy || identity !== reportIdentity() || reportLinkedReadOnly) return;
   const editor = document.getElementById("card-report-editor");
-  if (!editor || state.reportDirty || reportSaving || document.querySelector("#card-report-preview .report-block-input")) return;
+  if (!editor || state.reportDirty || reportSaving || document.querySelector("#card-report-preview .report-block-input, #card-report-preview .report-block:focus-within")) return;
   reportSyncBusy = true;
   try {
     const data = await KoiApi.getCardReport(reportWriteProjectId(), state.reportBoardId, state.reportCardId);
-    if (identity !== reportIdentity() || state.reportDirty || reportSaving || document.querySelector("#card-report-preview .report-block-input")) return;
+    if (identity !== reportIdentity() || state.reportDirty || reportSaving || document.querySelector("#card-report-preview .report-block-input, #card-report-preview .report-block:focus-within")) return;
     const content = typeof data?.content === "string" ? data.content : "";
     if (content && content !== editor.value && editor.value === reportLastSyncedContent) {
       editor.value = content;
@@ -3158,11 +4055,12 @@ function renderReportInterview() {
     const answerBody = item.purpose === "grill_me" || item.purpose === "report_grill"
       ? formatReportGrillAnswer(item.answer || "")
       : formatAgentChatReply(item.answer || "");
+    const answering = item.streaming || item.acp_active || item.live;
     const answerHtml = item.status === "answered" || item.streaming
       ? `<div class="agent-chat-reply${item.answer_kind === "warning" ? " agent-chat-reply--warning" : ""}">${answerBody}</div>`
       : stuck
         ? `<div class="agent-chat-reply agent-chat-reply--warning">Агент не ответил. Консоль закрыта или агент остановился. Напишите сообщение ещё раз.</div>`
-        : (isProcessing ? agentChatTypingHtml() : `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(agentChatPendingLabel(item))}</div>`);
+        : (isProcessing && answering ? agentChatTypingHtml() : `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(agentChatPendingLabel(item))}</div>`);
     article.innerHTML =
       `<div class="agent-chat-q-row">` +
       `<p class="agent-chat-q">${escapeHtml(item.question)}</p>` +
@@ -3221,9 +4119,13 @@ async function sendReportInterview(event) {
   reportInterviewSending = true; button.disabled = true; setReportInterviewStatus("Отправляем вопрос…");
   const command = reportChatCommand(question);
   try {
+    const researchScope = isResearchStart(question)
+      ? await confirmChatResearchScope(reportWriteProjectId(), state.reportBoardId) : null;
+    if (identity !== reportIdentity()) return;
+    if (isResearchStart(question) && !researchScope) { setReportInterviewStatus(""); return; }
     const conversation = await cardConversations.ensure();
     if (identity !== reportIdentity()) return;
-    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: chatCliAgent("report-interview") });
+    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: chatCliAgent("report-interview"), cli_model: chatCliModel("report-interview") });
     if (identity !== reportIdentity()) return;
     input.value = command.purpose === "grill_me" ? "/grill-me " : "";
     input.setSelectionRange(input.value.length, input.value.length);
@@ -3569,16 +4471,79 @@ async function refreshReportFilenameIfOpen(cardId) {
 }
 
 const FALLBACK_ALLOWED_CHILDREN = {
-  problem: ["cause"],
+  topic: ["problem", "direction", "program"],
+  direction: ["method", "program"],
+  program: ["program", "method"],
+  problem: ["method", "program", "cause"],
   cause: ["cause_evidence", "remediation"],
   cause_evidence: ["method"],
   remediation: ["method"],
   method: [],
 };
 
+function configureEdgeFields(form, parent, childType, node = null) {
+  const select = form.elements.edge_type;
+  const label = form.elements.edge_label;
+  const isProblem = parent?.node_type === "problem" && ["method", "program"].includes(childType);
+  const types = isProblem ? ["hypothesis", "evidence"] : ["direction"];
+  select.replaceChildren(...types.map(type => new Option(EDGE_LABELS[type], type)));
+  if (node && types.includes(node.edge_type)) select.value = node.edge_type;
+  if (node) label.value = node.edge_label || "";
+  const update = () => {
+    label.required = select.value === "hypothesis";
+    label.placeholder = label.required ? "Какое предположение проверяем?" : "Необязательно";
+  };
+  select.onchange = update;
+  update();
+}
+
+function openEdgeEditor(node, anchor) {
+  if (isHubMode() || !anchor) return;
+  const comment = anchor.querySelector(".tree-edge-comment");
+  if (!comment || comment.isContentEditable) return;
+  const target = node.edge_source || node;
+  const projectId = nodeWriteProjectId(target);
+  const previous = node.edge_source ? target.title : (node.edge_label || "");
+  const caption = comment.textContent;
+  comment.textContent = previous;
+  comment.contentEditable = "plaintext-only";
+  comment.setAttribute("role", "textbox");
+  comment.setAttribute("aria-label", "Комментарий связи");
+  let editing = true;
+  const finish = async (cancel = false) => {
+    if (!editing) return;
+    editing = false;
+    const next = comment.textContent.trim();
+    comment.removeAttribute("contenteditable");
+    comment.removeAttribute("role");
+    comment.removeAttribute("aria-label");
+    comment.onblur = null;
+    comment.onkeydown = null;
+    comment.textContent = caption;
+    if (cancel || next === previous) return;
+    try {
+      await KoiApi.patchNode(projectId, target.id, node.edge_source ? { title: next } : { edge_label: next });
+      state.project = await reloadProjectView();
+      syncLabProject(state.project);
+      renderMindmap({ preserveCamera: true });
+    } catch (error) { setStatus(error.message, true); }
+  };
+  comment.onblur = () => void finish();
+  comment.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      void finish(event.key === "Escape");
+      anchor.querySelector("button").focus({ preventScroll: true });
+    }
+  };
+  comment.focus({ preventScroll: true });
+  window.getSelection().selectAllChildren(comment);
+}
+
 function allowedChildTypes(parentType) {
   const fromMeta = state.meta?.allowed_children?.[parentType];
-  const list = (fromMeta?.length ? fromMeta : FALLBACK_ALLOWED_CHILDREN[parentType]) || [];
+  const list = (Array.isArray(fromMeta) ? fromMeta : FALLBACK_ALLOWED_CHILDREN[parentType]) || [];
   return list.filter((t) => t !== "experiment");
 }
 
@@ -3592,6 +4557,9 @@ function fillAddChildTypeSelect(parent) {
   const formatHint = document.getElementById("add-child-format-hint");
   const titleInput = document.querySelector("#add-child-form input[name=title]");
   const defaults = {
+    problem: "Название проблемы",
+    direction: "Название направления",
+    program: "Название инженерного решения",
     cause: "Причина: …",
     cause_evidence: "Доказательство: …",
     remediation: "Устранение: …",
@@ -3614,6 +4582,7 @@ function fillAddChildTypeSelect(parent) {
 
   const updateHints = () => {
     const nodeType = typeSelect.value || allowed[0];
+    configureEdgeFields(document.getElementById("add-child-form"), parent, nodeType);
     if (parentIntro) {
       parentIntro.textContent = formatAddParentIntro(parent.node_type, allowed, labels);
     }
@@ -3712,7 +4681,7 @@ async function patchNodeFields(nodeId, fields) {
     state.project = await reloadProjectView();
     syncLabProject(state.project);
     setStatus("Сохранено в project.md");
-    renderMindmap();
+    renderMindmap({ preserveCamera: true });
     return state.project.nodes.find((n) => n.id === nodeId);
   } catch (err) {
     setStatus(err.message, true);
@@ -3897,6 +4866,20 @@ function initKanbanModalChrome() {
 }
 
 function fillNodeEdit(node) {
+  const rootLabel = document.getElementById("node-root-type-label");
+  const rootSelect = document.getElementById("node-root-type");
+  rootLabel.classList.toggle("hidden", !!node.parent_id || isHubMode());
+  rootSelect.value = node.node_type;
+  rootSelect.onchange = async () => {
+    rootSelect.disabled = true;
+    try {
+      const updated = await patchNodeFields(node.id, { root_type: rootSelect.value });
+      if (updated) {
+        document.getElementById("node-modal-type").textContent = TYPE_LABELS[updated.node_type];
+        fillNodeEdit(updated);
+      } else rootSelect.value = node.node_type;
+    } finally { rootSelect.disabled = false; }
+  };
   renderInlineDisplay(
     document.getElementById("node-title-display"),
     node.title,
@@ -4274,13 +5257,7 @@ function openAddChildModal(parent) {
   document.getElementById("add-child-block").classList.remove("hidden");
   document.getElementById("node-modal-type").textContent =
     TYPE_LABELS[parent.node_type];
-  const pt = parent.node_type;
-  document.getElementById("node-modal-title").textContent =
-    pt === "problem"
-      ? "Добавить причину"
-      : pt === "cause"
-        ? "Добавить доказательство или гипотезу"
-        : "Добавить метод";
+  document.getElementById("node-modal-title").textContent = "Добавить узел";
   fillAddChildTypeSelect(parent);
   document.querySelector("#add-child-form").reset();
   fillAddChildTypeSelect(parent);
@@ -4288,6 +5265,19 @@ function openAddChildModal(parent) {
 }
 
 function openNodeModal(node) {
+  node = node.source_node || node;
+  const context = document.getElementById("node-source-context");
+  context.replaceChildren();
+  const related = state.project.nodes.filter(item => item.node_type === "cause"
+    && (item.id === node.parent_id || item.parent_id === node.id));
+  for (const source of related) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = `Исходная причина: ${source.title}`;
+    button.addEventListener("click", () => openNodeModal(source));
+    context.append(button);
+  }
   hideModal("kanban-modal");
   state.activeNodeId = node.id;
   document.getElementById("node-edit-block").classList.remove("hidden");
@@ -4297,11 +5287,11 @@ function openNodeModal(node) {
   fillNodeEdit(node);
 
   const delBtn = document.getElementById("btn-delete-node");
-  delBtn.classList.toggle("hidden", node.node_type === "problem");
+  delBtn.classList.toggle("hidden", !node.parent_id);
 
   const addMethodBtn = document.getElementById("btn-add-method");
-  const canAddMethod =
-    node.node_type === "cause_evidence" || node.node_type === "remediation";
+  const canAddMethod = canShowAddButton(node);
+  addMethodBtn.textContent = "+ Добавить узел";
   addMethodBtn.classList.toggle("hidden", !canAddMethod);
   addMethodBtn.onclick = () => openAddChildModal(node);
 
@@ -4338,6 +5328,8 @@ async function onAddChildSubmit(e) {
     await KoiApi.addNode(nodeWriteProjectId(parent), {
       parent_id: parentId,
       node_type: nodeType,
+      edge_type: fd.get("edge_type") || "direction",
+      edge_label: fd.get("edge_label")?.toString().trim() || "",
       title,
       description: "",
     });
@@ -4355,7 +5347,7 @@ async function onAddChildSubmit(e) {
 
 async function onDeleteNode() {
   const node = state.project.nodes.find((n) => n.id === state.activeNodeId);
-  if (!node || node.node_type === "problem") return;
+  if (!node || !node.parent_id) return;
   await requestDeleteNode(node);
 }
 
@@ -4438,7 +5430,7 @@ function syncDeleteNodeConfirmInput() {
 }
 
 async function requestDeleteNode(node) {
-  if (!node || node.node_type === "problem" || isHubMode()) return;
+  if (!node || !node.parent_id || isHubMode()) return;
   const ok = await askDeleteNodeConfirm(node);
   if (!ok) return;
   setStatus("Удаление…");
@@ -4458,7 +5450,7 @@ async function requestDeleteNode(node) {
 }
 
 function appendNodeDeleteButton(wrap, project, node, mount = (button) => wrap.appendChild(button)) {
-  if (!wrap || !node || node.node_type === "problem" || isHubMode()) return;
+  if (!wrap || !node || !node.parent_id || isHubMode()) return;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "node-delete";
@@ -4483,23 +5475,134 @@ function appendNodeDeleteButton(wrap, project, node, mount = (button) => wrap.ap
 }
 
 function mountNodeActions(wrap, project, node, activateProject, width) {
+  const visualType = node.node_type;
+  node = node.source_node || node;
+  const allowed = isHubMode() ? [] : allowedChildTypes(node.node_type);
   const actions = document.createElement("div");
   actions.className = "node-actions";
-  actions.style.setProperty("--node-action-parent-width", `${width}px`);
-  const mount = (button) => actions.appendChild(button);
-  if (shouldShowAddSlot(node)) {
-    mountAddNodeButton({
-      parent: node,
-      labels: state.meta?.labels || TYPE_LABELS,
-      allowedTypes: allowedChildTypes(node.node_type),
-      readOnly: isHubMode(),
-      onOpen: (parent) => { activateProject(); openAddChildModal(parent); },
-      mount,
+  actions.dataset.nodeType = visualType;
+  actions.style.top = wrap.querySelector(".map-node").style.height;
+  actions.style.left = `calc(50% - ${width / 2}px)`;
+  actions.addEventListener("mouseenter", () => hideNodeWorkersPanel(true));
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "node-actions-trigger";
+  trigger.innerHTML = allowed.length
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>';
+  trigger.title = "Действия с узлом";
+  trigger.setAttribute("aria-label", `Действия с узлом «${displayTitle(node)}»`);
+  trigger.setAttribute("aria-expanded", "false");
+  const menu = document.createElement("div");
+  menu.className = "node-action-menu";
+  menu.popover = "auto";
+  menu.id = `node-actions-${project.id}-${node.id}`;
+  menu.setAttribute("role", "group");
+  trigger.setAttribute("aria-controls", menu.id);
+  menu.setAttribute("aria-label", "Действия с узлом");
+  const mount = button => {
+    button.addEventListener("click", () => {
+      menu.hidePopover();
+      trigger.focus({ preventScroll: true });
+    }, { capture: true });
+    menu.appendChild(button);
+  };
+  if (!isHubMode()) {
+    const edit = document.createElement('button');
+    edit.type = 'button'; edit.textContent = 'Редактировать';
+    edit.addEventListener('click', () => {
+      activateProject();
+      wrap.querySelector('.map-node')?.dispatchEvent(new MouseEvent('dblclick', {bubbles:true, cancelable:true}));
     });
+    mount(edit);
+    if (!isCompositeVirtualId(project.id)) {
+    const create = document.createElement('button');
+    create.type = 'button'; create.textContent = 'Создать узел';
+    create.addEventListener('click', () => {
+      activateProject();
+      const position = labWorldLayoutFull?.placements.find(item => item.project.id === project.id)?.positions[node.id];
+      openCanvasNodeCreation(project.id, node.id, position ? {x:position.x + 344, y:position.y} : null);
+    });
+    mount(create);
+    const group = document.createElement('button');
+    group.type = 'button'; group.textContent = 'Создать сабграф';
+    group.addEventListener('click', () => {
+      activateProject();
+      if (nodeSelection.projectId !== project.id || !nodeSelection.ids.has(node.id)) selectCanvasNode(project, node, {shiftKey:false});
+      subgraphToolbar?.querySelector('[data-group]')?.click();
+    });
+    mount(group);
+    }
   }
-  mountNodeTypeHelp(wrap, node.node_type, mount);
-  appendNodeDeleteButton(wrap, project, node, mount);
-  if (!actions.children.length) return;
+  if (node.node_type === 'method' && getBoardForNode(project, node)) {
+    const boardButton = document.createElement('button');
+    boardButton.type = 'button';
+    boardButton.textContent = 'Открыть доску';
+    boardButton.addEventListener('click', () => { activateProject(); openKanbanModal(node); });
+    mount(boardButton);
+  }
+  for (const type of allowed) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `Добавить: ${TYPE_LABELS[type] || type}`;
+    button.dataset.nodeType = type;
+    button.addEventListener("click", () => {
+      activateProject();
+      openAddChildModal(node);
+      const select = document.querySelector("#add-child-form select");
+      select.value = type;
+      select.dispatchEvent(new Event("change"));
+      document.querySelector('#add-child-form input[name="title"]').focus();
+    });
+    mount(button);
+  }
+  if (allowed.length) {
+    const divider = document.createElement("div");
+    divider.className = "node-action-menu-divider";
+    divider.setAttribute("role", "separator");
+    menu.appendChild(divider);
+  }
+  mountNodeTypeHelp(wrap, node.node_type, button => {
+    button.textContent = "О типе узла";
+    mount(button);
+  });
+  appendNodeDeleteButton(wrap, project, node, button => {
+    button.textContent = "Удалить узел";
+    mount(button);
+  });
+  trigger.addEventListener("click", event => {
+    event.stopPropagation();
+    if (menu.matches(":popover-open")) { menu.hidePopover(); return; }
+    if (labCamera?._anim) { cancelAnimationFrame(labCamera._anim); labCamera._anim = null; }
+    hideNodeWorkersPanel(true);
+    menu.showPopover();
+    const anchor = trigger.getBoundingClientRect();
+    const rect = menu.getBoundingClientRect();
+    const canvasLeft = document.getElementById("mindmap-viewport").getBoundingClientRect().left;
+    const left = anchor.left - rect.width - 6 >= canvasLeft ? anchor.left - rect.width - 6 : anchor.right + 6;
+    menu.style.left = `${Math.max(8, Math.min(left, innerWidth - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(anchor.top, innerHeight - rect.height - 8))}px`;
+    menu.querySelector("button")?.focus({ preventScroll: true });
+  });
+  menu.addEventListener("toggle", event => trigger.setAttribute("aria-expanded", String(event.newState === "open")));
+  menu.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      menu.hidePopover();
+      trigger.focus();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...menu.querySelectorAll("button")];
+    const index = buttons.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+      : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next]?.focus({ preventScroll: true });
+  });
+  actions.addEventListener("pointerdown", event => event.stopPropagation());
+  actions.addEventListener("mousedown", event => event.stopPropagation());
+  actions.append(trigger, menu);
   wrap.appendChild(actions);
 }
 
@@ -5063,6 +6166,17 @@ function openKanbanModal(node) {
     if (popup.matches(":popover-open")) popup.hidePopover();
   }
   state.kanbanNodeId = node.id;
+  let questions = document.getElementById("kanban-questions");
+  if (!questions) {
+    questions = document.createElement("button");
+    questions.id = "kanban-questions";
+    questions.type = "button";
+    questions.className = "btn btn-small";
+    questions.textContent = "Выводы по экспериментам";
+    document.querySelector(".kanban-modal-actions").prepend(questions);
+  }
+  questions.hidden = !hasResearchQuestions(node);
+  questions.onclick = () => openMethodQuestionsModal(node);
   const board = getBoardForNode(state.project, node);
   if (!board) return;
 
@@ -5717,6 +6831,14 @@ function renderKanbanTagFilter(project, board) {
   const el = document.getElementById("kanban-tag-filter");
   if (!el) return;
 
+  const glossaryButton = document.getElementById("kanban-glossary-settings");
+  if (glossaryButton) {
+    glossaryButton.hidden = isHubMode() || !boardWriteProjectId(board);
+    glossaryButton.onclick = () => {
+      document.getElementById("kanban-board-filters")?.hidePopover();
+      void openGlossary(boardWriteProjectId(board));
+    };
+  }
   const settingsButton = document.getElementById("kanban-tags-settings");
   if (settingsButton) {
     settingsButton.hidden = isHubMode() || !boardWriteProjectId(board);
@@ -6605,9 +7727,13 @@ async function addCardToColumn(board, columnId, context = {}) {
 
 const PROJECTS_SIDEBAR_KEY = "koi-projects-sidebar";
 const LAB_HIDDEN_TREES_KEY = "koi-lab-hidden-trees";
+let hiddenTreesSaved = null;
+let hiddenTreesReady = null;
+let hiddenTreesSaveQueue = Promise.resolve();
 const ARCHIVED_TREES_KEY = "koi-archived-trees";
 const VIEW_MODE_KEY = "koi-view-mode";
 let projectsArchiveOpen = false;
+let settingsGrouped = null;
 let archivedTreeIds = null;
 let archivedTreesReady = null;
 let archiveSavePending = false;
@@ -6648,7 +7774,33 @@ function loadHiddenLabTrees() {
 }
 
 function saveHiddenLabTrees(ids) {
-  localStorage.setItem(LAB_HIDDEN_TREES_KEY, JSON.stringify([...ids]));
+  const snapshot = [...ids];
+  hiddenTreesSaved = new Set(snapshot);
+  try { localStorage.setItem(LAB_HIDDEN_TREES_KEY, JSON.stringify(snapshot)); } catch { /* Server remains authoritative. */ }
+  if (!isHubMode()) {
+    hiddenTreesSaveQueue = hiddenTreesSaveQueue.catch(() => {}).then(() => KoiApi.saveHiddenTrees(snapshot)).catch(error => {
+      setStatus(`Не удалось сохранить видимость деревьев: ${error.message}`, true);
+    });
+  }
+}
+
+async function restoreHiddenLabTrees() {
+  if (hiddenTreesSaved) return new Set(hiddenTreesSaved);
+  if (isHubMode()) return loadHiddenLabTrees();
+  if (!hiddenTreesReady) hiddenTreesReady = (async () => {
+    try {
+      const saved = await KoiApi.getHiddenTrees();
+      const ids = saved.ids ?? [...loadHiddenLabTrees()];
+      hiddenTreesSaved = new Set(ids);
+      if (saved.ids === null && ids.length) await KoiApi.saveHiddenTrees(ids);
+    } catch (error) {
+      console.warn("Hidden trees settings unavailable:", error);
+      hiddenTreesSaved = loadHiddenLabTrees();
+      hiddenTreesReady = null;
+    }
+    return hiddenTreesSaved;
+  })();
+  return new Set(await hiddenTreesReady);
 }
 
 function loadArchivedTrees() {
@@ -6711,8 +7863,8 @@ function isLabTreeHidden(id) {
   return Boolean(id) && ensureHiddenLabTrees().has(id);
 }
 
-function filterGroupedHiddenTrees(grouped) {
-  const hidden = offMapTreeIds();
+function filterGroupedHiddenTrees(grouped, { includeHidden = false } = {}) {
+  const hidden = includeHidden ? ensureArchivedTrees() : offMapTreeIds();
   if (!grouped || !hidden.size) return grouped;
   const memberIds = hiddenCompositeMemberIds(grouped);
   const groups = (grouped.groups || [])
@@ -6736,9 +7888,19 @@ function filterGroupedHiddenTrees(grouped) {
 function toggleLabTreeHidden(id) {
   if (!id || !state.lab) return;
   const hidden = ensureHiddenLabTrees();
-  if (hidden.has(id)) hidden.delete(id);
-  else hidden.add(id);
+  setLabTreeVisibility([id], hidden.has(id));
+}
+
+function setLabTreeVisibility(ids, show) {
+  if (!state.lab) return;
+  if (!show && subgraphState.stack.length && ids.includes(subgraphState.projectId)) exitSubgraph(0);
+  const hidden = ensureHiddenLabTrees();
+  for (const id of ids) { if (show) hidden.delete(id); else hidden.add(id); }
   saveHiddenLabTrees(hidden);
+  if (hidden.has(state.project?.id)) {
+    const next = Object.values(labWorldLayoutFull?.projectRegions || {}).find(region => !hidden.has(region.projectId));
+    if (next) activateAttentionProject(next.projectId);
+  }
   void loadProjectList(state.project?.id);
   if (state.lab.projectsById) {
     renderLabMindmap({ preserveCamera: true });
@@ -7362,6 +8524,9 @@ async function loadProjectList(activeId) {
 }
 
 function setActiveProjectInList(id) {
+  if (treeOverview) renderTreeOverview();
+  const canvasButton = document.getElementById("btn-project-canvas");
+  if (canvasButton) canvasButton.disabled = !id;
   document.querySelectorAll(".lab-project-frame, .lab-tree-edges, .lab-project-nodes").forEach((el) => {
     const active = el.dataset.projectId === id;
     el.classList.toggle("is-active", active);
@@ -7501,25 +8666,14 @@ async function submitCreateProjectForm(event) {
 
   const submitBtn = document.getElementById("create-project-submit");
   if (submitBtn) submitBtn.disabled = true;
-  setStatus("Создание проекта…");
+  setStatus("Открываем интервью…");
   try {
-    const p = await KoiApi.createProject({
-      title,
-      description,
-      tag,
-      programId,
-      programTitle,
-    });
     hideModal("create-project-modal");
-    projectsArchiveOpen = false;
-    if (state.lab) {
-      state.lab.projectsById[p.id] = p;
-      state.lab.grouped = await KoiApi.listProjectsGrouped();
-    }
-    await loadProjectList(p.id);
-    await switchProject(p.id);
-    setProjectsSidebarOpen(true);
-    setStatus("Проект создан");
+    await openLocalTreeInterview({
+      title, description, tag, programId, programTitle,
+      onBack: () => showModal("create-project-modal"),
+    });
+    setStatus("Настройка дерева исследования");
   } catch (err) {
     if (errorEl) {
       errorEl.textContent = err.message || "Не удалось создать проект";
@@ -8080,6 +9234,106 @@ async function openChatCard(params) {
   }
 }
 
+let gitSelectionToken;
+const gitSelection = new Set();
+const gitSubmitting = new Map();
+
+function gitPanelHtml(row, hasResult) {
+  const panel = row.git_panel;
+  if (!panel) return `<p class="agent-chat-empty">${escapeHtml(row.git_error || "Проверяем состояние Git…")}</p>`;
+  const selectionKey = JSON.stringify([row.id, row.git_snapshot]);
+  if (gitSelectionToken !== selectionKey) {
+    gitSelection.clear();
+    gitSelectionToken = selectionKey;
+  }
+  const pending = agentChatItems.find(item => item.conversation_id === row.id &&
+    item.status !== "answered" && (Array.isArray(item.git_selection) ||
+      (item.purpose === "git_chat" && ["Объединить изменения", "Проверить изменения"].includes(item.question))));
+  if (gitSubmitting.has(row.id) || pending) {
+    return '<section class="git-request git-sync-progress" role="status"><progress aria-label="Синхронизация с Git"></progress><strong>Идёт синхронизация с Git…</strong></section>';
+  }
+  const busy = gitSubmitting.has(row.id) || row.pending;
+  function entry(item, selectable) {
+    function link(key, title) {
+      if (!key) return escapeHtml(title);
+      const [board, card] = key.split("/");
+      const href = "?" + new URLSearchParams({project: row.project_id, board, card});
+      return `<a class="agent-chat-card-link" data-chat-card-link href="${escapeHtml(href)}">${escapeHtml(title)}</a>`;
+    }
+    const detail = (item.detail || "").trim();
+    const result = detail.match(/^(.{12,95}?[.!?])(?:\s|$)/u)?.[1];
+    const headline = item.questions?.length && item.label !== "Удалён вывод" && result
+      ? result.charAt(0).toLocaleUpperCase("ru") + result.slice(1) : item.title;
+    const body = headline !== item.title ? detail.slice(detail.indexOf(result) + result.length).trim() : detail;
+    const source = headline !== item.title ? link(item.card, item.title) : "";
+
+    return `<li>${selectable ? `<input type="checkbox" data-git-unit="${escapeHtml(item.id)}" aria-label="Отправить: ${escapeHtml(item.title)}" ${gitSelection.has(item.id) ? "checked" : ""} ${busy ? "disabled" : ""}>` : ""}<div><strong>${link(item.card, headline)}</strong><small>${escapeHtml(item.label)}</small>${body && body !== headline ? `<p>${escapeHtml(body)}</p>` : ""}${source}</div></li>`;
+  }
+  const button = (action, label, disabled) => `<button type="button" class="btn btn-primary" data-git-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
+  const blocked = panel.wrong_branch ? "Открыта другая ветка." : panel.merging ? "Завершите слияние перед синхронизацией." : "";
+  if (row.git_conflicts && row.git_conflicts === row.git_snapshot) {
+    return `<section class="git-request"><h3>Какие версии сохранить для конфликтующих файлов?</h3>${button("merge-local", "Локальные версии", busy)} ${button("merge-remote", "Входящие версии", busy)}</section>`;
+  }
+  const check = `<div class="git-selection-tools"><button type="button" class="btn" data-git-action="review" ${busy ? "disabled" : ""}>Проверить изменения</button></div>`;
+  let html = "";
+  if (panel.outgoing.length || panel.commits.length) {
+    const reason = blocked || (panel.history_blocked ? "Отправка остановлена: удалённая база карточек не подтверждена." : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
+    html += `<section class="git-request"><h3>↑ Отправить в Git</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><button class="btn" type="button" data-git-select="all" ${busy || gitSelection.size === panel.outgoing.length ? "disabled" : ""}>Выбрать все</button><button class="btn" type="button" data-git-select="none" ${busy || !gitSelection.size ? "disabled" : ""}>Снять выбор</button><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
+      <ul>${panel.outgoing.map(item => entry(item, true)).join("")}</ul>
+      ${panel.commits.length ? `<p>В отправку входят сохранённые коммиты</p><ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
+      ${reason ? `<p>${reason}</p>` : ""}${button("push", row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
+  }
+  if (panel.behind) {
+    const reason = blocked;
+    html += `<section class="git-request"><h3>↓ Получить из Git</h3><p>${escapeHtml(panel.authors.join(", "))}</p><ul>${panel.incoming.map(item => entry(item, false)).join("")}</ul>${reason ? `<p role="status">${reason}</p>` : ""}${button("pull", "Получить все · " + (panel.incoming.length || panel.behind), busy || reason)}</section>`;
+  }
+  if (!html && hasResult && !blocked) return check;
+  return check + (html || `<p class="git-panel-note">${blocked || (panel.dirty ? "Нет изменений карточек для отправки." : "Дерево синхронизировано")}</p>`);
+}
+
+function bindGitPanel(log, row) {
+  for (const button of log.querySelectorAll("[data-git-select]")) {
+    button.onclick = () => {
+      const selectAll = button.dataset.gitSelect === "all";
+      gitSelection.clear();
+      if (selectAll) for (const item of row.git_panel.outgoing) gitSelection.add(item.id);
+      renderAgentChatLog();
+      log.querySelector(`[data-git-select="${selectAll ? "none" : "all"}"]`)?.focus({preventScroll: true});
+    };
+  }
+  for (const checkbox of log.querySelectorAll("[data-git-unit]")) {
+    checkbox.onchange = () => {
+      const id = checkbox.dataset.gitUnit;
+      if (checkbox.checked) gitSelection.add(id);
+      else gitSelection.delete(id);
+      renderAgentChatLog();
+      log.querySelector(`[data-git-unit="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
+    };
+  }
+  for (const button of log.querySelectorAll("[data-git-action]")) {
+    button.onclick = async () => {
+      if (gitSubmitting.has(row.id) || row.pending) return;
+      gitSubmitting.set(row.id, button.dataset.gitAction);
+      const push = button.dataset.gitAction === "push";
+      renderAgentChatLog({scrollToBottom: true});
+      try {
+        const res = await KoiApi.sendAgentQuestion({project_id: row.project_id, conversation_id: row.id,
+          question: push ? "Отправить выбранные изменения" : button.dataset.gitAction === "review"
+            ? "Проверить изменения" : button.dataset.gitAction === "merge-local"
+              ? "Объединить с локальными вариантами" : button.dataset.gitAction === "merge-remote"
+                ? "Объединить с входящими вариантами" : "Объединить изменения",
+          git_snapshot: row.git_snapshot, git_selection: push ? [...gitSelection] : undefined});
+        if (mainConversations.row?.id === row.id && res?.item) {
+          agentChatItems = [res.item, ...agentChatItems.filter(i => i.id !== res.item.id)];
+          syncAgentChatPolling();
+        }
+        await refreshAgentChat();
+      } catch (err) { setAgentChatFormStatus(err.message, "error"); }
+      finally { gitSubmitting.delete(row.id); renderAgentChatLog(); }
+    };
+  }
+}
+
 function renderAgentChatLog({ scrollToBottom = false } = {}) {
   const log = document.getElementById("agent-chat-log");
   if (!log) return;
@@ -8089,22 +9343,26 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
   const prevScrollTop = log.scrollTop;
   const gitChat = mainConversations?.row?.kind === "git_sync";
   const items = [...agentChatItems].reverse().filter(item =>
-    !gitChat || item.purpose !== "git_notice" || item.git_notice_version >= 3);
-  if (!items.length) {
+    !gitChat || item.purpose !== "git_notice" || item.git_notice_version >= 5);
+  if (!items.length && !gitChat) {
     log.innerHTML = '<div class="agent-chat-empty"><p>Обсудите проект или дайте агенту задачу.</p></div>';
     return;
   }
+  const previousPending = new Set([...log.querySelectorAll(".is-pending")].map(el => el.dataset.id));
+  let completedId;
+  let hasResult = false;
   log.innerHTML = items
     .map((item) => {
       const status = item.status || "pending";
       const pending = status !== "answered";
       const isProcessing = status === "processing";
+      const answering = item.streaming || item.acp_active || item.live;
       const isWarning = item.answer_kind === "warning";
       const pendingLabel = agentChatPendingLabel(item);
       let answerHtml;
       if (item.streaming) {
         answerHtml = `<div class="agent-chat-reply">${formatAgentChatReply(item.answer)}</div>`;
-      } else if (isProcessing) {
+      } else if (isProcessing && answering) {
         answerHtml = agentChatTypingHtml();
       } else if (pending) {
         answerHtml =
@@ -8112,6 +9370,17 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       } else {
         const answer = gitChat ? (item.answer || "").replace(/(?:^|\n)Изменённые файлы:[\s\S]*/, "").trim() : item.answer;
         answerHtml = `<div class="agent-chat-reply${isWarning ? " agent-chat-reply--warning" : ""}">${formatAgentChatReply(answer || "")}</div>`;
+        const push = Array.isArray(item.git_selection);
+        if (gitChat && item.purpose === "git_chat" && (push || item.question.startsWith("Объединить "))) {
+          hasResult = true;
+          const success = !isWarning && (push ? answer.startsWith("Отправлено в Git") : answer.startsWith("Изменения объединены."));
+          const heading = success ? (push ? "Изменения отправлены в Git" : "Изменения получены из Git")
+            : (push ? "Отправка не выполнена" : "Получение не выполнено");
+          const count = push && item.git_selection.length ? `<p>Отправлено карточек: ${item.git_selection.length}</p>` : "";
+          const body = success ? count : formatAgentChatReply(answer || "Проверьте состояние Git.");
+          answerHtml = `<div role="status" class="agent-chat-reply git-operation-result${success ? "" : " agent-chat-reply--warning"}"><strong>${heading}</strong>${body}</div>`;
+          if (previousPending.has(item.id)) completedId = item.id;
+        }
       }
       return (
         `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}">` +
@@ -8128,9 +9397,15 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       );
     })
     .join("");
+  if (gitChat) {
+    log.insertAdjacentHTML("beforeend", gitPanelHtml(mainConversations.row, hasResult));
+    bindGitPanel(log, mainConversations.row);
+  }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });
   refreshInlineLoaderHints(log);
-  if (stickToBottom) {
+  if (completedId) {
+    log.querySelector(`[data-id="${CSS.escape(completedId)}"] .git-operation-result`)?.scrollIntoView({block: "nearest"});
+  } else if (stickToBottom) {
     log.scrollTop = log.scrollHeight;
   } else {
     log.scrollTop = prevScrollTop;
@@ -8407,9 +9682,217 @@ function initVoiceInput() {
 
 const CLI_AGENT_KEY = "koi-chat-cli-agent";
 
+const CLI_MODEL_KEY = "koi-chat-cli-model:";
+const cliModelLists = new Map();
+const cliModelLabels = new Map();
+let cliMenu = null;
+
 function chatCliAgent(panel = "agent-chat") {
   const value = document.querySelector(`#${panel}-form [data-cli-agent]:not(:disabled)`)?.value || "";
   return value || undefined;
+}
+
+function chatCliModel(panel = "agent-chat") {
+  const select = document.querySelector(`#${panel}-form [data-cli-agent]:not(:disabled)`);
+  return (select?.value && select.dataset.model) || undefined;
+}
+
+function savedCliModel(agent) {
+  try { return localStorage.getItem(CLI_MODEL_KEY + agent) || ""; } catch { return ""; }
+}
+
+function loadCliModels(agent) {
+  if (!cliModelLists.has(agent)) {
+    cliModelLists.set(agent, KoiApi.getAgentModels(agent).then((data) => {
+      const models = Array.isArray(data?.models) ? data.models : [];
+      models.forEach((model) => cliModelLabels.set(`${agent}\n${model.id}`, model.label || model.id));
+      if (!models.length) cliModelLists.delete(agent);
+      return models;
+    }).catch(() => { cliModelLists.delete(agent); return []; }));
+  }
+  return cliModelLists.get(agent);
+}
+
+function renderCliTrigger(select) {
+  const button = select.cliTrigger;
+  if (!button) return;
+  const agent = select.selectedOptions[0];
+  const model = select.dataset.model || "";
+  const label = cliModelLabels.get(`${select.value}\n${model}`);
+  button.disabled = select.disabled;
+  button.textContent = agent ? agent.textContent + (model ? ` · ${label || model}` : "") : "Нет доступных";
+  button.title = agent ? `Агент: ${agent.textContent}. Модель: ${model || "по умолчанию"}` : "Нет доступных агентов";
+  if (model && !label) void loadCliModels(select.value).then(() => cliModelLabels.has(`${select.value}\n${model}`) && renderCliTrigger(select));
+}
+
+function applyCliChoice(select, agent, model) {
+  select.value = agent;
+  select.dataset.model = model || "";
+  renderCliTrigger(select);
+}
+
+function setCliChoice(agent, model) {
+  try {
+    localStorage.setItem(CLI_AGENT_KEY, agent);
+    if (model) localStorage.setItem(CLI_MODEL_KEY + agent, model);
+    else localStorage.removeItem(CLI_MODEL_KEY + agent);
+  } catch { /* private mode */ }
+  document.querySelectorAll("[data-cli-agent]").forEach((select) => applyCliChoice(select, agent, model));
+}
+
+function closeCliMenu(focusTrigger = false) {
+  if (!cliMenu) return;
+  const { root, select, cleanup } = cliMenu;
+  cliMenu = null;
+  cleanup();
+  root.remove();
+  select.cliTrigger.setAttribute("aria-expanded", "false");
+  if (focusTrigger) select.cliTrigger.focus();
+}
+
+function openCliMenu(select) {
+  const reopen = cliMenu?.select !== select;
+  closeCliMenu();
+  if (!reopen || select.disabled) return;
+  const trigger = select.cliTrigger;
+  const root = document.createElement("div");
+  root.className = "agent-cli-menu";
+  const agents = document.createElement("div");
+  agents.className = "agent-cli-menu__panel";
+  agents.setAttribute("role", "menu");
+  agents.setAttribute("aria-label", "Агент");
+  agents.innerHTML = [...select.options].map((option) => `<button type="button" role="menuitemradio" aria-haspopup="menu" aria-expanded="false" aria-checked="${option.value === select.value}" data-agent="${escapeHtml(option.value)}"><span>${escapeHtml(option.textContent)}</span></button>`).join("");
+  const models = document.createElement("div");
+  models.className = "agent-cli-menu__panel agent-cli-menu__models";
+  models.setAttribute("role", "menu");
+  models.hidden = true;
+  const scroller = document.createElement("div");
+  scroller.className = "agent-cli-menu__scroll";
+  models.append(scroller);
+  root.append(agents, models);
+  document.body.append(root);
+
+  const anchor = trigger.getBoundingClientRect();
+  const above = anchor.top - agents.offsetHeight - 8;
+  agents.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - agents.offsetWidth - 8))}px`;
+  agents.style.top = `${above >= 8 ? above : anchor.bottom + 8}px`;
+
+  let openItem = null;
+  let hoverTimer = 0;
+  const placeModels = () => {
+    if (!openItem || models.hidden) return;
+    const panel = agents.getBoundingClientRect();
+    const row = openItem.getBoundingClientRect();
+    let left = panel.right + 6;
+    if (left + models.offsetWidth > innerWidth - 8) left = Math.max(8, panel.left - models.offsetWidth - 6);
+    const top = Math.min(Math.max(8, row.top + row.height / 2 - models.offsetHeight / 2), innerHeight - models.offsetHeight - 8);
+    models.style.left = `${left}px`;
+    models.style.top = `${Math.max(8, top)}px`;
+  };
+  const showModels = async (item, focusSelected = false) => {
+    const agent = item.dataset.agent;
+    if (openItem !== item) {
+      openItem = item;
+      agents.querySelectorAll("[data-agent]").forEach((row) => {
+        row.classList.toggle("is-open", row === item);
+        row.setAttribute("aria-expanded", String(row === item));
+      });
+      models.hidden = false;
+      models.setAttribute("aria-label", `Модели ${item.textContent}`);
+      scroller.innerHTML = `<p class="agent-cli-menu__note">Загружаем модели…</p>`;
+      placeModels();
+      const list = await loadCliModels(agent);
+      if (cliMenu?.root !== root || openItem !== item) return;
+      const current = agent === select.value ? select.dataset.model || "" : savedCliModel(agent);
+      scroller.innerHTML = [{ id: "", label: "По умолчанию" }, ...list].map((model) => `<button type="button" role="menuitemradio" aria-checked="${model.id === current}" data-model="${escapeHtml(model.id)}" title="${escapeHtml(model.id || "Модель из настроек CLI")}"><span>${escapeHtml(model.label || model.id)}</span></button>`).join("");
+      placeModels();
+      const checked = models.querySelector('[aria-checked="true"]') || models.querySelector("[data-model]");
+      scroller.scrollTop = checked.offsetTop - scroller.clientHeight / 2 + checked.offsetHeight / 2;
+    }
+    if (focusSelected) (models.querySelector('[aria-checked="true"]') || models.querySelector("[data-model]"))?.focus();
+  };
+
+  agents.addEventListener("pointerover", (event) => {
+    const item = event.target.closest("[data-agent]");
+    if (!item || item === openItem) return;
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => void showModels(item), openItem ? 120 : 0);
+  });
+  models.addEventListener("pointerenter", () => clearTimeout(hoverTimer));
+  agents.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-agent]");
+    if (item) void showModels(item);
+  });
+  models.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-model]");
+    if (!item || !openItem) return;
+    setCliChoice(openItem.dataset.agent, item.dataset.model);
+    closeCliMenu(true);
+  });
+  root.addEventListener("keydown", (event) => {
+    const inModels = models.contains(document.activeElement);
+    const items = [...(inModels ? models : agents).querySelectorAll("button")];
+    const index = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    } else if (!inModels && index >= 0 && ["ArrowRight", "Enter", " "].includes(event.key)) {
+      event.preventDefault();
+      void showModels(items[index], true);
+    } else if (inModels && event.key === "ArrowLeft") {
+      event.preventDefault();
+      openItem?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      if (inModels) openItem?.focus();
+      else closeCliMenu(true);
+    } else if (event.key === "Tab") {
+      closeCliMenu();
+    }
+  });
+  const outside = (event) => {
+    if (!root.contains(event.target) && !trigger.contains(event.target)) closeCliMenu();
+  };
+  const dismiss = (event) => {
+    if (!root.contains(event.target)) closeCliMenu();
+  };
+  document.addEventListener("pointerdown", outside, true);
+  window.addEventListener("resize", dismiss);
+  window.addEventListener("scroll", dismiss, true);
+  cliMenu = {
+    root, select,
+    cleanup: () => {
+      clearTimeout(hoverTimer);
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    },
+  };
+  trigger.setAttribute("aria-expanded", "true");
+  const current = agents.querySelector('[aria-checked="true"]') || agents.querySelector("[data-agent]");
+  current?.focus();
+  if (current) void showModels(current);
+}
+
+function initCliPickers() {
+  document.querySelectorAll("[data-cli-agent]").forEach((select) => {
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "agent-cli-select agent-cli-trigger";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-label", "Выбрать агента и модель");
+    select.hidden = true;
+    select.after(trigger);
+    select.cliTrigger = trigger;
+    trigger.addEventListener("click", () => openCliMenu(select));
+    trigger.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      if (!cliMenu) openCliMenu(select);
+    });
+    renderCliTrigger(select);
+  });
 }
 
 async function refreshCliAgents() {
@@ -8432,12 +9915,20 @@ async function refreshCliAgents() {
     select.innerHTML = available.length
       ? available.map((agent) => `<option value="${escapeHtml(agent.id)}">${escapeHtml(agent.label)}</option>`).join("")
       : `<option value="">Нет доступных</option>`;
-    select.value = chosen;
     select.disabled = !available.length;
+    applyCliChoice(select, chosen, chosen ? savedCliModel(chosen) : "");
     delete select.dataset.conversation;
   });
   if (mainConversations) syncConversationAgent(mainConversations, "agent-chat");
   if (cardConversations) syncConversationAgent(cardConversations, "report-interview");
+}
+
+async function confirmChatResearchScope(projectId, boardId) {
+  const project = state.project?.id === projectId ? state.project : await KoiApi.getProject(projectId);
+  const board = boardId ? project.boards?.[boardId] : null;
+  const method = board && project.nodes?.find(n => n.id === board.owner_node_id);
+  if (boardId && !method) throw new Error("Не удалось найти метод. Откройте его канбан заново.");
+  return confirmResearchScope({methodTitle: method?.title, projectTitle: project.title});
 }
 
 async function submitAgentQuestion(e) {
@@ -8457,8 +9948,12 @@ async function submitAgentQuestion(e) {
     return;
   }
 
-  if (!mainConversations.contextScope?.card_id && /^\/(?:grill-me|grill_me|prose|run|make_report)(?:\s|$)/i.test(text)) {
+  if (!mainConversations.contextScope?.card_id && /^\/(?:grill-me|grill_me|prose|compress|run|make_report)(?:\s|$)/i.test(text)) {
     setAgentChatFormStatus("Откройте карточку, чтобы выполнить эту команду.", "error");
+    return;
+  }
+  if (isResearchStart(text) && !projectId) {
+    setAgentChatFormStatus("Сначала выберите дерево для автоисследования.", "error");
     return;
   }
   const { method_id, node_id } = agentChatContext();
@@ -8468,6 +9963,13 @@ async function submitAgentQuestion(e) {
 
   try {
     const command = reportChatCommand(text);
+    const epoch = mainConversations.epoch;
+    const scope = mainConversations.contextScope || mainConversations.row;
+    const boardId = scope?.board_id;
+    const researchScope = isResearchStart(text)
+      ? await confirmChatResearchScope(projectId, boardId) : null;
+    if (epoch !== mainConversations.epoch) return;
+    if (isResearchStart(text) && !researchScope) { setAgentChatFormStatus(""); return; }
     const conversation = await mainConversations.ensure();
     const cid = conversation.id;
     const res = await KoiApi.sendAgentQuestion({
@@ -8477,11 +9979,13 @@ async function submitAgentQuestion(e) {
       card_id: conversation.card_id,
       git_snapshot: conversation.git_snapshot,
       question: command.question,
+      research_scope: researchScope || undefined,
       purpose: conversation.card_id ? command.purpose : command.purpose === "question" ? "question" : "agent",
       report_markdown: conversation.card_id === state.reportCardId ? document.getElementById("card-report-editor").value : undefined,
       method_id: method_id || undefined,
       node_id: node_id || undefined,
       cli_agent: chatCliAgent(),
+      cli_model: chatCliModel(),
     });
     if (!res?.item?.id) throw new Error("Сервер не подтвердил отправку. Попробуйте ещё раз.");
     if (cid !== mainConversations.row?.id) return;
@@ -9033,14 +10537,18 @@ async function refreshProjectDiscovery() {
   try {
     const data = await KoiApi.getProjectDiscovery(projectDiscoveryRevision);
     if (!data?.ok) return;
-    projectDiscoveryRevision = data.revision ?? projectDiscoveryRevision;
     const changes = data.changes || {};
     const added = changes.added || [];
     const removed = changes.removed || [];
     const changed = changes.changed || [];
-    if (!added.length && !removed.length && !changed.length) return;
+    if (!added.length && !removed.length && !changed.length) {
+      projectDiscoveryRevision = data.revision ?? projectDiscoveryRevision;
+      return;
+    }
 
     const currentId = state.project?.id;
+    const previousNode = state.project?.nodes?.find((n) => n.id === state.kanbanNodeId);
+    const previousBoard = previousNode && getBoardForNode(state.project, previousNode);
     await loadLab();
     if (currentId) {
       await loadProjectList(currentId);
@@ -9052,13 +10560,15 @@ async function refreshProjectDiscovery() {
       await loadProjectList();
     }
 
-    if (added.length || removed.length) {
-      renderLabMindmap({ fitLab: getViewMode() === "chief" });
-    } else {
-      for (const item of changed) {
-        refreshKanbanActivityForProject(item.id);
-      }
+    renderLabMindmap({
+      fitLab: (added.length > 0 || removed.length > 0) && getViewMode() === "chief",
+    });
+    const node = state.project?.nodes?.find((n) => n.id === state.kanbanNodeId);
+    const board = node && getBoardForNode(state.project, node);
+    if (board && isKanbanModalOpen() && JSON.stringify(board) !== JSON.stringify(previousBoard)) {
+      renderActiveKanbanView(board, node);
     }
+    projectDiscoveryRevision = data.revision ?? projectDiscoveryRevision;
 
     for (const item of added) {
       const title = (item.title || item.id || "проект").trim();
@@ -9105,7 +10615,7 @@ function syncConversationAgent(controller, panel) {
   const select = document.querySelector(`#${panel}-form [data-cli-agent]`);
   const backend = controller.row?.backend;
   if (select && select.dataset.conversation !== controller.row?.id) {
-    if (backend && [...select.options].some(o => o.value === backend)) select.value = backend;
+    if (backend && [...select.options].some(o => o.value === backend)) applyCliChoice(select, backend, controller.row?.model);
     select.dataset.conversation = controller.row?.id || "";
   }
 }
@@ -9118,8 +10628,6 @@ function withLiveAnswer(data) {
 function initUnifiedNavigation() {
   if (isHubMode() || !usesChatNavigation()) return;
   const sidebar = document.getElementById("agent-chat-conversations");
-  localStorage.removeItem(LAB_HIDDEN_TREES_KEY);
-  if (state.lab) state.lab.hiddenTreeIds = new Set();
   const workspace = document.getElementById("workspace");
   workspace.classList.add("unified-navigation", "compact-chat");
   document.body.classList.add("navigation-left", "unified-workspace");
@@ -9136,14 +10644,14 @@ function initUnifiedNavigation() {
   chatToggle.setAttribute("aria-controls", "agent-chat-conversations");
   chatToggle.classList.remove("btn-chat-toggle");
   chatToggle.classList.add("conversation-icon-button");
-  chatToggle.querySelector("svg path").setAttribute("d", "M9 4v16");
   layout.querySelector(".conversation-nav-toggle").remove();
   layout.querySelector(".conversation-rail").prepend(chatToggle);
   const themeToggle = document.getElementById("btn-theme");
   themeToggle.classList.add("conversation-icon-button");
   layout.querySelector(".conversation-rail").append(themeToggle);
   layout.querySelector(".conversation-rail").append(document.getElementById("btn-app-variant"));
-  document.body.append(toolbar.querySelector(".rq-bell-wrap"));
+  const notifications = toolbar.querySelector(".rq-bell-wrap");
+  if (notifications) chatToggle.after(notifications);
   toolbar.parentElement.prepend(document.querySelector(".topbar-start"));
   document.getElementById("agent-chat-panel").classList.remove("hidden");
   syncWorkspaceSidebarToggle(true);
@@ -9170,6 +10678,7 @@ function initUnifiedNavigation() {
   sidebar.replaceChildren(management);
   const openList = () => {
     workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
+    researchChatNavigation.host.append(actions);
     toggleAgentChatPanel(false);
   };
   researchChatNavigation = new ResearchChatNavigation({ sidebar,
@@ -9190,12 +10699,25 @@ function initUnifiedNavigation() {
     },
     chooseTree: id => {
       if (id === "global") return;
-      if (state.lab?.projectsById?.[id]) return focusLabProject(id, {animate: true});
+      if (state.lab?.projectsById?.[id]) return focusLabProject(id, {animate: true, fitTree: researchChatNavigation.quick});
       if (isCompositeVirtualId(id)) return switchComposite(id.slice("composite:".length));
       return switchProject(id);
+    },
+    leaveContext: async () => {
+      if (!document.getElementById("card-report-modal").classList.contains("hidden")) {
+        await closeReportModal();
+        if (!document.getElementById("card-report-modal").classList.contains("hidden")) return false;
+      }
+      hideModal("kanban-modal");
+      await syncWorkspaceChatContext();
     }, openList, collapse: toggleWorkspaceSidebar
   });
   researchChatNavigation.host.append(actions);
+  if (researchChatNavigation.quick) {
+    createProject.className = 'btn conversation-icon-button research-quick-create-tree';
+    createProject.replaceChildren(createProject.querySelector('svg'));
+    document.getElementById('btn-app-variant').before(createProject);
+  }
   for (const type of ["pointerdown", "wheel"]) document.getElementById("mindmap-viewport").addEventListener(type, () => {
     researchChatNavigation.followActive = true;
   }, {passive: true});
@@ -9203,12 +10725,9 @@ function initUnifiedNavigation() {
   manage.className = "conversation-icon-button research-manage";
   manage.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>'; manage.title = "Управление деревьями"; manage.setAttribute("aria-label", "Управление деревьями");
   manage.setAttribute("aria-pressed", "false");
-  manage.onclick = () => {
-    const show = !workspace.classList.contains("is-managing-trees"); openList();
-    workspace.classList.toggle("is-managing-trees", show); manage.setAttribute("aria-pressed", String(show));
-    renderUnifiedNavigation();
-  };
+  manage.onclick = () => document.getElementById("btn-app-variant").click();
   layout.querySelector(".conversation-rail").insertBefore(manage, themeToggle);
+  if (researchChatNavigation.quick) document.getElementById('btn-app-variant').replaceChildren(manage.firstElementChild.cloneNode(true));
   const chatHeader = panel.querySelector(".agent-chat-header");
   const back = document.getElementById("btn-chat-collapse"); back.setAttribute("aria-label", "Вернуться к чатам"); back.title = "Вернуться к чатам";
   chatHeader.prepend(back);
@@ -9415,14 +10934,9 @@ function initAgentChat() {
     });
   }
   document.getElementById("agent-chat-log").addEventListener("click", event => void chooseAgentChatContext(event));
-  attachSkillMenu(document.getElementById("agent-chat-input"), { getProjectId: () => mainConversations.contextScope?.card_id ? agentChatProjectId() : null });
+  attachSkillMenu(document.getElementById("agent-chat-input"), { getProjectId: agentChatProjectId, getCardId: () => mainConversations.contextScope?.card_id, getMethodId: () => mainConversations.contextScope?.board_id });
   attachSkillMenu(document.getElementById("report-interview-input"), { getProjectId: reportWriteProjectId });
-  document.querySelectorAll("[data-cli-agent]").forEach((select) => {
-    select.addEventListener("change", () => {
-      try { localStorage.setItem(CLI_AGENT_KEY, select.value); } catch { /* private mode */ }
-      document.querySelectorAll("[data-cli-agent]").forEach((other) => { other.value = select.value; });
-    });
-  });
+  initCliPickers();
   void refreshCliAgents();
   document.getElementById("btn-chat-collapse")?.addEventListener("click", () => {
     document.getElementById("workspace").classList.remove("is-chat-list-hidden");
@@ -9508,7 +11022,7 @@ function setTheme(theme) {
 
 function initTheme() {
   const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  const theme = stored === "dark" ? "dark" : "light";
+  const theme = document.documentElement.dataset.appVariant !== "quick" && stored === "dark" ? "dark" : "light";
   if (theme === "light") {
     document.documentElement.setAttribute("data-theme", "light");
   } else {
@@ -9751,6 +11265,8 @@ async function loadKnowledgeTab() {
 
 function openKnowledgeModal() {
   if (!state.project) return;
+  if (!document.getElementById("knowledge-modal").classList.contains("hidden")) return;
+  if (workspaceSectionBusy("knowledge-modal")) return;
   knowledgeState.tab = "index";
   knowledgeState.docPath = null;
   showModal("knowledge-modal");
@@ -12556,6 +14072,8 @@ async function requestPaperGeneration() {
 
 function openPaperModal() {
   if (!state.project) return;
+  if (!document.getElementById("paper-modal").classList.contains("hidden")) return;
+  if (workspaceSectionBusy("paper-modal")) return;
   const els = paperEls();
   bindPaperFrameLoad();
   paperState.lastPdfStamp = null;
@@ -12657,6 +14175,100 @@ function initPaper() {
   });
 }
 
+function workspaceSectionBusy(exceptId = "") {
+  const paper = document.getElementById("paper-modal");
+  if (paper && paper.id !== exceptId && !paper.classList.contains("hidden")) {
+    paper.querySelector(".modal-close")?.click();
+    if (!paper.classList.contains("hidden")) return true;
+  }
+  const canvas = document.querySelector(".project-canvas[open]");
+  if (canvas && canvas.id !== exceptId) {
+    if (canvas.requestSectionClose) canvas.requestSectionClose();
+    else canvas.querySelector("[data-close]")?.click();
+    if (canvas.open) return true;
+  }
+  const widgets = document.getElementById("widgets-dialog");
+  if (widgets?.open && widgets.id !== exceptId) widgets.close();
+  const knowledge = document.getElementById("knowledge-modal");
+  if (knowledge && knowledge.id !== exceptId && !knowledge.classList.contains("hidden")) hideModal("knowledge-modal");
+  const literature = document.getElementById("workspace-literature");
+  if (literature && literature.id !== exceptId) literature.hidden = true;
+  return false;
+}
+
+function initWorkspaceSections() {
+  const canvas = document.querySelector(".canvas-wrap");
+  if (!canvas) return;
+  for (const id of ["knowledge-modal", "paper-modal"]) {
+    const section = document.getElementById(id);
+    if (!section) continue;
+    section.classList.add("workspace-section");
+    canvas.append(section);
+  }
+  const widgets = document.getElementById("widgets-dialog");
+  if (widgets) { widgets.classList.add("workspace-section"); canvas.append(widgets); }
+  const dock = document.querySelector(".workspace-dock");
+  const header = document.querySelector(".topbar-row");
+  if (!dock || !header) return;
+  header.append(dock);
+  const viewModes = document.querySelector(".mindmap-view-chrome .view-control--canvas");
+  if (viewModes) header.insertBefore(viewModes, dock);
+  const tree = document.createElement("button");
+  tree.type = "button"; tree.id = "btn-research-trees";
+  tree.className = "workspace-dock__item";
+  tree.title = "Деревья"; tree.setAttribute("aria-label", "Деревья");
+  tree.innerHTML = '<span class="liquid-icon liquid-icon--TreeSection" aria-hidden="true"></span>';
+  tree.addEventListener("click", () => { if (!workspaceSectionBusy()) updateWorkspaceSectionSelection(); });
+  dock.prepend(tree);
+  const icons = {"btn-knowledge":"Book", "btn-related-work":"Copy", "btn-paper":"Edit", "btn-widgets":"Star", "btn-project-canvas":"Graph"};
+  for (const [id, name] of Object.entries(icons)) {
+    const button = document.getElementById(id); const svg = button?.querySelector("svg");
+    if (!svg) continue;
+    const icon = document.createElement("span"); icon.className = `liquid-icon liquid-icon--${name}`;
+    icon.setAttribute("aria-hidden", "true"); svg.replaceWith(icon);
+    button.setAttribute("aria-label", button.title);
+  }
+  const literatureLink = document.getElementById("btn-related-work");
+  document.getElementById("btn-widgets")?.addEventListener("click", event => {
+    if (workspaceSectionBusy("widgets-dialog")) { event.stopImmediatePropagation(); event.preventDefault(); }
+  }, true);
+  literatureLink?.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    if (literatureLink.classList.contains("is-needs-branch")) { setStatus("Сначала выберите ветку проекта", true); return; }
+    if (workspaceSectionBusy("workspace-literature")) return;
+    let panel = document.getElementById("workspace-literature");
+    if (!panel) {
+      panel = document.createElement("section"); panel.id = "workspace-literature";
+      panel.className = "workspace-section workspace-literature";
+      panel.innerHTML = '<header><strong>RelatedWork</strong><button type="button" aria-label="Закрыть раздел">×</button></header><iframe title="Литература и обзор статей"></iframe>';
+      panel.querySelector("button").addEventListener("click", () => { panel.hidden = true; updateWorkspaceSectionSelection(); });
+      canvas.append(panel);
+    }
+    const frame = panel.querySelector("iframe");
+    if (panel.dataset.href !== literatureLink.href) { frame.src = literatureLink.href; panel.dataset.href = literatureLink.href; }
+    panel.hidden = false;
+    updateWorkspaceSectionSelection();
+  });
+  document.addEventListener("researchos:section-closed", updateWorkspaceSectionSelection);
+  document.addEventListener("researchos:section-open", updateWorkspaceSectionSelection);
+  updateWorkspaceSectionSelection();
+}
+
+function updateWorkspaceSectionSelection() {
+  const selected = !document.getElementById("knowledge-modal")?.classList.contains("hidden") ? "btn-knowledge"
+    : !document.getElementById("paper-modal")?.classList.contains("hidden") ? "btn-paper"
+    : document.querySelector(".project-canvas[open]") ? "btn-project-canvas"
+    : document.getElementById("widgets-dialog")?.open ? "btn-widgets"
+    : document.getElementById("workspace-literature") && !document.getElementById("workspace-literature").hidden ? "btn-related-work"
+    : "btn-research-trees";
+  for (const id of ["btn-research-trees", "btn-knowledge", "btn-related-work", "btn-paper", "btn-widgets", "btn-project-canvas"]) {
+    const item = document.getElementById(id);
+    if (item?.tagName === "BUTTON") item.setAttribute("aria-pressed", String(id === selected));
+    else if (item) { if (id === selected) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current"); }
+  }
+}
+
 function initKnowledge() {
   document.getElementById("btn-knowledge")?.addEventListener("click", openKnowledgeModal);
   document.getElementById("knowledge-tab-index")?.addEventListener("click", () => {
@@ -12675,6 +14287,7 @@ function initKnowledge() {
 }
 
 async function init() {
+  initWorkspaceSections();
   initKanbanHeaderPopovers();
   const hubMode = isHubMode();
   if (!hubMode) await initAppVariant(KoiApi, async () => {
@@ -12683,11 +14296,39 @@ async function init() {
     if (paperState.texDirty && !(await savePaperTex())) throw new Error("Сохраните статью и повторите попытку.");
     if (document.querySelector('.modal:not(.hidden)')) throw new Error("Закройте открытое окно и повторите попытку.");
     preserveVariantDrafts({ main: mainConversations, card: cardConversations });
+  }, {
+    refresh: async () => {
+      await restoreArchivedTrees();
+      settingsGrouped = await KoiApi.listProjectsGrouped();
+    },
+    groups: () => sidebarGroups(settingsGrouped).map(group => ({
+      title: group.title || "Без программы",
+      trees: programLayoutItems(group, hiddenCompositeMemberIds({groups: [group]})).map(tree => ({
+        ...tree, archived: isTreeArchived(tree.id),
+      })),
+    })),
+    archive: setTreeArchived,
   });
   initImageLightbox();
   if (!hubMode) void initWidgets({ api: KoiApi, skip: false });
   if (!hubMode) {
     initKnowledge();
+  document.getElementById("btn-project-canvas")?.addEventListener("click", async () => {
+    if (workspaceSectionBusy()) return;
+    const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+    if (!projectId) {
+      setStatus("Выберите дерево, чтобы открыть холст");
+      return;
+    }
+    const title = state.lab?.projectsById?.[projectId]?.title || state.project?.title || projectId;
+    try {
+      const { openProjectCanvas } = await import("./project-canvas.js");
+      openProjectCanvas(projectId, title);
+      updateWorkspaceSectionSelection();
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  });
     initPaper();
   }
   initTheme();
@@ -12725,6 +14366,7 @@ async function init() {
     if (e.key === "Escape") {
       if (document.getElementById("app-variant-dialog")?.open) return;
       if (document.getElementById("tag-settings-dialog")?.open) return;
+      if (document.getElementById("glossary-dialog")?.open) return;
       if (document.activeElement?.classList.contains("inline-edit-field")) return;
       const deleteConfirmModal = document.getElementById("delete-node-confirm-modal");
       if (deleteConfirmModal && !deleteConfirmModal.classList.contains("hidden")) {
@@ -13108,4 +14750,11 @@ async function openTagSettings(board) {
     document.getElementById("tag-settings-cancel").onclick = close;
     dialog.oncancel = event => { event.preventDefault(); void close(); };
   } catch (err) { status.textContent = err.message; }
+}
+
+// Global vocabulary remains reachable without opening a tree.
+const globalGlossaryButton = document.getElementById("global-glossary-settings");
+if (globalGlossaryButton) {
+  globalGlossaryButton.hidden = isHubMode();
+  globalGlossaryButton.onclick = () => void openGlossary();
 }

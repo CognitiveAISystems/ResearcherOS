@@ -127,9 +127,10 @@ def test_removed_board_features_have_no_api_routes() -> None:
     assert not any("/dag" in path or "/milestones" in path for path in paths)
 
 
-def test_delete_node_route_maps_application_not_found_to_http_404() -> None:
+def test_delete_node_route_maps_application_not_found_to_http_404(tmp_path) -> None:
     client = TestClient(app)
-    with patch(
+    with patch("api.routers.projects.require_project", return_value=Project(id="demo", title="Demo")), \
+        patch("api.routers.projects._subgraphs_path", return_value=tmp_path / "groups.json"), patch(
         "api.routers.projects.project_commands.delete_node",
         side_effect=project_commands.EntityNotFoundError("Node not found"),
     ):

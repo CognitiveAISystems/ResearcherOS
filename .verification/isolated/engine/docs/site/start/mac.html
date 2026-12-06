@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Установка на Mac · ResearcherOS</title>
+  <meta name="description" content="Установка ResearcherOS из готового DMG или скриптом из исходников." />
+
+
+<link rel="stylesheet" href="../css/theme-page.css" />
+  <link rel="stylesheet" href="../css/theme-theme.css?v=20261021-unified" />
+<link rel="stylesheet" href="../css/image-viewer.css?v=1" />
+</head>
+<body class="page-detail">
+  <header class="site-header site-header--detail">
+    <div class="site-header__inner">
+      <a class="brand" href="../theme.html" aria-label="ResearcherOS — на главную">
+        ResearcherOS
+      </a>
+      <nav class="nav" aria-label="Основное">
+        <a href="../theme.html#about">О проекте</a>
+        <a href="../theme.html#versions">Версии</a>
+        <a href="../theme.html#start" aria-current="page">Как начать</a>
+        <a href="../theme.html#skills">Навыки</a>
+        <a href="../theme.html#lessons">Уроки</a>
+        <a href="https://github.com/CognitiveAISystems/ResearcherOS">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="article">
+    <a class="back-link" href="../theme.html#start">← Как начать</a>
+    <h1 class="article__title">Установка на Mac</h1>
+    <p class="article__lead">Скачайте готовое приложение для своего Mac или установите его скриптом из исходников.</p>
+    <h2>Готовое приложение</h2>
+    <ol class="steps">
+      <li>Откройте <a href="https://github.com/CognitiveAISystems/ResearcherOS/releases/latest">стабильный релиз</a>.
+        Для A/B-тестирования выберите выпуск <code>beta-test</code> с отметкой Pre-release на
+        <a href="https://github.com/CognitiveAISystems/ResearcherOS/releases">странице релизов</a>.</li>
+      <li>Скачайте DMG <code>arm64</code> для Apple Silicon (M1 и новее) или <code>x64</code> для Intel.</li>
+      <li>Откройте DMG и перенесите <code>ResearcherOS.app</code> в папку Applications.
+        Если нет прав на общую папку, используйте <code>~/Applications</code>.</li>
+      <li>Запустите приложение и пройдите первоначальную настройку.</li>
+    </ol>
+    <p>Для установки из DMG не нужны клонирование репозитория, Python или Node.js.
+      Для подключения исследовательских репозиториев нужен Git.</p>
+    <h2>Альтернатива: установка скриптом</h2>
+    <ol class="steps">
+      <li><strong>Клонируйте репозиторий</strong>
+        <div class="example"><pre><code>git clone https://github.com/CognitiveAISystems/ResearcherOS.git ReseachOS</code></pre></div>
+        <p>Если Git ещё не установлен, macOS может предложить установить инструменты разработчика.
+          Дождитесь установки и повторите команду.</p></li>
+      <li><strong>Откройте установщик</strong>
+        <p>Откройте папку ReseachOS/installers в Finder и дважды щёлкните по файлу
+          «Установить ResearcherOS.command».</p></li>
+      <li><strong>Дождитесь окончания установки</strong>
+        <p>Откроется окно Терминала с этапами установки. Понадобится интернет:
+          установщик загрузит инструменты и зависимости, соберёт приложение и поместит его
+          в <code>~/Applications/ResearcherOS.app</code>. Homebrew и пароль администратора не нужны.</p></li>
+      <li><strong>Настройте ResearcherOS</strong>
+        <p>Установщик откроет приложение с мастером настройки. Сначала можно указать готовую папку
+          <code>tree</code>. Если её нет, мастер предложит репозиторий с исследовательской веткой,
+          затем — новый репозиторий с кодом. Материалы подключённого репозитория хранятся в
+          <code>~/Documents/tree/&lt;проект&gt;/koi-structure/</code>, отдельно от кода.
+          Повторный запуск установщика снова откроет мастер. Ранее подключённые проекты сохранятся.
+          При следующих обычных запусках сервер запускается вместе с приложением.</p></li>
+    </ol>
+    <h2>Разрешение macOS</h2>
+    <p>Если macOS блокирует запуск из-за неизвестного разработчика, откройте
+      «Системные настройки → Конфиденциальность и безопасность» и разрешите запуск.
+      DMG выпускаются с локальной ad-hoc-подписью без сертификата Developer ID и notarization Apple.
+      Скриптовая установка тоже не требует сертификата.</p>
+    <h2>Первый проект</h2>
+    <p>Создайте проект кнопкой «+ Новый проект» или
+      <a href="with-code.html">подключите существующий код</a>.
+      Для работы агента отдельно установите поддерживаемую программу агента для командной строки
+      и войдите в свою учётную запись.</p>
+    <h2>Обновление</h2>
+    <p>При установке из DMG закройте ResearcherOS и замените приложение новой версией из того же канала.
+      Настройки и исследовательские данные хранятся отдельно; обновление поверх прежней установки ещё требует ручной проверки.</p>
+    <p>При установке скриптом закройте ResearcherOS, выполните <code>git pull</code> в папке репозитория
+      и снова запустите установщик. Настройки и исследовательские проекты сохранятся.</p>
+    <h2>Если установка прервалась</h2>
+    <p>Установщик покажет путь к журналу в <code>.run/logs/</code>.
+      После устранения причины его можно запустить повторно. При обновлении прежнее приложение
+      сохраняется до окончания сборки и копирования новой версии.</p>
+    <p>CI проверяет установку из DMG и запуск на Apple Silicon и Intel. Проверка Gatekeeper после скачивания
+      через браузер на отдельном Mac пока не выполнена. Более старые версии macOS отдельно не проверялись.</p>
+  </main>
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <span>ResearcherOS · code / hub</span>
+      <a href="https://github.com/CognitiveAISystems/ResearcherOS">CognitiveAISystems/ResearcherOS</a>
+    </div>
+  </footer>
+  <script src="../js/site.js?v=5"></script>
+<script src="../js/image-viewer.js?v=1"></script>
+</body>
+</html>

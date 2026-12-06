@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from api.schemas import (
@@ -38,7 +40,7 @@ from koi.agent_chat.worker import (
     stop_agent_worker,
     worker_running,
 )
-from koi.adapters.agent_backends import backend_status, cli_agents
+from koi.adapters.agent_backends import backend_status, cli_agents, cli_models
 from koi.adapters.repository import load_project
 from koi.adapters.settings_store import (
     AGENT_CHAT_MODES,
@@ -78,7 +80,19 @@ def get_conversations(project_id: str | None = None, board_id: str | None = None
         raise HTTPException(400, "Project required")
     if project_id:
         _check_scope(project_id, board_id, card_id)
-    return {"items": conversations.list_conversations(project_id, board_id, card_id)}
+    if not board_id and not card_id:
+        from koi.adapters.project_mount import list_mounts
+        conversations.ensure_git_chats(m.project_id for m in list_mounts()
+                                       if not project_id or m.project_id == project_id)
+    return {"items": [row for row in conversations.list_conversations(project_id, board_id, card_id)
+                      if row.get("kind") not in ("literature", "morphology", "morphology_explain")]}
+
+
+@router.get("/projects/{project_id}/skills")
+def get_project_skills(project_id: str, level: Literal["card", "method", "tree"]):
+    _check_scope(project_id)
+    from koi.agent_chat.project_skills import menu
+    return menu(project_id, level)
 
 
 @router.post("/agent-conversations")
@@ -107,14 +121,49 @@ def _conversation(cid):
 
 @router.get("/agent-conversations/{cid}")
 def get_conversation(cid: str):
+    from koi.agent_chat import research
+    from koi.agent_chat import acp_client
+    from koi.agent_chat import approvals
+    from koi.agent_chat.interrupt import live_for, reclaim_dead_turns
+    reclaim_dead_turns(conversation_id=cid)
     row = _conversation(cid)
+    if row.get("kind") == "git_sync" and (row.get("git_panel") or {}).get("version") != 5:
+        from koi.agent_chat import git_changes
+        mount = git_changes.get_mount(row["project_id"])
+        if mount and mount.git_sync_branch:
+            try:
+                with git_changes.LOCK:
+                    state = git_changes.snapshot(mount)
+                    row.update(git_snapshot=state["token"], git_panel=state["panel"])
+                    conversations.update(cid, git_snapshot=state["token"], git_panel=state["panel"])
+            except (RuntimeError, OSError, ValueError):
+                row["git_error"] = "Не удалось проверить состояние Git."
+        else:
+            row["git_error"] = "Для дерева не настроена синхронизация Git."
     items = conversations.messages(cid)
     active = next((i for i in items if i["status"] != "answered"), None)
-    return {"conversation": row, "items": items, "live": live.snapshot(active) if active else None}
+    current_live = acp_client.snapshot(cid) or (live_for(active) if active else None)
+    consent = approvals.snapshot(cid) if active else None
+    if consent:
+        current_live = {**(current_live or {}), **consent}
+    return {"conversation": row, "items": items, "live": current_live,
+            "participants": research.participants(cid)}
+
+
+@router.get("/agent-conversations/{cid}/participants/{agent_id}")
+def get_research_participant(cid: str, agent_id: str):
+    from koi.agent_chat import research
+    _conversation(cid)
+    try:
+        return {"events": research.events(cid, agent_id)}
+    except KeyError as exc:
+        raise HTTPException(404, "Agent not found in this conversation") from exc
 
 
 @router.delete("/agent-conversations/{cid}")
 def delete_conversation(cid: str):
+    if (conversations.find(cid) or {}).get("kind") == "git_sync":
+        raise HTTPException(409, "Чат синхронизации закреплён за деревом.")
     try:
         item_ids = conversations.delete(cid)
     except KeyError:
@@ -190,7 +239,7 @@ def choose_conversation_context(cid: str, body: ConversationContextChoiceBody, b
             try:
                 post_agent_chat(AgentChatBody(
                     **scope.model_dump(), conversation_id=cid, question=item["question"],
-                    purpose=item.get("purpose", "agent"), cli_agent=row.get("backend"),
+                    purpose=item.get("purpose", "agent"), cli_agent=row.get("backend"), cli_model=row.get("model"),
                     method_id=method_id, node_id=method_id,
                 ), background_tasks)
             except Exception:
@@ -209,18 +258,26 @@ def get_conversation_activity(cid: str):
 
 @router.post("/agent-conversations/{cid}/cancel")
 def cancel_conversation(cid: str):
-    _conversation(cid)
+    # Stopping an existing local chat must work even after its card was removed.
+    if not conversations.find(cid):
+        raise HTTPException(404, "Chat not found")
     item = next((i for i in conversations.messages(cid) if i["status"] != "answered"), None)
-    return {"ok": _cancel_turn(item) if item else False}
+    from koi.agent_chat import research
+    from koi.agent_chat import acp_client
+    acp_cancelled = acp_client.cancel(cid)
+    research_cancelled = research.request_cancel(cid)
+    return {"ok": (_cancel_turn(item) if item else False) or research_cancelled or acp_cancelled}
 
 
 @_locked
 def _cancel_turn(item):
+    from koi.agent_chat.interrupt import turn_alive
     item = find_item(item["id"])
     if not item or item["status"] == "answered":
         return False
     live.request_cancel(item["id"])
-    if item["status"] == "pending":
+    # Pending always; processing only when the runner/owner is already gone.
+    if item["status"] == "pending" or not turn_alive(item):
         submit_answer(item["id"], "Остановлено пользователем.", answer_kind="warning")
     return True
 
@@ -230,14 +287,21 @@ def cancel_agent_chat_item(item_id: str):
     item = find_item(item_id)
     if not item:
         raise HTTPException(404, "Сообщение не найдено")
-    _check_scope(item["project_id"], item.get("board_id"), item.get("card_id"))
     return {"ok": _cancel_turn(item)}
 
 
 @router.post("/agent-conversations/{cid}/permission")
 def decide_permission(cid: str, body: PermissionBody):
     _conversation(cid)
-    raise HTTPException(409, "Нет активного запроса разрешения")
+    from koi.agent_chat import acp_client
+    from koi.agent_chat import approvals
+    try:
+        if approvals.decide(cid, body.permission_id, body.option_id):
+            return {"ok": True}
+        acp_client.decide(cid, body.permission_id, body.option_id)
+    except ValueError as exc:
+        raise HTTPException(409, "Нет активного запроса разрешения") from exc
+    return {"ok": True}
 
 
 def _run_agent_chat_item(item_id: str) -> None:
@@ -270,13 +334,20 @@ def get_agent_backends():
     return backend_status()
 
 
+@router.get("/agent/backends/{agent_id}/models")
+def get_agent_models(agent_id: str):
+    if not any(row["id"] == agent_id for row in cli_agents()):
+        raise HTTPException(404, "Агент не найден")
+    return {"models": cli_models(agent_id)}
+
+
 @router.post("/agent-chat")
 @_locked
 def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> dict:
     _check_scope(body.project_id, getattr(body, "board_id", None), getattr(body, "card_id", None))
     if not body.project_id and not getattr(body, "conversation_id", None):
         raise HTTPException(400, "Chat required")
-    if getattr(body, "purpose", "agent") in ("prose", "run") and not (getattr(body, "card_id", None) and getattr(body, "board_id", None)):
+    if getattr(body, "purpose", "agent") in ("prose", "compress", "run") and not (getattr(body, "card_id", None) and getattr(body, "board_id", None)):
         raise HTTPException(400, "Откройте карточку, чтобы выполнить эту команду.")
     cid = getattr(body, "conversation_id", None)
     conversation = _conversation(cid) if cid else None
@@ -285,12 +356,18 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
     if cid and any(i["status"] != "answered" for i in conversations.messages(cid)):
         raise HTTPException(409, "Дождитесь ответа в этом чате")
     cli_agent = getattr(body, "cli_agent", None) or (conversation or {}).get("backend") or None
+    cli_model = (getattr(body, "cli_model", None) if getattr(body, "cli_agent", None)
+                 else (conversation or {}).get("model")) or None
     git_chat = (conversation or {}).get("kind") == "git_sync"
     if cli_agent and not git_chat:
         row = next((agent for agent in cli_agents() if agent["id"] == cli_agent), None)
         if row is None or not row["available"]:
             label = row["label"] if row else cli_agent
             raise HTTPException(400, f"{label} сейчас недоступен. Проверьте, что CLI установлен.")
+        if cli_model and not any(m["id"] == cli_model for m in cli_models(cli_agent)):
+            raise HTTPException(400, f"Модель {cli_model} недоступна для {row['label']}.")
+    else:
+        cli_model = None
     if getattr(body, "card_id", None):
         project = load_project(body.project_id, sync_reports=False)
         board = next((b for b in project.boards if b.id == body.board_id), None)
@@ -303,6 +380,7 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
         item = enqueue_question(
             body.project_id,
             body.question,
+            research_scope=getattr(body, "research_scope", None),
             method_id=body.method_id,
             node_id=body.node_id,
             purpose="git_chat" if git_chat else getattr(body, "purpose", "agent"),
@@ -310,14 +388,15 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             card_id=getattr(body, "card_id", None),
             report_markdown=getattr(body, "report_markdown", ""),
             cli_agent=cli_agent,
+            cli_model=cli_model,
             **({"conversation_id": cid} if cid else {}),
-            **({"git_snapshot": getattr(body, "git_snapshot", None)} if git_chat else {}),
+            **({"git_snapshot": getattr(body, "git_snapshot", None), "git_selection": getattr(body, "git_selection", None)} if git_chat else {}),
         )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
     if cid:
-        conversations.update(cid, backend=cli_agent, **({"title": body.question[:80]} if conversation["title"] == "Новый чат" else {}))
+        conversations.update(cid, backend=cli_agent, model=cli_model, **({"title": body.question[:80]} if conversation["title"] == "Новый чат" else {}))
     answered = False
     item = find_item(item["id"]) or item
 
@@ -359,12 +438,14 @@ def get_agent_chat_activity(project_id: str, board_id: str | None = None, card_i
 
 @router.get("/agent-chat")
 def get_agent_chat(project_id: str, board_id: str | None = None, card_id: str | None = None) -> dict:
+    from koi.agent_chat.interrupt import live_for, reclaim_dead_turns
     if load_project(project_id, sync_reports=False) is None:
         raise HTTPException(404, "Project not found")
+    reclaim_dead_turns()
     items = list_for_project(project_id, limit=10000, board_id=board_id, card_id=card_id)
     if card_id is None:
         items = [i for i in items if not i.get("card_id")][:30]
-    return {"items": [{**i, "live": live.snapshot(i)} for i in items]}
+    return {"items": [{**i, "live": live_for(i)} for i in items]}
 
 
 @router.patch("/agent-chat/{item_id}")

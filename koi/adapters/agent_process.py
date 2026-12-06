@@ -9,16 +9,59 @@ import threading
 import time
 
 
+def windows_process_start(pid: int) -> str:
+    """Return the creation time of a live Windows process."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    query_limited_information = 0x1000
+    synchronize = 0x100000
+    wait_timeout = 258
+    handle = kernel.OpenProcess(query_limited_information | synchronize, False, pid)
+    if not handle:
+        return ""
+    try:
+        created, exited, system, user = (wintypes.FILETIME() for _ in range(4))
+        if kernel.GetProcessTimes(handle, created, exited, system, user):
+            if kernel.WaitForSingleObject(handle, 0) == wait_timeout:
+                return f"windows:{created.dwHighDateTime}:{created.dwLowDateTime}"
+        return ""
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        return bool(windows_process_start(pid))
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 class AgentCancelled(Exception):
     pass
 
 
-def run_json(command, prompt, *, cwd, timeout, on_event, is_cancelled=None):
+def run_json(command, prompt, *, cwd, timeout, on_event, is_cancelled=None, on_started=None,
+             feed_stdin=True, env=None):
     if is_cancelled and is_cancelled():
         raise AgentCancelled
     process = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-        encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
+        encoding="utf-8", errors="replace", start_new_session=os.name != "nt", env=env)
+    stdin, stdout = process.stdin, process.stdout
+    assert stdin is not None and stdout is not None  # stdin/stdout=subprocess.PIPE
     finished = threading.Event()
     expired = threading.Event()
     deadline = time.monotonic() + timeout
@@ -46,12 +89,15 @@ def run_json(command, prompt, *, cwd, timeout, on_event, is_cancelled=None):
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
+        if on_started is not None:
+            on_started(process.pid)
         try:
-            process.stdin.write(prompt)
-            process.stdin.close()
+            if feed_stdin:
+                stdin.write(prompt)
+            stdin.close()
         except BrokenPipeError:
             pass
-        for line in process.stdout:
+        for line in stdout:
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
@@ -70,6 +116,6 @@ def run_json(command, prompt, *, cwd, timeout, on_event, is_cancelled=None):
         if process.poll() is None:
             kill_group()
             process.wait()
-        for stream in (process.stdin, process.stdout):
+        for stream in (stdin, stdout):
             if getattr(stream, "close", None) and not getattr(stream, "closed", False):
                 stream.close()

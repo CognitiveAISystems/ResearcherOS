@@ -13,6 +13,7 @@ from koi.adapters.workspace import get_workspace
 _ws = get_workspace()
 
 from koi.agent_chat.formatting import ANSWER_FORMAT_INSTRUCTIONS
+from koi.agent_chat.project_skills import context as skill_context
 from koi.agent_chat.card_links import INSTRUCTIONS as CARD_LINK_INSTRUCTIONS
 from koi.adapters.agent_chat_queue import list_for_project, find_item, list_pending, mark_processing, submit_answer
 from koi.adapters.card_reports import read_report
@@ -91,13 +92,16 @@ def build_context(item_id: str) -> dict:
     if item is None:
         raise SystemExit(f"Queue item not found: {item_id}")
 
+    from koi.adapters.glossary import context as glossary_context
+    vocabulary = glossary_context(item.get("project_id"))
+
     if item.get("purpose") in ("git_notice", "git_chat"):
         from koi.agent_chat.git_changes import POLICY, snapshot, _summary, _diff, get_mount
         mount = get_mount(item["project_id"])
         if mount is None:
             raise SystemExit("Дерево больше не подключено к рабочему пространству.")
         state = snapshot(mount)
-        return {"queue_id": item_id, "project_id": item["project_id"], "purpose": item["purpose"],
+        return {"glossary": vocabulary, "queue_id": item_id, "project_id": item["project_id"], "purpose": item["purpose"],
                 "user_question": item["question"], "git_instructions": POLICY,
                 "git_snapshot": state["token"], "summary": _summary(state), "diff": _diff(mount, state)}
 
@@ -110,6 +114,7 @@ def build_context(item_id: str) -> dict:
         contexts = for_program(catalog(), program_id)
         allowed = {p["project_id"] for p in contexts}
         return {
+            "glossary": vocabulary,
             "queue_id": item["id"], "project_id": None,
             "purpose": item.get("purpose", "agent"), "user_question": item["question"],
             "workspace_root": str(_ws.agent_cwd()),
@@ -139,7 +144,7 @@ def build_context(item_id: str) -> dict:
     scope_node = None
 
     board = next((b for b in project.boards if b.id == item.get("board_id")), None)
-    method_id = item.get("method_id") or (board.owner_node_id if board else None)
+    method_id = board.owner_node_id if board else item.get("method_id")
     if method_id:
         method = next((n for n in project.nodes if n.id == method_id), None)
         if method:
@@ -168,6 +173,7 @@ def build_context(item_id: str) -> dict:
         "make_report": "koi-execute-card/SKILL.md",
         "run": "koi-execute-card/SKILL.md",
         "prose": "koi-prose-style/SKILL.md",
+        "compress": "koi-reader-rewrite/SKILL.md",
     }
     if item.get("card_id"):
         history = messages(item_conversation(item))
@@ -191,6 +197,9 @@ def build_context(item_id: str) -> dict:
             interview["task"] = "Собери отчёт по этой задаче, следуя скиллу koi-execute-card."
     return {
         **interview,
+        **skill_context(
+            project.id, method_id=method_id, board_id=item.get("board_id"), card_id=item.get("card_id"), question=item["question"]),
+        "glossary": vocabulary,
         "queue_id": item["id"],
         "enqueued_at": item["enqueued_at"],
         "user_question": item["question"],

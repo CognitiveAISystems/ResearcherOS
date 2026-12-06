@@ -136,3 +136,30 @@ def save_archived_tree_ids(ids: list[str]) -> list[str]:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     return sorted(set(ids))
+
+
+def hidden_tree_ids() -> list[str] | None:
+    destination = application_support_dir() / "hidden-trees.json"
+    try:
+        payload = json.loads(destination.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(payload, list) or any(not isinstance(item, str) for item in payload):
+        raise ValueError("Invalid hidden trees settings")
+    return payload
+
+
+def save_hidden_tree_ids(ids: list[str]) -> list[str]:
+    destination = application_support_dir() / "hidden-trees.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(sorted(set(ids)), stream, ensure_ascii=False)
+            stream.write("\n")
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return sorted(set(ids))

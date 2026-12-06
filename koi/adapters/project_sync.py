@@ -64,6 +64,8 @@ def _is_git_repo(path: Path) -> bool:
 
 def _koi_rel(mount: ProjectMount) -> str:
     """Path of koi-structure relative to the git cwd that owns it."""
+    if is_under_tree(mount.koi_root):
+        return mount.koi_root.relative_to(sync_worktree_path(mount)).as_posix()
     try:
         return mount.koi_root.relative_to(mount.repo_root).as_posix()
     except ValueError:
@@ -76,6 +78,14 @@ def _koi_git_cwd(mount: ProjectMount) -> Path:
     if is_under_tree(mount.koi_root):
         return sync_worktree_path(mount)
     return mount.repo_root
+
+
+def _koi_pathspecs(mount: ProjectMount) -> list[str]:
+    rel = _koi_rel(mount)
+    # Additional trees share the research branch but have independent changes.
+    if mount.koi_root.name == KOI_STRUCTURE_DIR:
+        return [rel, f":(exclude){rel}/trees"]
+    return [rel]
 
 
 def _path_under(path: Path, parent: Path) -> bool:
@@ -167,7 +177,7 @@ def _dirty_koi_paths(mount: ProjectMount) -> list[str]:
         "--porcelain",
         "--ignore-submodules=dirty",
         "--",
-        koi_rel,
+        *_koi_pathspecs(mount),
     )
     if st.returncode != 0:
         return []
@@ -409,7 +419,7 @@ def tree_preferred_worktree(mount: ProjectMount) -> Path:
     from koi.adapters.project_mount import is_under_tree, tree_worktree_for
 
     if is_under_tree(mount.koi_root):
-        return mount.koi_root.parent
+        return sync_worktree_path(mount)
     return tree_worktree_for(mount.repo_root.parent, mount.repo_root.name)
 
 
@@ -426,8 +436,11 @@ def _copy_koi_tree(mount: ProjectMount, target_root: Path) -> None:
     if _path_under(mount.koi_root, target_root) and mount.koi_root.resolve() == dst.resolve():
         # Working copy already is the sync worktree — nothing to copy.
         return
+    if mount.koi_root.name == KOI_STRUCTURE_DIR and (dst / "trees").exists():
+        raise ValueError("Нельзя копировать основное дерево поверх других деревьев в worktree; используйте канонический layout tree/.")
     if dst.exists():
         shutil.rmtree(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(mount.koi_root, dst, ignore=_ignore_local_koi)
 
 
@@ -586,6 +599,11 @@ def _koi_needs_push(mount: ProjectMount) -> bool:
     if not _remote_sync_ref(repo, branch):
         return True
 
+    worktree = sync_worktree_path(mount)
+    if _worktree_active(worktree):
+        diff = _run_git(worktree, "diff", "--quiet", f"origin/{branch}", "HEAD", "--", *_koi_pathspecs(mount))
+        return diff.returncode != 0
+
     proc = subprocess.run(
         ["git", "archive", f"origin/{branch}", koi_rel],
         cwd=repo,
@@ -643,8 +661,11 @@ def push_mount(
             "message": err or "worktree setup failed",
         }
 
-    _copy_koi_tree(mount, wt)
-    added = _run_git(wt, "add", "-A", koi_rel)
+    try:
+        _copy_koi_tree(mount, wt)
+    except ValueError as exc:
+        return {"ok": False, "project_id": mount.project_id, "action": "failed", "message": str(exc)}
+    added = _run_git(wt, "add", "-A", "--", *_koi_pathspecs(mount))
     if added.returncode != 0:
         return {
             "ok": False,
@@ -653,7 +674,7 @@ def push_mount(
             "message": _git_error(added),
         }
 
-    st = _run_git(wt, "status", "--porcelain", "--", koi_rel)
+    st = _run_git(wt, "status", "--porcelain", "--", *_koi_pathspecs(mount))
     if not st.stdout.strip():
         return {
             "ok": True,
@@ -663,7 +684,7 @@ def push_mount(
         }
 
     commit_msg = message or f"projects({mount.project_id}): sync koi-structure"
-    committed = _run_git(wt, "commit", "-m", commit_msg)
+    committed = _run_git(wt, "commit", "-m", commit_msg, "--", *_koi_pathspecs(mount))
     if committed.returncode != 0:
         return {
             "ok": False,

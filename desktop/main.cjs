@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, shell, session, systemPreferences } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -44,6 +44,22 @@ function guiPath() {
       if (dirPath && !dirPath.startsWith('#') && !parts.includes(dirPath)) parts.push(dirPath);
     }
   }
+  // Finder may put an older Apple Git first and omit Homebrew entirely.
+  const candidates = new Set([...parts, '/opt/homebrew/bin', '/usr/local/bin']);
+  for (const dir of candidates) {
+    if (!path.isAbsolute(dir)) continue;
+    const git = path.join(dir, 'git');
+    if (!fs.existsSync(git)) continue;
+    // Unlike "worktree add -h", this help command runs outside a repository.
+    const help = spawnSync(git, ['worktree', '-h'], {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C' },
+      timeout: 3000,
+    });
+    if (`${help.stdout}\n${help.stderr}`.includes('[--orphan]')) {
+      return [dir, ...parts.filter((part) => part !== dir)].join(path.delimiter);
+    }
+  }
   return parts.join(path.delimiter);
 }
 
@@ -86,6 +102,25 @@ function startServer() {
   });
 }
 
+function finishSmokeTest(code) {
+  if (quitting) return;
+  quitting = true;
+  if (!server?.pid || server.exitCode !== null || server.signalCode !== null) {
+    app.exit(code);
+    return;
+  }
+  // Wait for the bundled server to release the isolated smoke-test directory.
+  const timeout = setTimeout(() => {
+    server.kill('SIGKILL');
+    app.exit(1);
+  }, 8000);
+  server.once('exit', () => {
+    clearTimeout(timeout);
+    app.exit(code);
+  });
+  server.kill('SIGTERM');
+}
+
 function createWindow(url) {
   serverUrl = url.replace(/\/$/, '');
   mainWindow = new BrowserWindow({
@@ -119,13 +154,13 @@ function createWindow(url) {
     : `${serverUrl}/?desktop=1`;
   mainWindow.loadURL(initialUrl);
   if (process.env.RESEARCHOS_SMOKE_TEST === '1') {
-    const smokeTimeout = setTimeout(() => app.exit(1), 60000);
+    const smokeTimeout = setTimeout(() => finishSmokeTest(1), 60000);
     mainWindow.webContents.once('did-finish-load', async () => {
       clearTimeout(smokeTimeout);
       const title = await mainWindow.webContents.getTitle();
-      app.exit(title && /Research(?:er)?OS/i.test(title) ? 0 : 1);
+      finishSmokeTest(title && /Research(?:er)?OS/i.test(title) ? 0 : 1);
     });
-    mainWindow.webContents.once('did-fail-load', () => { clearTimeout(smokeTimeout); app.exit(1); });
+    mainWindow.webContents.once('did-fail-load', () => { clearTimeout(smokeTimeout); finishSmokeTest(1); });
   }
 }
 
@@ -146,19 +181,23 @@ ipcMain.handle('researchos:request-microphone', async () => {
 app.whenReady().then(async () => {
   try {
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-      const localPage = !!serverUrl && webContents.getURL().startsWith(serverUrl);
+      const localPage = !!serverUrl && webContents?.getURL().startsWith(`${serverUrl}/`);
       const audioOnly = details?.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio';
-      callback(permission === 'media' && localPage && audioOnly);
+      const clipboardWrite = permission === 'clipboard-sanitized-write' && details?.requestingUrl?.startsWith(`${serverUrl}/`);
+      callback(localPage && (clipboardWrite || (permission === 'media' && audioOnly)));
     });
     session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-      const localPage = !!serverUrl && webContents?.getURL().startsWith(serverUrl);
-      return permission === 'media' && localPage && requestingOrigin.startsWith(serverUrl) && details?.mediaType === 'audio';
+      const localPage = !!serverUrl && webContents?.getURL().startsWith(`${serverUrl}/`);
+      return localPage && requestingOrigin === serverUrl && (
+        permission === 'clipboard-sanitized-write' ||
+        (permission === 'media' && details?.mediaType === 'audio')
+      );
     });
     createWindow(await startServer());
   } catch (error) {
     if (process.env.RESEARCHOS_SMOKE_TEST === '1') {
       console.error(error);
-      app.exit(1);
+      finishSmokeTest(1);
       return;
     }
     dialog.showErrorBox('Не удалось запустить ResearcherOS', String(error.message || error));

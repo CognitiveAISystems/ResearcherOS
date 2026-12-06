@@ -1,8 +1,18 @@
+// Clean display-only Markdown links, including paths cut off by stored title limits.
+export function conversationDisplayTitle(title) {
+  return String(title || '')
+    .replace(/\/?\[([^\]]+)\]\s*\((?:[^)]*)\)/g, '$1')
+    .replace(/\/?\[([^\]]+)\]\s*\((?:\/Users\/|\/home\/|file:)[^)]*$/g, '$1')
+    .trim();
+}
+
 const ICONS = {
   compose: '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
   folder: '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/>',
+  agent: '<path d="M8 5 7 2l4 2h2l4-2-1 4a6 6 0 1 1-8-1Z"/><path d="M4 22v-2a8 8 0 0 1 16 0v2Z"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8Z"/>',
   card: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h6M8 16h4"/>',
+  trash: '<path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/>',
 };
 
 function icon(name) {
@@ -88,7 +98,7 @@ export class ChatConversations {
       const menu = sidebar.querySelector('.conversation-actions-popover:popover-open');
       if (event.key !== "Escape" || !menu) return;
       event.preventDefault(); event.stopImmediatePropagation(); menu.hidePopover();
-      menu.parentElement.querySelector('[data-chat-menu]').focus();
+      menu.parentElement.querySelector('[data-chat-menu], [data-conversation]')?.focus();
     }, true);
     sidebar.addEventListener("click", event => {
       const button = event.target.closest("[data-conversation]");
@@ -300,11 +310,118 @@ export class ChatConversations {
       this.row = this.rows.find(r => r.id === this.row.id) || this.row;
       const detail = await this.api.getConversation(this.row.id);
       if (epoch !== this.epoch || scopeKey !== JSON.stringify(this.scope()) || detail.conversation.id !== this.row?.id || !this.acceptsScope(detail.conversation)) return null;
+      this.row = detail.conversation;
+      this.renderParticipants(detail.participants || []);
       this.render(detail.live);
       return detail;
     }
+    this.renderParticipants([]);
     this.render(null);
     return { items: [] };
+  }
+
+  renderParticipants(rows) {
+    if (!this.log) return;
+    const priority = {running: 0, waiting: 1, pending: 2};
+    rows = [...rows].sort((a, b) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3));
+    if (!this.participantHost) {
+      this.participantHost = document.createElement('section');
+      this.participantHost.className = 'research-participants';
+      this.participantHost.setAttribute('aria-label', 'Агенты исследования');
+      this.log.before(this.participantHost);
+    }
+    this.participantRows = rows;
+    const signature = JSON.stringify([this.row?.id, rows.map(({updated_at, ...row}) => row)]);
+    if (this.participantSignature === signature) {
+      for (const opened of this.participantHost.querySelectorAll('details[open]')) opened.dispatchEvent(new Event('toggle'));
+      return;
+    }
+    const focusedAgent = this.participantHost.contains(document.activeElement)
+      ? document.activeElement.closest('details')?.dataset.agentId : null;
+    this.participantSignature = signature;
+    this.participantHost.hidden = !rows.length;
+    const scrollLeft = this.participantHost.querySelector('.research-agent-strip')?.scrollLeft || 0;
+    this.participantHost.replaceChildren();
+    const toolbar = document.createElement('div'); toolbar.className = 'research-agent-toolbar';
+    const strip = document.createElement('div'); strip.className = 'research-agent-strip';
+    strip.setAttribute('aria-label', 'Список агентов');
+    const panel = document.createElement('div'); panel.className = 'research-agent-panel';
+    panel.hidden = true;
+    for (const direction of [-1, 1]) {
+      const arrow = document.createElement('button'); arrow.type = 'button';
+      arrow.className = 'research-agent-arrow'; arrow.textContent = direction < 0 ? '‹' : '›';
+      arrow.setAttribute('aria-label', direction < 0 ? 'Предыдущие агенты' : 'Следующие агенты');
+      arrow.addEventListener('click', () => strip.scrollBy({left: direction * strip.clientWidth * .75,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'}));
+      toolbar.append(arrow);
+      if (direction < 0) toolbar.append(strip);
+    }
+    strip.addEventListener('wheel', event => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && strip.scrollWidth > strip.clientWidth) {
+        event.preventDefault(); strip.scrollLeft += event.deltaY;
+      }
+    }, {passive: false});
+    this.participantHost.append(toolbar, panel);
+    const labels = {pending: 'Ожидает запуска', running: 'Работает', waiting: 'Ожидает',
+      completed: 'Завершён', failed: 'Ошибка', cancelled: 'Остановлен', unknown: 'Состояние неизвестно'};
+    for (const row of rows) {
+      const detail = document.createElement('details');
+      detail.dataset.agentId = row.id;
+      const summary = document.createElement('summary');
+      summary.setAttribute('aria-label', `${row.role}: ${labels[row.status] || row.status}`);
+      const avatar = icon('agent');
+      const label = document.createElement('span');
+      label.className = 'research-agent-name'; label.textContent = row.role;
+      const portrait = document.createElement('span'); portrait.className = 'research-agent-avatar';
+      const badge = document.createElement('span'); badge.className = 'research-agent-badge';
+      badge.dataset.status = row.status; badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = row.status === 'completed' ? '✓' : row.status === 'failed' ? '!' :
+        row.status === 'cancelled' ? '−' : row.status === 'running' ? '' : '·';
+      portrait.append(avatar, badge);
+      summary.append(portrait, label);
+      summary.title = `${row.role}: ${labels[row.status] || row.status}`;
+      const body = document.createElement('div');
+      const task = document.createElement('p'); task.textContent = row.task;
+      const status = document.createElement('p'); status.setAttribute('role', 'status');
+      const output = document.createElement('pre');
+      body.append(task, status, output);
+      if (row.project_id && row.board_id && row.card_id) {
+        const params = new URLSearchParams({project: row.project_id, board: row.board_id, card: row.card_id});
+        if (new URLSearchParams(location.search).has('desktop')) params.set('desktop', '1');
+        const link = document.createElement('a');
+        link.className = 'agent-chat-card-link'; link.dataset.chatCardLink = '';
+        link.href = `?${params}`; link.textContent = 'Открыть карточку и монитор';
+        body.append(link);
+      }
+      detail.append(summary);
+      detail.open = this.selectedParticipant === row.id;
+      detail.addEventListener('toggle', async () => {
+        if (!detail.open) {
+          if (this.selectedParticipant === row.id) {
+            this.selectedParticipant = null; panel.hidden = true; panel.replaceChildren();
+          }
+          return;
+        }
+        this.selectedParticipant = row.id;
+        panel.replaceChildren(body); panel.hidden = false;
+        for (const other of this.participantHost.querySelectorAll('details')) {
+          if (other !== detail) other.open = false;
+        }
+        const cid = this.row?.id;
+        status.textContent = 'Загружаем активность…';
+        try {
+          const result = await this.api.participantActivity(cid, row.id);
+          if (cid !== this.row?.id || !detail.isConnected) return;
+          output.textContent = result.events.map(e => `${e.at} · ${e.message}`).join('\n');
+          status.textContent = row.result || (result.events.length ? '' : 'Событий пока нет.');
+        } catch (error) {
+          status.textContent = `Не удалось загрузить активность: ${error.message}`;
+        }
+      });
+      strip.append(detail);
+    }
+    strip.scrollLeft = scrollLeft;
+    if (focusedAgent) this.participantHost.querySelector(`details[data-agent-id="${CSS.escape(focusedAgent)}"] summary`)?.focus({preventScroll:true});
   }
 
   syncSendButton() {
@@ -372,7 +489,7 @@ export class ChatConversations {
     const heading = this.layout.querySelector("[data-conversation-title]");
     const subtitle = this.layout.querySelector("[data-conversation-context]");
     const scope = this.row || this.contextScope;
-    if (heading) heading.textContent = this.titleForScope ? this.titleForScope(scope) : this.row?.title || "Новый чат";
+    if (heading) heading.textContent = this.titleForScope ? this.titleForScope(scope) : conversationDisplayTitle(this.row?.title) || "Новый чат";
     if (subtitle) subtitle.textContent = this.main
       ? [scope?.project_id ? this.projectName(scope.project_id) : "Без проекта", scope?.card_id ? "Карточка" : scope?.board_id ? "Метод" : ""].filter(Boolean).join(" · ")
       : "Чат карточки";
@@ -386,26 +503,40 @@ export class ChatConversations {
     if (controlsSignature === this.controlsSignature) return;
     this.controlsSignature = controlsSignature;
     const focusedOption = this.controls.contains(document.activeElement) ? document.activeElement.dataset.permissionOption : null;
+    this.controls.querySelector("dialog[open]")?.close();
     this.controls.replaceChildren();
     if (live) {
       if (live.permission) {
+        const dialog = document.createElement("dialog");
+        dialog.setAttribute("aria-label", live.permission.title);
+        dialog.style.cssText = "max-width:min(640px,90vw);max-height:80vh;overflow:auto;overscroll-behavior:contain;padding:24px;border-radius:12px";
+        this.controls.append(dialog);
         const title = document.createElement("p"); title.textContent = live.permission.title;
-        this.controls.append(title);
+        dialog.append(title);
         const call = live.permission.tool_call;
         if (call?.rawInput) {
           const details = document.createElement("details");
           const summary = document.createElement("summary"); summary.textContent = "Подробности действия";
           const pre = document.createElement("pre"); pre.textContent = JSON.stringify(call.rawInput, null, 2);
-          details.append(summary, pre); this.controls.append(details);
+          pre.style.whiteSpace = "pre-wrap";
+          details.append(summary, pre); dialog.append(details);
         }
         for (const option of live.permission.options) {
           const button = document.createElement("button");
           button.type = "button"; button.className = "btn btn-small";
           button.dataset.permissionOption = option.optionId;
           button.dataset.permission = live.permission.id;
-          button.textContent = option.name; this.controls.append(button);
+          button.textContent = option.name; dialog.append(button);
           if (focusedOption === option.optionId) button.focus({ preventScroll: true });
         }
+        dialog.showModal();
+        [...dialog.querySelectorAll("[data-permission-option]")]
+          .find(button => button.dataset.permissionOption === (focusedOption || "reject"))?.focus();
+        const reopen = document.createElement("button");
+        reopen.type = "button"; reopen.className = "btn btn-small";
+        reopen.textContent = "Открыть запрос согласования";
+        reopen.addEventListener("click", () => dialog.showModal());
+        this.controls.append(reopen);
       }
     }
     if (this.log) requestAnimationFrame(() => this.scheduleRead());
@@ -451,11 +582,11 @@ export class ChatConversations {
         const name = document.createElement("span"); name.textContent = pid ? ((this.projects || []).find(p => p.id === pid)?.title || this.projectName(pid)) : "Без проекта";
         summary.append(icon("folder"), name); group.append(summary);
         const items = document.createElement("div"); items.className = "conversation-group-items";
-        for (const row of rows) items.append(this.entry(row));
+        for (const row of rows.sort((a, b) => Number(b.kind === "git_sync") - Number(a.kind === "git_sync"))) items.append(this.entry(row));
         group.append(items); this.sidebar.append(group);
       }
     } else {
-      for (const row of this.rows) this.sidebar.append(this.entry(row));
+      for (const row of [...this.rows].sort((a, b) => Number(b.kind === "git_sync") - Number(a.kind === "git_sync"))) this.sidebar.append(this.entry(row));
     }
     if (!this.rows.length) {
       const empty = document.createElement("p"); empty.className = "conversation-list-empty";
@@ -536,7 +667,7 @@ export class ChatConversations {
     dialog.setAttribute("aria-labelledby", titleId);
     dialog.setAttribute("aria-describedby", titleId + "-name " + titleId + "-description");
     dialog.innerHTML = `<form><h2 id="${titleId}">Удалить чат?</h2><p id="${titleId}-name" class="conversation-delete-name"></p><p id="${titleId}-description">Вся переписка будет удалена без возможности восстановления.</p><p class="conversation-delete-error" role="alert" hidden></p><div class="form-actions"><button type="button" class="btn" data-dismiss>Отмена</button><button type="submit" class="btn btn-danger">Удалить</button></div></form>`;
-    dialog.querySelector('.conversation-delete-name').textContent = row.title;
+    dialog.querySelector('.conversation-delete-name').textContent = conversationDisplayTitle(row.title);
     const cancel = dialog.querySelector('[data-dismiss]'), submit = dialog.querySelector('[type=submit]');
     cancel.onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
@@ -570,10 +701,10 @@ export class ChatConversations {
     button.setAttribute("aria-pressed", String(row.id === this.row?.id));
     button.classList.toggle('has-unread', Boolean(row.unread));
     button.classList.toggle('has-activity', Boolean(row.agent_active));
-    button.title = [row.title, this.status(row)].filter(Boolean).join(' · ');
+    button.title = [conversationDisplayTitle(row.title), this.status(row)].filter(Boolean).join(' · ');
     button.setAttribute('aria-label', button.title);
     const title = document.createElement("span"); title.className = "conversation-entry-title";
-    title.textContent = row.title;
+    title.textContent = conversationDisplayTitle(row.title);
     const text = document.createElement("span"); text.className = "conversation-entry-text";
     text.append(title);
     if (this.status(row) && !this.renderNavigation) {
@@ -582,20 +713,36 @@ export class ChatConversations {
     }
     button.append(icon(row.card_id ? "card" : "chat"), text);
     const dot = document.createElement('span'); dot.className = 'chat-status-dot'; dot.setAttribute('aria-hidden', 'true'); button.append(dot);
-    if (!this.api.deleteConversation) return button;
+    if (!this.api.deleteConversation || row.kind === "git_sync") return button;
     const wrapper = document.createElement('div'); wrapper.className = 'conversation-entry-row';
-    const trigger = document.createElement('button'); trigger.type = 'button';
-    trigger.className = 'conversation-entry-menu'; trigger.dataset.chatMenu = row.id;
-    trigger.setAttribute('aria-label', 'Действия с чатом'); trigger.title = 'Действия с чатом';
-    trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
+    const quick = document.documentElement.dataset.appVariant === 'quick';
+    const trigger = quick ? button : document.createElement('button');
+    if (!quick) {
+      trigger.type = 'button';
+      trigger.className = 'conversation-entry-menu'; trigger.dataset.chatMenu = row.id;
+      trigger.setAttribute('aria-label', 'Действия с чатом'); trigger.title = 'Действия с чатом';
+      trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
+    }
     const menu = document.createElement('div'); menu.className = 'conversation-actions-popover';
     menu.id = 'chat-actions-' + crypto.randomUUID(); menu.setAttribute('popover', 'auto');
-    trigger.setAttribute('popovertarget', menu.id);
+    if (!quick) trigger.setAttribute('popovertarget', menu.id);
+    else { trigger.setAttribute('aria-haspopup', 'dialog'); trigger.setAttribute('aria-controls', menu.id); }
+    trigger.setAttribute('aria-expanded', 'false');
+    if (quick) { menu.tabIndex = -1; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', 'Действия с чатом'); }
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'conversation-delete-action';
     remove.textContent = 'Удалить чат'; remove.disabled = Boolean(row.pending);
     if (row.pending) remove.title = 'Дождитесь завершения ответа перед удалением чата';
     remove.onclick = () => { menu.hidePopover(); this.confirmDelete(row, trigger); };
     menu.append(remove);
+    if (quick) {
+      remove.classList.add('conversation-delete-action--danger');
+      remove.prepend(icon('trash'));
+      if (row.pending) {
+        const note = document.createElement('p'); note.className = 'conversation-action-note';
+        note.id = menu.id + '-note'; note.textContent = 'Пока агент отвечает, чат нельзя удалить.';
+        menu.setAttribute('aria-describedby', note.id); menu.append(note);
+      }
+    }
     const blink = document.createElement('button'); blink.type = 'button'; blink.className = 'conversation-delete-action';
     blink.onclick = () => {
       const value = document.documentElement.dataset.chatBlink === 'off' ? 'on' : 'off';
@@ -603,20 +750,40 @@ export class ChatConversations {
       try { localStorage.setItem('researchos-chat-blink', value); } catch { /* Private storage. */ }
       menu.hidePopover(); trigger.focus();
     };
-    menu.append(blink);
+    if (!quick) menu.append(blink);
+    let menuPoint;
+    if (quick) {
+      wrapper.addEventListener('contextmenu', event => {
+        if (menu.contains(event.target)) return;
+        event.preventDefault();
+        menuPoint = { x: event.clientX, y: event.clientY };
+        // Chromium may dispatch contextmenu before pointerup, which dismisses an auto popover.
+        if (event.buttons & 2) wrapper.addEventListener('pointerup', () => {
+          setTimeout(() => { if (menu.isConnected) menu.showPopover({source: button}); }, 0);
+        }, {once: true});
+        else menu.showPopover({source: button});
+      });
+      button.addEventListener('keydown', event => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault(); menuPoint = null; menu.showPopover({source: button});
+      });
+    }
     menu.addEventListener('beforetoggle', event => {
+      trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
       if (event.newState !== 'open') return;
       blink.textContent = document.documentElement.dataset.chatBlink === 'off' ? 'Включить мигание' : 'Отключить мигание';
       const rect = trigger.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, Math.min(innerWidth - 208, rect.right - 200))}px`;
-      menu.style.top = `${Math.max(8, Math.min(innerHeight - 64, rect.bottom + 4))}px`;
+      menu.style.left = `${Math.max(8, Math.min(innerWidth - 208, (menuPoint?.x ?? rect.right - 200)))}px`;
+      menu.style.top = `${Math.max(8, Math.min(innerHeight - 64, (menuPoint?.y ?? rect.bottom + 4)))}px`;
     });
     menu.addEventListener('toggle', event => {
       if (event.newState !== 'open') return;
       menu.style.top = `${Math.max(8, Math.min(parseFloat(menu.style.top), innerHeight - menu.getBoundingClientRect().height - 8))}px`;
-      (remove.disabled ? blink : remove).focus();
+      (quick ? menu : remove.disabled ? blink : remove).focus({preventScroll: true});
     });
-    wrapper.append(button, trigger, menu);
+    wrapper.append(button);
+    if (!quick) wrapper.append(trigger);
+    wrapper.append(menu);
     return wrapper;
   }
 

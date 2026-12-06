@@ -1,17 +1,14 @@
-# Установщики ResearcherOS
+# Установка ResearcherOS
 
-Клонируйте репозиторий с установленным [Git LFS](https://git-lfs.com/), затем запустите файл для своей системы.
+Готовые установщики macOS, Windows и Linux доступны в [GitHub Releases](https://github.com/CognitiveAISystems/ResearcherOS/releases). Скачивать репозиторий и устанавливать Git LFS не нужно.
 
-| Система | Файл |
-|---------|------|
-| macOS | [Установить ResearcherOS.command](Установить%20ResearcherOS.command) |
-| Windows | [ResearcherOS Setup 0.1.0.exe](ResearcherOS%20Setup%200.1.0.exe) |
-| Linux | [ResearcherOS-0.1.0.AppImage](ResearcherOS-0.1.0.AppImage) |
+- [Стабильный выпуск](https://github.com/CognitiveAISystems/ResearcherOS/releases/latest): DMG `arm64` для Mac с Apple Silicon, DMG `x64` для Intel, `.exe` для Windows или `.AppImage` для Linux x86_64.
+- [Сборки для A/B-тестирования](https://github.com/CognitiveAISystems/ResearcherOS/releases): выпуски `beta-test` с отметкой Pre-release. Они не заменяют стабильную версию.
 
-На macOS установщик собирает приложение из исходников текущего клона. Установщики Windows и Linux собраны 28 октября 2026 года из коммита `6505e15` ветки `beta` в [GitHub Actions](https://github.com/CognitiveAISystems/ResearcherOS/actions/runs/40708009441).
+На Linux разрешите выполнение `.AppImage` в свойствах файла. Нужна glibc 2.35 или новее (Ubuntu 22.04 и новее). Для подключения исследовательских репозиториев нужен Git.
 
-Сборка Windows прошла автоматическую проверку установки и запуска. Linux AppImage собран на Ubuntu 22.04 (x86_64, glibc 2.35) и прошёл проверку запуска на Ubuntu 22.04 и 24.04 на виртуальном экране Xvfb. Обновление поверх прежней установки и работу с физическим экраном для этих сборок не проверяли. Python и Node.js пользователю устанавливать не нужно; для подключения Git-репозиториев нужен Git.
+В этой папке остаётся только [установщик macOS из исходников](Установить%20ResearcherOS.command). Запускайте его из клона репозитория. Это альтернативный способ установки; скрипт по-прежнему собирает приложение на вашем Mac.
 
-Если `.exe` или `.AppImage` не запускается и вместо приложения скачался маленький текстовый файл, выполните `git lfs install` и `git lfs pull` из корня репозитория.
+[Подробная инструкция по установке](../README.md#установка).
 
-[Подробная установка и подключение проектов](../README.md#установка).
+Для установки из DMG перенесите приложение в Applications. DMG выпускаются без сертификата Developer ID и notarization Apple. Если macOS блокирует первый запуск, разрешите его в «Системные настройки → Конфиденциальность и безопасность».

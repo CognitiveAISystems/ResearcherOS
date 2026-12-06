@@ -116,6 +116,9 @@ def primary_scan_root() -> Path:
 def sync_worktree_path(mount: ProjectMount) -> Path:
     """Directory that holds the orphan sync-branch checkout."""
     if is_under_tree(mount.koi_root):
+        for folder in (mount.koi_root, *mount.koi_root.parents):
+            if folder.name == KOI_STRUCTURE_DIR:
+                return folder.parent
         return mount.koi_root.parent
     scan = mount.repo_root.parent
     tree_wt = tree_worktree_for(scan, mount.repo_root.name)
@@ -278,6 +281,16 @@ def _iter_mount_candidates(scan_root: Path) -> list[tuple[Path, Path]]:
     pairs: list[tuple[Path, Path]] = []
     claimed_names: set[str] = set()
 
+    def append_nested(repo_root: Path, koi: Path) -> None:
+        nested_root = koi / "trees"
+        if not nested_root.is_dir() or nested_root.is_symlink():
+            return
+        for nested in sorted(nested_root.iterdir()):
+            if nested.name.startswith(".") or nested.is_symlink():
+                continue
+            if nested.is_dir() and (nested / PROJECT_MD).is_file():
+                pairs.append((repo_root, nested))
+
     # 1) Research worktrees: canonical tree/ and macOS Documents/.tree/.
     for child in children:
         if not child.is_dir() or child.name not in {TREE_DIR, DESKTOP_TREE_DIR}:
@@ -295,6 +308,7 @@ def _iter_mount_candidates(scan_root: Path) -> list[tuple[Path, Path]]:
             code_sibling = scan_root / proj.name
             repo_root = code_sibling if code_sibling.is_dir() else proj
             pairs.append((repo_root, koi))
+            append_nested(repo_root, koi)
             claimed_names.add(proj.name)
 
     # 2) Legacy siblings (skipped when already claimed via tree/)
@@ -319,6 +333,7 @@ def _iter_mount_candidates(scan_root: Path) -> list[tuple[Path, Path]]:
         if koi is None:
             continue
         pairs.append((child, koi))
+        append_nested(child, koi)
         claimed_names.add(name)
 
     return pairs

@@ -164,7 +164,11 @@ export async function initWidgets({ api, skip = false } = {}) {
   }
 
   button.addEventListener("click", () => {
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      if (dialog.classList.contains("workspace-section")) dialog.show();
+      else dialog.showModal();
+    }
+    document.dispatchEvent(new CustomEvent("researchos:section-open"));
     search.focus();
     void refresh();
   });
@@ -176,9 +180,9 @@ export async function initWidgets({ api, skip = false } = {}) {
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   });
   dialog.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") event.stopPropagation();
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); dialog.close(); }
   });
-  dialog.addEventListener("close", () => button.focus());
+  dialog.addEventListener("close", () => { button.focus(); document.dispatchEvent(new CustomEvent("researchos:section-closed")); });
   search.addEventListener("input", render);
   reload.addEventListener("click", () => void refresh());
   hideAll.addEventListener("click", async () => {

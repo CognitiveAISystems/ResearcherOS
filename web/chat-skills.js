@@ -1,21 +1,28 @@
+export const RESEARCH_SKILLS = [
+  {command: 'koi-arbor-autoresearch', name: 'Автоисследование', description: 'Искать идеи и гипотезы для дерева или улучшать выбранный метод.'},
+  {command: 'add-skill', name: 'Добавить скилл', description: 'Создать или установить скилл для карточек, методов или дерева.'},
+];
+
 export const CARD_SKILLS = [
+  ...RESEARCH_SKILLS,
   {command: 'grill-me', name: 'grill-me', description: 'Уточнить цель, метрики и план эксперимента.'},
   {command: 'prose', name: 'prose', description: 'Проверить и улучшить текст карточки и отчёта.'},
+  {command: 'compress', name: 'Сжать отчёт', description: 'Сократить и упростить отчёт, сохранив результаты, ограничения и картинки.'},
   {command: 'question', name: 'question', description: 'Ответить по материалам карточки без изменений.'},
   {command: 'run', name: 'run', description: 'Выполнить карточку: план, проверки, отчёт и итоговый статус.'},
 ];
 
 export function reportChatCommand(text) {
-  const match = text.match(/^\/(grill-me|grill_me|prose|question|run|make_report)(?:\s+|$)([\s\S]*)$/i);
+  const match = text.match(/^\/(grill-me|grill_me|prose|compress|question|run|make_report)(?:\s+|$)([\s\S]*)$/i);
   if (!match) return {purpose: 'agent', question: text};
   const name = match[1].toLowerCase();
   const purpose = name === 'grill-me' ? 'grill_me' : name;
-  const defaults = {grill_me: 'Пройди постановку этой задачи.', prose: 'Проверь и улучши текст карточки и отчёта.', question: 'Ответь на вопрос по этой карточке.', run: 'Выполни эту карточку по системному процессу.', make_report: 'Собери отчёт по этой задаче.'};
+  const defaults = {compress: 'Сожми отчёт этой карточки до читабельного для человека формата.', grill_me: 'Пройди постановку этой задачи.', prose: 'Проверь и улучши текст карточки и отчёта.', question: 'Ответь на вопрос по этой карточке.', run: 'Выполни эту карточку по системному процессу.', make_report: 'Собери отчёт по этой задаче.'};
   return {purpose, question: match[2].trim() || defaults[purpose]};
 }
 
 /** Slash menu shared by the project chat and the report chat. */
-export function attachSkillMenu(input, { getProjectId }) {
+export function attachSkillMenu(input, { getProjectId, getCardId = () => true, getMethodId = () => null }) {
   const hint = 'Введите /, чтобы посмотреть доступные скиллы для ИИ';
   input.placeholder = hint;
   input.title = hint;
@@ -32,9 +39,14 @@ export function attachSkillMenu(input, { getProjectId }) {
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', 'Доступные скиллы');
   popup.append(title, list);
+  const status = document.createElement('p');
+  status.className = 'chat-skills-empty';
+  status.hidden = true;
+  popup.append(status);
   document.body.append(popup);
   input.setAttribute('aria-controls', list.id);
-  let filtered = [], active = 0, project = null;
+  let filtered = [], active = 0, project = null, request = 0, level = null;
+  const currentLevel = () => getCardId() ? 'card' : getMethodId() ? 'method' : 'tree';
   const query = () => input.value.slice(0, input.selectionStart).match(/^\/([^\s/]*)$/)?.[1];
   const open = () => popup.matches(':popover-open');
   function close() {
@@ -52,7 +64,7 @@ export function attachSkillMenu(input, { getProjectId }) {
   }
   function select(index) {
     const skill = filtered[index];
-    if (!skill || query() === undefined || project !== getProjectId()) return;
+    if (!skill || query() === undefined || project !== getProjectId() || level !== currentLevel()) return;
     input.setRangeText(`/${skill.command} `, 0, input.selectionStart, 'end');
     close();
     input.focus();
@@ -92,14 +104,38 @@ export function attachSkillMenu(input, { getProjectId }) {
     position();
     if (filtered.length) highlight();
   }
-  function refresh() {
+  async function refresh() {
+    const version = ++request;
     const term = query();
     if (term === undefined || document.activeElement !== input) { close(); return; }
     project = getProjectId();
+    level = currentLevel();
     active = 0;
-    if (!project) { filtered = []; render('Сначала откройте карточку'); return; }
-    filtered = CARD_SKILLS.filter(row => `${row.name} ${row.description}`.toLocaleLowerCase().includes(term.toLocaleLowerCase()));
+    status.hidden = true;
+    if (!project) { filtered = []; render('Сначала выберите дерево'); return; }
+    const builtins = level === 'card' ? CARD_SKILLS : RESEARCH_SKILLS;
+    const matches = row => `${row.command} ${row.name} ${row.description}`.toLocaleLowerCase().includes(term.toLocaleLowerCase());
+    filtered = builtins.filter(matches);
     render();
+    const requestedProject = project, requestedLevel = level;
+    try {
+      const response = await fetch(`/api/projects/${encodeURIComponent(project)}/skills?level=${level}`);
+      if (!response.ok) throw new Error('Skills unavailable');
+      const result = await response.json();
+      if (version !== request || requestedProject !== getProjectId() || requestedLevel !== currentLevel() || query() !== term || document.activeElement !== input) return;
+      const commands = new Set(builtins.map(row => row.command));
+      filtered = [...builtins, ...result.items.filter(row => !commands.has(row.command))].filter(matches);
+      active = Math.min(active, Math.max(0, filtered.length - 1));
+      render();
+      status.hidden = !result.errors?.length;
+      status.textContent = result.errors?.length ? 'Некоторые скиллы проекта недоступны. Проверьте их файлы через чат.' : '';
+      position();
+    } catch {
+      if (version !== request || requestedProject !== getProjectId() || requestedLevel !== currentLevel() || document.activeElement !== input || query() !== term) return;
+      status.textContent = 'Не удалось загрузить скиллы проекта. Введите / ещё раз.';
+      status.hidden = false;
+      position();
+    }
   }
   input.addEventListener('input', refresh);
   input.addEventListener('click', refresh);

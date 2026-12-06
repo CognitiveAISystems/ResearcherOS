@@ -1,13 +1,16 @@
-name: Desktop Windows and Linux
+name: Desktop macOS, Windows and Linux
 
 on:
   workflow_dispatch:
   push:
     branches: [main, beta]
+    tags: ["v*"]
     paths-ignore: ["installers/**"]
   pull_request:
     paths:
       - ".github/workflows/desktop-cross-platform.yml"
+      - "tests/test_desktop_release_workflow.py"
+      - "tests/test_desktop_mac_dmg.py"
       - "desktop/**"
       - "api/**"
       - "koi/**"
@@ -18,14 +21,54 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  release-metadata:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      prerelease: ${{ steps.metadata.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check release gates
+        run: python3 -m unittest discover -s tests -p test_desktop_release_workflow.py
+      - name: Check DMG verification
+        run: python3 -m unittest discover -s tests -p test_desktop_mac_dmg.py
+      - name: Validate release tag and source branch
+        id: metadata
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            branch=main
+            prerelease=false
+          elif [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta-test\.([1-9][0-9]*)$ ]]; then
+            branch=beta
+            prerelease=true
+          else
+            echo 'Expected vX.Y.Z or vX.Y.Z-beta-test.N' >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD "origin/$branch"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
   desktop:
+    needs: release-metadata
     strategy:
       fail-fast: false
       matrix:
         # Build against the oldest supported glibc, then test this same artifact
         # on newer Ubuntu releases below.
-        os: [windows-2022, ubuntu-22.04]
+        os: [windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +80,59 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Set package version from release tag
+        shell: bash
+        if: needs.release-metadata.outputs.version != ''
+        working-directory: desktop
+        env:
+          RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
+        run: npm version --no-git-tag-version "$RELEASE_VERSION"
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt pyinstaller==6.16.0
+      - name: Check Windows agent process detection
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install pytest
+          python -m pytest -q tests/test_research_participants.py::test_process_check_preserves_live_child_and_detects_exit
+      - name: Reproduce v0.3.835 folder error on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git fetch --depth=1 origin tag v0.3.835
+          python - <<'PYTHON'
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from fastapi.testclient import TestClient
+          from api.main import app
+
+          release = {}
+          exec(subprocess.check_output(["git", "show", "v0.3.835:koi/adapters/desktop_onboarding.py"]), release)
+          with tempfile.TemporaryDirectory() as folder:
+              home = Path(folder)
+              repo = home / "Repos" / "Map"
+              repo.mkdir(parents=True)
+              subprocess.run(["git", "init", "-q", str(repo)], check=True)
+              subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                              "commit", "-qm", "init", "--allow-empty"], check=True)
+              docs = home / "Documents"
+              payload = {"path": str(repo), "workspace_root": str(docs)}
+              with patch("api.routers.desktop.inspect_git_project", release["inspect_git_project"]):
+                  client = TestClient(app)
+                  response = client.post("/desktop/onboarding/git-project", json=payload)
+                  assert response.status_code == 400 and response.json()["detail"] == "Папка не найдена.", response.text
+                  docs.mkdir()
+                  response = client.post("/desktop/onboarding/git-project", json=payload)
+                  assert response.status_code == 200, response.text
+          PYTHON
+      - name: Check external repository onboarding on Windows
+        if: runner.os == 'Windows'
+        run: >-
+          python -m pytest -q
+          tests/test_desktop_onboarding.py::test_inspect_names_inaccessible_directory
+          tests/test_desktop_onboarding.py::test_inspect_external_repo_with_missing_default_documents
+          tests/test_desktop_onboarding.py::test_new_branch_is_local_and_keeps_code_branch
       - name: Build bundled server
         run: python desktop/build_server.py
       - name: Install Electron dependencies
@@ -49,11 +143,20 @@ jobs:
       - name: Build Windows installer
         if: runner.os == 'Windows'
         working-directory: desktop
-        run: npm run pack:win
+        run: npm run pack:win -- --publish never
       - name: Build Linux AppImage
         if: runner.os == 'Linux'
         working-directory: desktop
-        run: npm run pack:linux
+        run: npm run pack:linux -- --publish never
+      - name: Build macOS DMG without Developer ID
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run pack:mac:dmg -- --publish never
+      - name: Smoke test macOS DMG installation
+        if: runner.os == 'macOS'
+        run: python desktop/verify_mac_dmg.py
       - name: Smoke test Windows installation
         if: runner.os == 'Windows'
         shell: pwsh
@@ -84,6 +187,7 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.AppImage
+            desktop/dist/*.dmg
           if-no-files-found: error
 
   linux-compatibility:
@@ -112,3 +216,75 @@ jobs:
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
           node desktop/verify-server.cjs "$RUNNER_TEMP/squashfs-root/resources/server/researchos-server"
           RESEARCHOS_SMOKE_TEST=1 xvfb-run -a timeout 75 "$RUNNER_TEMP/squashfs-root/AppRun" --no-sandbox
+
+  publish-installers:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [release-metadata, desktop, linux-compatibility]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ResearcherOS-*
+          merge-multiple: true
+          path: built-installers
+      - name: Publish verified installers to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.release-metadata.outputs.prerelease }}
+          SOURCE_SHA: ${{ github.sha }}
+          BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Require every platform before publishing any release.
+          test "$(find built-installers -maxdepth 1 -name '*.exe' | wc -l)" -eq 1
+          test "$(find built-installers -maxdepth 1 -name '*.AppImage' | wc -l)" -eq 1
+          test "$(find built-installers -maxdepth 1 -name '*-arm64.dmg' | wc -l)" -eq 1
+          test "$(find built-installers -maxdepth 1 -name '*-x64.dmg' | wc -l)" -eq 1
+          # GitHub replaces spaces in asset names; hash the published names.
+          for file in built-installers/*.exe; do
+            normalized="${file// /.}"
+            if [[ "$file" != "$normalized" ]]; then mv -- "$file" "$normalized"; fi
+          done
+          (cd built-installers && sha256sum -- *.exe *.AppImage *.dmg > SHA256SUMS.txt)
+          {
+            if [[ "$PRERELEASE" == true ]]; then
+              echo 'Канал beta-test: сборка для A/B-тестирования из ветки beta.'
+            else
+              echo 'Стабильный выпуск из ветки main.'
+            fi
+            echo
+            echo 'Исправлен запуск OpenCode 1.x: параметры --standalone и --auto передаются только при поддержке установленной программой OpenCode. Совместимость проверена на Windows Server 2022 с OpenCode 1.19.5 и 2.3.0; обе версии вернули ответ при запуске через ResearcherOS.'
+            echo 'В окне создания дерева добавлен выбор модели рядом с агентом. Выбор сохраняется; ошибки модели и провайдера показываются в этом же чате, а после ошибки можно повторить отправку без потери черновика.'
+            echo 'Длинные задания OpenCode на Windows передаются через временный файл, чтобы обойти ограничения командной строки.'
+            echo
+            echo 'Исправлена ошибка проверки сертификата при подключении Zotero (#16). Меню агентов показывает установленные CLI, включая OpenCode в онбординге. Если ни одного CLI нет, приложение предложит проверить установку повторно.'
+            echo
+            echo 'Если закрыть ResearcherOS во время ответа агента, чат больше не зависает на «Агент отвечает…»: ход закрывается с предупреждением, и можно сразу отправить следующее сообщение.'
+            echo
+            echo 'В чате теперь можно выбрать не только агента, но и модель. Нажмите на название агента под полем ввода и наведите на нужного агента: справа откроется список моделей, которые сообщает установленная программа.'
+            echo
+            echo 'Claude Code доступен в чате и в окне «Новое дерево» для знакомства с проектом и построения дерева исследования. Перед использованием установите Claude Code и войдите в аккаунт; приложение должно видеть команду claude.'
+            echo
+            echo 'Windows: скачайте .exe. Linux x86_64: скачайте .AppImage и разрешите выполнение.'
+            echo 'Git LFS и клонирование ResearcherOS для установки не нужны.'
+            echo 'macOS: скачайте arm64.dmg для Apple Silicon или x64.dmg для Intel и перенесите приложение в Applications.'
+            echo 'DMG без сертификата Developer ID и notarization. Если macOS блокирует первый запуск, разрешите его в Системных настройках → Конфиденциальность и безопасность.'
+            echo 'Альтернатива для macOS: скрипт installers/Установить ResearcherOS.command в клоне репозитория.'
+            echo
+            echo "Source: $SOURCE_SHA"
+            echo "Build and smoke checks: $BUILD_RUN_URL"
+            echo 'Проверены установка и запуск macOS на Apple Silicon и Intel, установка и запуск Windows, запуск Linux на Ubuntu 22.04 и 24.04.'
+            echo 'Проверка Gatekeeper после скачивания в браузере на отдельном Mac пока не выполнена.'
+            echo 'Обновление поверх прежней установки и работа на физическом экране требуют отдельной проверки.'
+          } > release-notes.md
+          flags=(--prerelease=false)
+          if [[ "$PRERELEASE" == true ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" built-installers/*.exe built-installers/*.AppImage built-installers/*.dmg built-installers/SHA256SUMS.txt \
+            --verify-tag --title "ResearcherOS $RELEASE_TAG" --notes-file release-notes.md "${flags[@]}"

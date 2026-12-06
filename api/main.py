@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routers import agents, collaboration, composites, cursor, desktop, knowledge, library, meta, morphology, pages, paper, programs, projects, review, sync, voice, widgets
+from api.routers import agents, collaboration, composites, glossary, cursor, desktop, knowledge, library, meta, morphology, pages, paper, programs, projects, review, sync, voice, widgets
 
 app = FastAPI(
     title="KOI API",
@@ -22,6 +22,7 @@ app.add_middleware(
 
 for router in (
     meta.router,
+    glossary.router,
     library.router,
     programs.router,
     composites.router,
@@ -45,15 +46,13 @@ for router in (
 @app.on_event("startup")
 def _startup() -> None:
     from koi.adapters.project_discovery_watch import start_project_discovery_watch
+    from koi.adapters.project_install import repair_installed_research_links
     from koi.adapters.settings_store import load_env_file
+    from koi.agent_chat.interrupt import interrupt_open_turns
 
     load_env_file()
-    from koi.adapters.agent_chat_queue import _load, submit_answer
-    from koi.agent_chat import live
-    for item in _load():
-        if item.get("conversation_id") and item.get("status") in ("pending", "processing"):
-            text = (live.text(item["id"]) + "\n\nЗапуск прерван перезапуском приложения. Продолжите работу новым сообщением.").strip()
-            submit_answer(item["id"], text, answer_kind="warning")
+    interrupt_open_turns()
+    repair_installed_research_links()
     start_project_discovery_watch()
     from koi.agent_chat.git_changes import start as start_git_changes
 
@@ -68,6 +67,12 @@ def _startup() -> None:
 
 @app.on_event("shutdown")
 def _shutdown() -> None:
+    from koi.agent_chat.interrupt import interrupt_open_turns
+
+    try:
+        interrupt_open_turns()
+    except Exception:
+        pass
     from koi.adapters.project_discovery_watch import stop_project_discovery_watch
 
     stop_project_discovery_watch()

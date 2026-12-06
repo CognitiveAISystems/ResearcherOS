@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Literal, Optional, TypedDict
 from uuid import uuid4
 
+from koi.adapters.agent_process import pid_alive
 from koi.adapters.workspace import get_workspace
 
 _ws = get_workspace()
@@ -35,6 +36,7 @@ class AgentChatItem(TypedDict, total=False):
     project_id: Optional[str]
     question: str
     enqueued_at: str
+    research_scope: Optional[str]
     method_id: Optional[str]
     node_id: Optional[str]
     status: AgentChatStatus
@@ -50,9 +52,11 @@ class AgentChatItem(TypedDict, total=False):
     proposal: Optional[dict[str, str]]
     review_passed: bool
     cli_agent: Optional[str]
+    cli_model: Optional[str]
     conversation_id: Optional[str]
     context_suggestions: Optional[dict]
     card_links: list[dict]
+    git_selection: Optional[list[str]]
     git_snapshot: Optional[str]
     git_notice_version: Optional[int]
 
@@ -85,6 +89,7 @@ def _normalize(item: dict) -> AgentChatItem:
         "project_id": str(item["project_id"]) if item["project_id"] is not None else None,
         "question": str(item["question"]),
         "enqueued_at": str(item["enqueued_at"]),
+        "research_scope": item.get("research_scope") or None,
         "method_id": item.get("method_id") or None,
         "node_id": item.get("node_id") or None,
         "status": item.get("status") or "pending",
@@ -102,12 +107,15 @@ def _normalize(item: dict) -> AgentChatItem:
         "conversation_id": item.get("conversation_id"),
         "context_suggestions": item.get("context_suggestions"),
         "card_links": item.get("card_links", []),
+        "git_selection": item.get("git_selection"),
         "git_snapshot": item.get("git_snapshot"),
         "git_notice_version": item.get("git_notice_version"),
     }
     cli_agent = item.get("cli_agent") or None
     if cli_agent:
         out["cli_agent"] = str(cli_agent)
+        if item.get("cli_model"):
+            out["cli_model"] = str(item["cli_model"])
     if out["status"] == "answered" and not out.get("answer"):
         out["status"] = "pending"
         out["answered_at"] = None
@@ -140,6 +148,7 @@ def enqueue_question(
     project_id: str | None,
     question: str,
     *,
+    research_scope: Optional[str] = None,
     method_id: Optional[str] = None,
     node_id: Optional[str] = None,
     purpose: str = "agent",
@@ -147,7 +156,9 @@ def enqueue_question(
     card_id: Optional[str] = None,
     report_markdown: str = "",
     cli_agent: Optional[str] = None,
+    cli_model: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    git_selection: Optional[list[str]] = None,
     git_snapshot: Optional[str] = None,
     git_notice_version: Optional[int] = None,
 ) -> AgentChatItem:
@@ -159,6 +170,7 @@ def enqueue_question(
         "id": f"aq-{uuid4().hex[:10]}",
         "project_id": project_id,
         "conversation_id": conversation_id,
+        "git_selection": git_selection,
         "git_snapshot": git_snapshot,
         "git_notice_version": git_notice_version,
         "question": text,
@@ -167,6 +179,7 @@ def enqueue_question(
         "card_id": card_id,
         "report_markdown": report_markdown,
         "enqueued_at": datetime.now(timezone.utc).isoformat(),
+        "research_scope": research_scope,
         "method_id": method_id or None,
         "node_id": node_id or None,
         "status": "pending",
@@ -177,6 +190,8 @@ def enqueue_question(
     }
     if cli_agent:
         item["cli_agent"] = cli_agent
+        if cli_model:
+            item["cli_model"] = cli_model
     items.append(item)
     items = _prune_project(items, project_id)
     _save(items)
@@ -232,11 +247,7 @@ def agent_active(item: AgentChatItem) -> bool:
     pid = item.get("processing_pid")
     if item["status"] != "processing" or not isinstance(pid, int) or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return pid_alive(pid)
 
 
 @_locked

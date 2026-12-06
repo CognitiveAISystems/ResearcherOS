@@ -1,0 +1,28 @@
+.cli-install-dialog {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 48px));
+  margin: auto;
+  padding: 28px 32px 32px;
+  border: 1px solid var(--border, #dfe3e8);
+  border-radius: 12px;
+  background: var(--bg-elevated, #fff);
+  color: var(--text, #343b46);
+  box-shadow: 0 12px 40px rgba(1,25,54,.16);
+  font-family: Inter, system-ui, sans-serif;
+  text-align: center;
+}
+.cli-install-dialog::backdrop { background: rgba(1,25,54,.38); }
+.cli-install-avatar {width:76px;height:76px;display:grid;place-items:center;margin:0 auto 20px;overflow:hidden;border-radius:50%;background:#e6eaee}
+.cli-install-avatar svg {display:block;width:100%;height:100%}
+.cli-install-dialog h2 {margin:0 0 10px;color:var(--text, #011936);font-size:20px;line-height:1.35;font-weight:600}
+.cli-install-dialog p {max-width:330px;margin:0 auto;color:var(--muted, #626875);font-size:14px;line-height:1.5}
+.cli-install-dialog p[role="status"] {margin-top:12px}
+.cli-install-dialog p[role="status"]:empty {display:none}
+.cli-install-dialog .btn.btn-primary {display:block;min-height:38px;margin:22px auto 0;padding:0 16px;border:0;border-radius:8px;background:#b92461;color:#fff;font:600 13px Inter,system-ui,sans-serif;box-shadow:none}
+.cli-install-dialog .btn.btn-primary:hover:not(:disabled) {background:#a31f55}
+.cli-install-dialog .btn.btn-primary:focus-visible {outline:2px solid #b92461;outline-offset:3px}
+.cli-install-dialog .btn.btn-primary:disabled {opacity:.55}
+@media (prefers-reduced-motion: no-preference) {
+  .cli-install-dialog.checking .cli-install-avatar { animation: cli-scan .55s ease-in-out infinite alternate; }
+  @keyframes cli-scan { to { transform: translateY(-4px); } }
+}

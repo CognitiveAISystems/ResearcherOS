@@ -1,0 +1,117 @@
+/* Airy, transparent breathing studies for the three onboarding screens. */
+.desktop-onboarding .ph{position:relative;width:190px;height:190px;margin:0 auto 24px;background:transparent;border:0;border-radius:0;isolation:isolate;overflow:visible}
+.desktop-onboarding .ph *{position:absolute;display:block;box-sizing:border-box;pointer-events:none}
+.desktop-onboarding .ph .artwork{inset:0;transform:scale(.7);transform-origin:center}
+.desktop-onboarding .ph .mist{inset:23px 20px;opacity:.34;filter:blur(19px);border-radius:50%;animation:mist-breathe 12s ease-in-out infinite}
+.desktop-onboarding .ph .path{display:none}
+.desktop-onboarding .ph .mover{left:50%;top:50%;width:0;height:0}
+.desktop-onboarding .ph .blob{width:53px;height:48px;left:-26px;top:-24px;animation:blob-morph 8s ease-in-out infinite}
+.desktop-onboarding .ph .blob::before,.desktop-onboarding .ph .blob::after,.desktop-onboarding .ph .blob-core{content:"";position:absolute;inset:0;border-radius:54% 46% 65% 35% / 46% 57% 43% 54%;background:var(--blob-gradient)}
+.desktop-onboarding .ph .blob::before{inset:-9px;filter:blur(12px);opacity:.55;animation:halo-breathe 8s ease-in-out infinite}
+.desktop-onboarding .ph .blob::after{inset:-3px;filter:blur(4px);opacity:.72;animation:soft-breathe 8s ease-in-out infinite}
+.desktop-onboarding .ph .blob-core{opacity:.98;filter:blur(.2px);animation:core-breathe 8s ease-in-out infinite}
+@keyframes halo-breathe{0%,100%{transform:scale(.88);opacity:.42}45%,60%{transform:scale(1.12);opacity:.65}}
+@keyframes soft-breathe{0%,100%{opacity:.48;filter:blur(3px)}45%,60%{opacity:.82;filter:blur(6px)}}
+@keyframes core-breathe{0%,100%{opacity:1;filter:blur(.2px);transform:scale(.95)}45%,60%{opacity:.82;filter:blur(2px);transform:scale(1.04)}}
+.desktop-onboarding .ph .particle{width:7px;height:7px;border-radius:50%;background:var(--particle);opacity:.65;filter:blur(.5px);animation:particle-drift 7s ease-in-out infinite}
+.desktop-onboarding .ph .p1{left:19px;top:42px}.desktop-onboarding .ph .p2{right:18px;top:34px;width:5px;height:5px;animation-delay:-2s}.desktop-onboarding .ph .p3{left:38px;bottom:19px;width:5px;height:5px;animation-delay:-4s}.desktop-onboarding .ph .p4{right:26px;bottom:25px;width:9px;height:9px;animation-delay:-5s}
+.desktop-onboarding__shell.is-welcome .ph{--path-color:#a27abd;--particle:#b77abb;--blob-gradient:linear-gradient(125deg,#ee74b8 0%,#e172c4 25%,#bd67d7 50%,#986bdc 75%,#7269d7 100%)}
+.desktop-onboarding__shell.is-welcome .mist{background:radial-gradient(ellipse,#d8a6da 0%,#c6a2dd 30%,#a69bdd 55%,transparent 75%)}
+.desktop-onboarding__shell.is-welcome .path{border-radius:18px}
+.desktop-onboarding__shell.is-welcome .mover{animation:square-breath 16s ease-in-out infinite}
+/* Four seconds per side: the motion evokes the four phases of box breathing. */
+@keyframes square-breath{0%,100%{transform:translate(-45px,-42px)}25%{transform:translate(45px,-42px)}50%{transform:translate(45px,42px)}75%{transform:translate(-45px,42px)}}
+.desktop-onboarding__shell.is-repository .ph{--path-color:#75aeb4;--particle:#6cbdb4;--blob-gradient:linear-gradient(125deg,#9a79db 0%,#888fd7 20%,#6baeca 40%,#4bbcad 62%,#45b9bc 80%,#45a9cd 100%)}
+.desktop-onboarding__shell.is-repository .mist{background:radial-gradient(ellipse,#b5e3d8 0%,#afd1e0 28%,#a8b7e5 56%,transparent 75%);animation-delay:-4s}
+.desktop-onboarding__shell.is-repository .path{inset:30px 19px;border-radius:50%;transform:rotate(-25deg)}
+.desktop-onboarding__shell.is-repository .mover{animation:loop-x 14s linear infinite}
+.desktop-onboarding__shell.is-repository .blob{animation:loop-y 7s ease-in-out infinite,blob-morph 8s ease-in-out infinite}
+.desktop-onboarding__shell.is-repository .particle.p1{left:50%;top:50%;animation:loop-x 14s linear infinite;animation-delay:-2.2s}
+.desktop-onboarding__shell.is-repository .particle.p1::after{content:"";position:absolute;inset:0;border-radius:50%;background:#7774B6;animation:particle-y 7s ease-in-out infinite;animation-delay:-2.2s}
+.desktop-onboarding__shell.is-repository .particle.p2{left:50%;top:50%;background:transparent;animation:loop-x 14s linear infinite;animation-delay:-4.3s}
+.desktop-onboarding__shell.is-repository .particle.p2::after{content:"";position:absolute;inset:0;border-radius:50%;background:#16A99A;animation:particle-y 7s ease-in-out infinite;animation-delay:-4.3s}
+.desktop-onboarding__shell.is-repository .particle.p1{background:transparent}
+@keyframes loop-x{0%,100%{transform:translateX(-48px);animation-timing-function:ease-in-out}50%{transform:translateX(48px);animation-timing-function:ease-in-out}}
+@keyframes loop-y{0%,100%{translate:0 0}25%{translate:0 -29px}75%{translate:0 29px}}
+@keyframes particle-y{0%,100%{transform:translateY(0)}25%{transform:translateY(-29px)}75%{transform:translateY(29px)}}
+
+.desktop-onboarding__shell.is-tree .ph{--path-color:#82b5c6;--particle:#829dcf;--blob-gradient:linear-gradient(135deg,#4cbacb 0%,#5eadd6 25%,#7597dc 50%,#9385dc 75%,#b07bd5 100%)}
+.desktop-onboarding__shell.is-tree .mist{background:radial-gradient(ellipse,#b7dfdf 0%,#bdcde4 28%,#c4b8e4 55%,transparent 76%);animation-delay:-7s}
+.desktop-onboarding__shell.is-tree .path{inset:25px 31px;border-radius:50%}
+.desktop-onboarding__shell.is-tree .mover{animation:circle-breath 13s linear infinite}
+.desktop-onboarding__shell.is-tree .blob{animation-duration:10s}
+@keyframes circle-breath{0%,100%{transform:translate(0,-39px)}25%{transform:translate(47px,0)}50%{transform:translate(0,39px)}75%{transform:translate(-47px,0)}}
+@keyframes blob-morph{0%,100%{transform:scale(.85) rotate(-12deg)}45%,60%{transform:scale(1.13) rotate(15deg)}}
+@keyframes mist-breathe{0%,100%{transform:scale(.78);opacity:.22}45%,60%{transform:scale(1.12);opacity:.4}}
+@keyframes particle-drift{0%,100%{transform:translate(0,0) scale(.8);opacity:.35}50%{transform:translate(5px,-8px) scale(1.15);opacity:.75}}
+@media(prefers-reduced-motion:reduce){.desktop-onboarding .ph *{animation:none!important}.desktop-onboarding .ph .mover{transform:translate(0,0)}.desktop-onboarding .ph .mist{opacity:.3}.desktop-onboarding .ph .particle{opacity:.55}}
+/* A cluster of slow-moving, overlapping lava droplets. */
+.desktop-onboarding .ph .mover{z-index:2}
+.desktop-onboarding .ph .blob{width:39px;height:40px;left:-19px;top:-20px}
+.desktop-onboarding .ph .blob::before{inset:-5px;filter:blur(8px);opacity:.28}
+.desktop-onboarding .ph .blob::after{inset:-2px;filter:blur(2px);opacity:.55}
+.desktop-onboarding .ph .blob-core{filter:blur(0);opacity:1}
+.desktop-onboarding .ph .droplet{width:22px;height:24px;left:-11px;top:-12px;border-radius:48% 52% 42% 58%;background:var(--drop-one);box-shadow:0 0 9px color-mix(in srgb,var(--drop-color) 25%,transparent);animation:lava-one 9s ease-in-out infinite}
+.desktop-onboarding .ph .droplet.two{width:17px;height:17px;left:-8px;top:-8px;background:var(--drop-two);animation:lava-two 11s ease-in-out infinite}
+.desktop-onboarding .ph .droplet.three{width:11px;height:13px;left:-5px;top:-6px;background:var(--drop-three);animation:lava-three 8s ease-in-out infinite}
+.desktop-onboarding__shell.is-welcome .ph{--drop-one:linear-gradient(135deg,#d97ad0 0%,#c77bd7 33%,#aa79d8 67%,#8c70d4 100%);--drop-two:linear-gradient(135deg,#ef8cbd 0%,#e47ab9 33%,#d968b5 67%,#c455ad 100%);--drop-three:linear-gradient(135deg,#ca83e2 0%,#b783e0 33%,#9a7fdb 67%,#7f77d4 100%);--drop-color:#ba76ce}
+.desktop-onboarding__shell.is-repository .ph{--drop-one:linear-gradient(135deg,#9983df 0%,#899bdc 25%,#72b0d1 50%,#60bbc6 75%,#56bdc3 100%);--drop-two:linear-gradient(135deg,#65d0aa 0%,#55c9b2 33%,#49b9bf 67%,#43a7c7 100%);--drop-three:linear-gradient(135deg,#a28de0 0%,#969fda 25%,#87b1d1 50%,#79c1c4 75%,#71cbb9 100%);--drop-color:#6db9c4}
+.desktop-onboarding__shell.is-tree .ph{--drop-one:linear-gradient(135deg,#65c6ca 0%,#6fb3d2 33%,#7d99d8 67%,#887ed9 100%);--drop-two:linear-gradient(135deg,#75aadf 0%,#8b9bdf 33%,#a08dd9 67%,#b183d1 100%);--drop-three:linear-gradient(135deg,#6ac9c1 0%,#70bdd0 33%,#7cadd8 67%,#8f9bd9 100%);--drop-color:#80b1d5}
+@keyframes lava-one{0%,100%{transform:translate(-23px,-10px) scale(.85);border-radius:58% 42% 60% 40%}30%{transform:translate(-8px,-23px) scale(1.05);border-radius:38% 62% 44% 56%}65%{transform:translate(1px,-10px) scale(.8);border-radius:60% 40% 43% 57%}}
+@keyframes lava-two{0%,100%{transform:translate(20px,12px) scale(1);border-radius:40% 60% 48% 52%}45%{transform:translate(7px,8px) scale(.8);border-radius:60% 40% 58% 42%}75%{transform:translate(19px,-9px) scale(1.1);border-radius:45% 55% 40% 60%}}
+@keyframes lava-three{0%,100%{transform:translate(5px,25px) scale(.8)}40%{transform:translate(-13px,14px) scale(1.2)}75%{transform:translate(-23px,18px) scale(.85)}}
+@media(prefers-reduced-motion:reduce){.desktop-onboarding .ph .droplet{animation:none!important}.desktop-onboarding .ph .droplet:not(.two):not(.three){transform:translate(-23px,-10px)}.desktop-onboarding .ph .droplet.two{transform:translate(20px,12px)}.desktop-onboarding .ph .droplet.three{transform:translate(5px,25px)}}
+/* Droplets move independently around the larger breathing shape. */
+.desktop-onboarding .ph .droplet{left:50%;top:50%;margin:-11px 0 0 -11px;animation:independent-one 13s ease-in-out infinite}
+.desktop-onboarding .ph .droplet.two{margin:-8px 0 0 -8px;animation:independent-two 17s ease-in-out infinite}
+.desktop-onboarding .ph .droplet.three{margin:-5px 0 0 -5px;animation:independent-three 11s ease-in-out infinite}
+@keyframes independent-one{0%,100%{transform:translate(-42px,-27px) scale(.9);border-radius:58% 42% 60% 40%}30%{transform:translate(1px,-10px) scale(1.12);border-radius:40% 60% 45% 55%}65%{transform:translate(37px,21px) scale(.84);border-radius:60% 40% 43% 57%}}
+@keyframes independent-two{0%,100%{transform:translate(39px,29px) scale(1);border-radius:40% 60% 48% 52%}35%{transform:translate(10px,8px) scale(.84);border-radius:60% 40% 58% 42%}70%{transform:translate(-36px,-24px) scale(1.1);border-radius:45% 55% 40% 60%}}
+@keyframes independent-three{0%,100%{transform:translate(4px,39px) scale(.8)}35%{transform:translate(26px,8px) scale(1.1)}70%{transform:translate(-19px,-34px) scale(.9)}}
+.desktop-onboarding__shell.is-repository .droplet.two{animation-direction:reverse;animation-delay:-3s}
+.desktop-onboarding__shell.is-tree .droplet{animation-direction:reverse;animation-delay:-4s}
+@media(prefers-reduced-motion:reduce){.desktop-onboarding .ph .droplet{animation:none!important;transform:translate(-30px,-20px)}.desktop-onboarding .ph .droplet.two{transform:translate(30px,20px)}.desktop-onboarding .ph .droplet.three{transform:translate(4px,32px)}}
+/* Soft ribbon-like forms, inspired by the moving folds of an orb. */
+.desktop-onboarding .ph .blob{width:53px;height:40px;left:-26px;top:-20px}
+.desktop-onboarding .ph .blob::before,.desktop-onboarding .ph .blob::after,.desktop-onboarding .ph .blob-core{border-radius:68% 32% 61% 39% / 43% 65% 35% 57%;animation:organic-fold 8s ease-in-out infinite}
+.desktop-onboarding .ph .blob::before{animation-name:organic-halo}
+.desktop-onboarding .ph .blob::after{animation-name:organic-soft}
+.desktop-onboarding .ph .blob-core{animation-name:organic-core}
+.desktop-onboarding .ph .droplet{width:28px;height:18px;border-radius:72% 28% 68% 32% / 48% 62% 38% 52%}
+.desktop-onboarding .ph .droplet.two{width:22px;height:14px}
+.desktop-onboarding .ph .droplet.three{width:15px;height:10px}
+@keyframes organic-fold{0%,100%{border-radius:68% 32% 61% 39% / 43% 65% 35% 57%;transform:rotate(-12deg)}50%{border-radius:35% 65% 30% 70% / 60% 38% 62% 40%;transform:rotate(15deg)}}
+@keyframes organic-core{0%,100%{border-radius:68% 32% 61% 39% / 43% 65% 35% 57%;transform:scale(.94) rotate(-12deg);opacity:1;filter:blur(.2px)}50%{border-radius:35% 65% 30% 70% / 60% 38% 62% 40%;transform:scale(1.05) rotate(15deg);opacity:.85;filter:blur(1.4px)}}
+@keyframes organic-soft{0%,100%{border-radius:68% 32% 61% 39% / 43% 65% 35% 57%;transform:rotate(-12deg);opacity:.55;filter:blur(3px)}50%{border-radius:35% 65% 30% 70% / 60% 38% 62% 40%;transform:rotate(15deg);opacity:.75;filter:blur(5px)}}
+@keyframes organic-halo{0%,100%{border-radius:68% 32% 61% 39% / 43% 65% 35% 57%;transform:scale(.9) rotate(-12deg);opacity:.3}50%{border-radius:35% 65% 30% 70% / 60% 38% 62% 40%;transform:scale(1.1) rotate(15deg);opacity:.5}}
+@media(prefers-reduced-motion:reduce){.desktop-onboarding .ph .blob::before,.desktop-onboarding .ph .blob::after,.desktop-onboarding .ph .blob-core{animation:none!important}}
+/* The filter fuses only the moving liquid forms; the atmosphere stays soft. */
+.desktop-onboarding .ph .liquid-group{inset:0;filter:url(#liquid-merge)}
+.desktop-onboarding .ph .liquid-group .blob::before{opacity:.18}
+.desktop-onboarding .ph .liquid-group .droplet{box-shadow:none}
+/* Additional liquid satellites make each breathing path more legible. */
+.desktop-onboarding .ph .droplet.four,.desktop-onboarding .ph .droplet.five,.desktop-onboarding .ph .droplet.six{left:50%;top:50%;width:18px;height:17px;margin:-9px 0 0 -9px;background:var(--drop-one);border-radius:55% 45% 60% 40%}
+.desktop-onboarding .ph .droplet.five{width:15px;height:15px;background:var(--drop-two)}
+.desktop-onboarding .ph .droplet.six{width:13px;height:13px;background:var(--drop-three)}
+.desktop-onboarding__shell.is-welcome .ph{--blob-gradient:linear-gradient(125deg,#f378ad 0%,#eb70b4 25%,#d968c3 55%,#c16dce 78%,#a87ad4 100%);--drop-one:linear-gradient(135deg,#f383b5 0%,#ed75b7 33%,#de6abe 66%,#c875cc 100%);--drop-two:linear-gradient(135deg,#f99abf 0%,#ed79b4 35%,#df64ac 70%,#cb5eb3 100%);--drop-three:linear-gradient(135deg,#eb8ac6 0%,#d57fca 33%,#c07bce 66%,#a67bd1 100%);--particle:#dc80b5}
+.desktop-onboarding__shell.is-welcome .droplet.four,.desktop-onboarding__shell.is-welcome .droplet.five,.desktop-onboarding__shell.is-welcome .droplet.six{animation:square-breath 16s ease-in-out infinite}
+.desktop-onboarding__shell.is-welcome .droplet.four{animation-delay:-3s} .desktop-onboarding__shell.is-welcome .droplet.five{animation-delay:-6.5s} .desktop-onboarding__shell.is-welcome .droplet.six{animation-delay:-11s}
+.desktop-onboarding__shell.is-repository .droplet.four,.desktop-onboarding__shell.is-repository .droplet.five,.desktop-onboarding__shell.is-repository .droplet.six{animation:liquid-eight 14s ease-in-out infinite}
+.desktop-onboarding__shell.is-repository .droplet.four{animation-delay:-2.5s} .desktop-onboarding__shell.is-repository .droplet.five{animation-delay:-5s} .desktop-onboarding__shell.is-repository .droplet.six{animation-delay:-9s}
+@keyframes liquid-eight{0%,100%{transform:translate(-48px,0)}12.5%{transform:translate(-34px,-26px)}25%{transform:translate(0,0)}37.5%{transform:translate(34px,26px)}50%{transform:translate(48px,0)}62.5%{transform:translate(34px,-26px)}75%{transform:translate(0,0)}87.5%{transform:translate(-34px,26px)}}
+.desktop-onboarding__shell.is-tree .ph{--blob-gradient:linear-gradient(135deg,#7388db 0%,#8d80d8 25%,#b174d1 50%,#d177b9 75%,#e493a9 100%);--drop-one:linear-gradient(135deg,#7f92de 0%,#9b82dc 35%,#ba79cf 70%,#d487bc 100%);--drop-two:linear-gradient(135deg,#a588d9 0%,#bc80ce 35%,#d782ba 70%,#e99ba9 100%);--drop-three:linear-gradient(135deg,#759bde 0%,#918edc 35%,#aa82d3 70%,#c280c6 100%);--particle:#ad83ce}
+.desktop-onboarding__shell.is-tree .mist{background:radial-gradient(ellipse,#e8b8d2 0%,#d0b9e3 30%,#adb8e6 56%,transparent 76%)}
+.desktop-onboarding__shell.is-tree .droplet.four,.desktop-onboarding__shell.is-tree .droplet.five,.desktop-onboarding__shell.is-tree .droplet.six{animation:circle-breath 13s linear infinite}
+.desktop-onboarding__shell.is-tree .droplet.four{animation-delay:-2.5s} .desktop-onboarding__shell.is-tree .droplet.five{animation-delay:-5s} .desktop-onboarding__shell.is-tree .droplet.six{animation-delay:-9s}
+@media(prefers-reduced-motion:reduce){.desktop-onboarding .ph .droplet.four,.desktop-onboarding .ph .droplet.five,.desktop-onboarding .ph .droplet.six{animation:none!important}.desktop-onboarding .ph .droplet.four{transform:translate(-35px,-25px)}.desktop-onboarding .ph .droplet.five{transform:translate(35px,-25px)}.desktop-onboarding .ph .droplet.six{transform:translate(0,35px)}}
+
+.desktop-onboarding { background-color:#f2f4f6; background-image:linear-gradient(rgba(1,25,54,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(1,25,54,.055) 1px,transparent 1px);background-size:32px 32px; }
+.desktop-onboarding__shell--entry {width:min(600px,100%);border:1px solid #dfe3e8;border-radius:12px;box-shadow:0 0 4px rgba(1,25,54,.16);}
+.desktop-onboarding__shell--entry .desktop-onboarding__header {padding:48px 56px 0;}
+.desktop-onboarding__shell--entry .desktop-onboarding__header h1 {font-size:22px;line-height:1.35;color:#011936;}
+.desktop-onboarding__shell--entry .desktop-onboarding__body {padding:24px 56px 36px;}
+.desktop-onboarding__shell--entry .desktop-onboarding__entry-actions {gap:16px;}
+.desktop-onboarding__shell--entry .desktop-onboarding__button {min-height:38px;border:1px solid #dfe3e8;border-radius:8px;color:#011936;background:#fff;font-size:13px;}
+.desktop-onboarding__shell--entry .desktop-onboarding__button--primary {border-color:#b92461;background:#b92461;color:white;}
+.desktop-onboarding__shell--entry .desktop-onboarding__button--primary:hover:not(:disabled) {background:#a31f55;}
+.desktop-onboarding__shell--entry .desktop-onboarding__button:focus-visible {outline-color:#b92461;}

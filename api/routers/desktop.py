@@ -14,6 +14,7 @@ from koi.adapters.desktop_onboarding import (
     inspect_existing_projects,
     inspect_existing_tree,
     inspect_git_project,
+    trust_git_project,
 )
 from koi.adapters.onboarding_interview import (
     InterviewError,
@@ -26,6 +27,8 @@ from koi.adapters.onboarding_interview import (
 from koi.adapters.desktop_workspace import (
     archived_tree_ids,
     save_archived_tree_ids,
+    hidden_tree_ids,
+    save_hidden_tree_ids,
     selected_workspace_root,
     set_workspace_root,
 )
@@ -39,6 +42,7 @@ router = APIRouter(tags=["desktop"])
 class DesktopFolderBody(BaseModel):
     path: str = Field(min_length=1)
     branch: str | None = None
+    workspace_root: str | None = None
 
 
 class DesktopConnectBody(BaseModel):
@@ -51,11 +55,34 @@ class DesktopConnectBody(BaseModel):
 
 
 class DesktopInterviewReplyBody(BaseModel):
-    repo_path: str = Field(min_length=1)
+    repo_path: str | None = None
     answer: str = Field(default="", max_length=12000)
     decision: str = "answer"
     branch: str | None = None
     phase: str | None = None
+    session_id: str | None = None
+    cli_agent: str | None = None
+    cli_model: str | None = Field(default=None, max_length=300)
+    node: dict | None = None
+
+
+class TreeInterviewStartBody(BaseModel):
+    repo_path: str | None = None
+    workspace_root: str | None = None
+    program_id: str | None = None
+    program_title: str | None = None
+    branch: str | None = None
+    project_tag: str | None = None
+    title: str = "Новый проект"
+    session_id: str | None = None
+    onboarding: bool = False
+
+
+class TreeInterviewFinishBody(BaseModel):
+    program_title: str | None = None
+    path: str | None = None
+    branch: str | None = None
+    session_id: str | None = None
 
 
 @router.get("/desktop/onboarding/tree-locations")
@@ -110,7 +137,15 @@ def post_existing_tree(body: DesktopFolderBody) -> dict:
 @router.post("/desktop/onboarding/git-project")
 def post_git_project(body: DesktopFolderBody) -> dict:
     try:
-        return inspect_git_project(body.path)
+        return inspect_git_project(body.path, workspace_raw=body.workspace_root)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/desktop/onboarding/trust-git-project")
+def post_trust_git_project(body: DesktopFolderBody) -> dict:
+    try:
+        return trust_git_project(body.path)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -131,13 +166,17 @@ def post_connect_project(body: DesktopConnectBody) -> dict:
 
 
 @router.post("/desktop/onboarding/interview/start")
-def post_start_interview(body: DesktopConnectBody) -> dict:
+def post_start_interview(body: TreeInterviewStartBody) -> dict:
     try:
         return start_interview(
             body.repo_path,
             body.workspace_root,
             resolve_program(body.program_id, body.program_title),
             branch=body.branch,
+            project_tag=body.project_tag,
+            title=body.title,
+            session_id=body.session_id,
+            onboarding=body.onboarding,
         )
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -146,15 +185,15 @@ def post_start_interview(body: DesktopConnectBody) -> dict:
 @router.post("/desktop/onboarding/interview/reply")
 def post_interview_reply(body: DesktopInterviewReplyBody) -> dict:
     try:
-        return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch, phase=body.phase)
+        return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch, phase=body.phase, session_id=body.session_id, cli_agent=body.cli_agent, cli_model=body.cli_model, node_payload=body.node)
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @router.post("/desktop/onboarding/interview/finish")
-def post_finish_interview(body: DesktopFolderBody) -> dict:
+def post_finish_interview(body: TreeInterviewFinishBody) -> dict:
     try:
-        result = finish_interview(body.path, branch=body.branch)
+        result = finish_interview(body.path, branch=body.branch, session_id=body.session_id, program_title=body.program_title)
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
     reset_workspace_cache()
@@ -179,3 +218,19 @@ def put_archived_trees(body: ArchivedTreesBody) -> dict:
         return {"ids": save_archived_tree_ids(body.ids)}
     except OSError as exc:
         raise HTTPException(500, "Cannot save archived projects settings") from exc
+
+
+@router.get("/desktop/hidden-trees")
+def get_hidden_trees() -> dict:
+    try:
+        return {"ids": hidden_tree_ids()}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(500, "Cannot read hidden trees settings") from exc
+
+
+@router.put("/desktop/hidden-trees")
+def put_hidden_trees(body: ArchivedTreesBody) -> dict:
+    try:
+        return {"ids": save_hidden_tree_ids(body.ids)}
+    except OSError as exc:
+        raise HTTPException(500, "Cannot save hidden trees settings") from exc

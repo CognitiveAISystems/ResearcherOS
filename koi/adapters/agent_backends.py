@@ -20,6 +20,14 @@
 - **cursor** — Cursor SDK (python-пакет `cursor_sdk`). Требуется
   `CURSOR_API_KEY`; модель — `KOI_AGENT_CHAT_MODEL` (по умолчанию
   composer-2.5).
+- **opencode** — локальный OpenCode CLI (headless: `opencode run`). Бинарь —
+  программа, установленная в системе, как `codex` и `claude`; явный путь —
+  `KOI_OPENCODE_BIN`. Модель — `KOI_OPENCODE_MODEL`, доп. флаги —
+  `KOI_OPENCODE_ARGS`. Без правок файлов запускается встроенный агент `plan`,
+  с правками — `--auto`, если установленный CLI поддерживает этот флаг.
+  `--standalone` также передаётся только при наличии в справке CLI. Ответ собирается из частей `text` потока
+  JSON-событий (`--format json`), как `--json` у Codex.
+- **Порядок по умолчанию** — `codex,openrouter,claude,cursor,opencode`.
 
 `allow_edits=True` (для эксперимент-агента, который пишет файл отчёта)
 у Claude Code включает `--permission-mode acceptEdits` и набор
@@ -29,18 +37,21 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
-import json
+from functools import lru_cache
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
-from koi.adapters.workspace import get_workspace
 from koi.adapters.agent_process import run_json
+from koi.adapters.workspace import get_workspace
 
 
 def _resolve_cwd(cwd: Path | str | None) -> Path | str:
@@ -48,14 +59,18 @@ def _resolve_cwd(cwd: Path | str | None) -> Path | str:
         return get_workspace().agent_cwd()
     return cwd
 
-DEFAULT_BACKEND_ORDER = "codex,openrouter,claude,cursor"
 DEFAULT_TIMEOUT_S = 1800
 DEFAULT_CLAUDE_TOOLS = "Read,Glob,Grep,Bash,Write,Edit"
 DEFAULT_OPENROUTER_MODEL = "openai/gpt-5.4"
 DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+DEFAULT_OPENCODE_READONLY_AGENT = "plan"
 
 
-def _codex_bin() -> Optional[str]:
+class AgentBackendError(RuntimeError):
+    """A backend reported a user-facing failure rather than an answer."""
+
+
+def _codex_bin() -> str | None:
     configured = os.environ.get("KOI_CODEX_BIN", "codex")
     found = shutil.which(configured)
     if found:
@@ -87,11 +102,57 @@ def _openrouter_ready() -> bool:
     return bool(_openrouter_api_key())
 
 
-def _claude_bin() -> Optional[str]:
-    return shutil.which(os.environ.get("KOI_CLAUDE_BIN", "claude"))
+def _user_cli_bin(name: str, variable: str, *local_dirs: str) -> str | None:
+    configured = os.environ.get(variable, name)
+    found = shutil.which(configured)
+    if found or configured != name:
+        return found
+    for directory in local_dirs:
+        candidate = Path.home() / directory / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
-def _cursor_ready() -> bool:
+def _claude_bin() -> str | None:
+    return _user_cli_bin("claude", "KOI_CLAUDE_BIN", ".local/bin")
+
+
+def _claude_ready() -> bool:
+    return _claude_bin() is not None
+
+
+def _cursor_cli_bin():
+    from koi.literature.cursor_agent_terminal import find_agent_bin
+
+    return find_agent_bin()
+
+
+def _cursor_cli_ready() -> bool:
+    return _cursor_cli_bin() is not None
+
+
+def _cursor_available() -> bool:
+    """Cursor запускается и через SDK, и через CLI: годится любой из путей."""
+    return _cursor_sdk_ready() or _cursor_cli_ready()
+
+
+def _opencode_bin() -> str | None:
+    return _user_cli_bin("opencode", "KOI_OPENCODE_BIN", ".opencode/bin", ".local/bin")
+
+
+def _opencode_ready() -> bool:
+    return _opencode_bin() is not None
+
+
+@lru_cache(maxsize=8)
+def _opencode_run_flags(binary: str) -> frozenset[str]:
+    # CLI generations expose different flags; ask the installed program, not its version.
+    help_text = _list_command([binary, "run", "--help"])
+    return frozenset(flag for flag in ("--standalone", "--auto") if flag in help_text)
+
+
+def _cursor_sdk_ready() -> bool:
     if not os.environ.get("CURSOR_API_KEY", "").strip():
         return False
     try:
@@ -110,7 +171,11 @@ def run_codex_exec(
     externally_sandboxed: bool = False,
     on_event=None,
     is_cancelled=None,
-) -> Optional[str]:
+    on_started=None,
+    mcp_args=(),
+    mcp_env=None,
+    model: str | None = None,
+) -> str | None:
     """Non-interactive вызов локального Codex CLI; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
     bin_path = _codex_bin()
@@ -134,23 +199,31 @@ def run_codex_exec(
         str(output_path),
         "-",
     ]
-    model = os.environ.get("KOI_CODEX_MODEL", "").strip()
+    model = model or os.environ.get("KOI_CODEX_MODEL", "").strip()
     if model:
         cmd[2:2] = ["-m", model]
     # Research tasks need APIs and local preview servers inside the workspace.
     extra = ["-c", "sandbox_workspace_write.network_access=true"] if allow_edits and not externally_sandboxed else []
+    host_handles_registry = bool(mcp_args) and os.environ.get('KOI_CODEX_DOCKER_MCP') == '1'
+    if allow_edits and not externally_sandboxed and not host_handles_registry:
+        # Desktop state lives outside the code workspace. SQLite also needs
+        # permission to create its journal beside the registry.
+        run_dir = get_workspace().run_dir
+        run_dir.mkdir(parents=True, exist_ok=True)
+        extra += ["--add-dir", str(run_dir.resolve())]
     extra += os.environ.get("KOI_CODEX_ARGS", "").split()
+    extra += list(mcp_args)
     if extra:
         cmd[2:2] = extra
     try:
         if on_event is not None:
             cmd.insert(2, "--json")
             returncode = run_json(cmd, prompt, cwd=cwd, timeout=timeout,
-                                  on_event=on_event, is_cancelled=is_cancelled)
+                                  on_event=on_event, is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
             stdout = ""
         else:
             proc = subprocess.run(cmd, input=prompt, capture_output=True,
-                                  text=True, cwd=str(cwd), timeout=timeout)
+                                  text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=mcp_env)
             stdout, returncode = proc.stdout, proc.returncode
         if output_path.exists():
             text = output_path.read_text(encoding="utf-8").strip()
@@ -172,10 +245,11 @@ def run_codex_exec(
 def run_openrouter(
     prompt: str,
     *,
-    cwd: Path | str | None = None,  # noqa: ARG001 — API backend не использует cwd
+    cwd: Path | str | None = None,
     timeout: int = DEFAULT_TIMEOUT_S,
-    allow_edits: bool = False,  # noqa: ARG001 — backend только текстовый
-) -> Optional[str]:
+    allow_edits: bool = False,
+    model: str | None = None,
+) -> str | None:
     """Вызов OpenRouter Chat Completions API; возвращает финальный текст или None."""
     _resolve_cwd(cwd)
     api_key = _openrouter_api_key()
@@ -183,7 +257,7 @@ def run_openrouter(
         return None
 
     payload = {
-        "model": os.environ.get("KOI_OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL).strip() or DEFAULT_OPENROUTER_MODEL,
+        "model": model or os.environ.get("KOI_OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL).strip() or DEFAULT_OPENROUTER_MODEL,
         "messages": [
             {
                 "role": "user",
@@ -247,23 +321,36 @@ def run_claude_code(
     allow_edits: bool = False,
     on_event=None,
     is_cancelled=None,
-) -> Optional[str]:
+    on_started=None,
+    mcp_args=(),
+    mcp_env=None,
+    model: str | None = None,
+) -> str | None:
     """Headless-вызов Claude Code; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
     bin_path = _claude_bin()
     if not bin_path:
         return None
     cmd = [bin_path, "-p", "--output-format", "text"]
-    model = os.environ.get("KOI_CLAUDE_MODEL", "").strip()
+    model = model or os.environ.get("KOI_CLAUDE_MODEL", "").strip()
     if model:
         cmd += ["--model", model]
     if allow_edits:
         cmd += ["--permission-mode", "acceptEdits"]
         tools = os.environ.get("KOI_CLAUDE_ALLOWED_TOOLS", DEFAULT_CLAUDE_TOOLS)
+        if mcp_args:
+            tools = ','.join(filter(None, [tools, 'mcp__researcheros__spawn_agents,mcp__researcheros__list_agents']))
         if tools.strip():
             cmd += ["--allowed-tools", tools]
+    elif mcp_args:
+        cmd += ['--permission-mode', 'plan', '--allowed-tools',
+                'Read,Glob,Grep,mcp__researcheros__spawn_agents,mcp__researcheros__list_agents']
+    else:
+        cmd += ['--tools', 'Read,Glob,Grep', '--strict-mcp-config',
+                '--mcp-config', '{"mcpServers":{}}']
     extra = os.environ.get("KOI_CLAUDE_ARGS", "").split()
     cmd += extra
+    cmd += list(mcp_args)
     try:
         if on_event is not None:
             cmd[cmd.index("--output-format") + 1] = "stream-json"
@@ -277,7 +364,7 @@ def run_claude_code(
                     answer = str(event.get("result") or "").strip()
                     failed = bool(event.get("is_error"))
             code = run_json(cmd, prompt, cwd=cwd, timeout=timeout,
-                            on_event=receive, is_cancelled=is_cancelled)
+                            on_event=receive, is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
             return answer if code == 0 and not failed and answer else None
         proc = subprocess.run(
             cmd,
@@ -286,6 +373,7 @@ def run_claude_code(
             text=True,
             cwd=str(cwd),
             timeout=timeout,
+            env=mcp_env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -299,11 +387,34 @@ def run_cursor_sdk(
     prompt: str,
     *,
     cwd: Path | str | None = None,
-    timeout: int = DEFAULT_TIMEOUT_S,  # noqa: ARG001 — SDK сам управляет временем
-    allow_edits: bool = False,  # noqa: ARG001 — локальный агент Cursor всегда полный
-) -> Optional[str]:
+    timeout: int = DEFAULT_TIMEOUT_S,
+    allow_edits: bool = False,
+    mcp_args=(),
+    mcp_env=None,
+    on_event=None,
+    is_cancelled=None,
+    on_started=None,
+    model: str | None = None,
+) -> str | None:
     """Вызов Cursor SDK; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
+    if mcp_args:
+        from koi.agent_chat.runner import _cursor_print_command, find_agent_bin
+        binary = find_agent_bin()
+        if not binary:
+            return None
+        answer = ''
+        def receive(event):
+            nonlocal answer
+            if on_event:
+                on_event(event)
+            if event.get('type') == 'result':
+                answer = str(event.get('result') or '').strip()
+        command = _cursor_print_command(binary, mode=None if allow_edits else 'ask', force=allow_edits, model=model)
+        command += list(mcp_args)
+        code = run_json(command, prompt, cwd=cwd, timeout=timeout, on_event=receive,
+                        is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
+        return answer if code == 0 and answer else None
     api_key = os.environ.get("CURSOR_API_KEY", "").strip()
     if not api_key:
         return None
@@ -316,7 +427,7 @@ def run_cursor_sdk(
             prompt,
             AgentOptions(
                 api_key=api_key,
-                model=os.environ.get("KOI_AGENT_CHAT_MODEL", "composer-2.5"),
+                model=model or os.environ.get("KOI_AGENT_CHAT_MODEL", "composer-2.5"),
                 local=LocalAgentOptions(cwd=str(cwd)),
             ),
         )
@@ -330,12 +441,105 @@ def run_cursor_sdk(
     return text
 
 
-_RUNNERS: dict[str, Callable[..., Optional[str]]] = {
-    "codex": run_codex_exec,
-    "openrouter": run_openrouter,
-    "claude": run_claude_code,
-    "cursor": run_cursor_sdk,
-}
+def run_opencode(
+    prompt: str,
+    *,
+    cwd: Path | str | None = None,
+    timeout: int = DEFAULT_TIMEOUT_S,
+    allow_edits: bool = False,
+    on_event=None,
+    is_cancelled=None,
+    on_started=None,
+    mcp_args=(),
+    mcp_env=None,
+    model: str | None = None,
+) -> str | None:
+    """Non-interactive вызов установленного OpenCode CLI; возвращает финальный текст или None."""
+    cwd = _resolve_cwd(cwd)
+    bin_path = _opencode_bin()
+    if not bin_path:
+        return None
+    flags = _opencode_run_flags(bin_path)
+    cmd = [bin_path, *(["--standalone"] if "--standalone" in flags else []), "run"]
+    model = model or os.environ.get("KOI_OPENCODE_MODEL", "").strip()
+    if model:
+        cmd += ["--model", model]
+    if allow_edits:
+        cmd += ["--auto"] if "--auto" in flags else []
+    else:
+        cmd += ["--agent", DEFAULT_OPENCODE_READONLY_AGENT]
+    cmd += os.environ.get("KOI_OPENCODE_ARGS", "").split()
+    cmd += list(mcp_args)
+    cmd += ["--format", "json"]
+    answer = ""
+    error_message = ""
+
+    def receive(event):
+        nonlocal answer, error_message
+        if on_event is not None:
+            on_event(event)
+        if event.get("type") == "error" and isinstance(event.get("error"), dict):
+            error = event["error"]
+            data = error.get("data")
+            error_message = str(error.get("message") or (data.get("message") if isinstance(data, dict) else None) or "Ошибка провайдера")
+        part = event.get("part")
+        if event.get("type") == "text" and isinstance(part, dict):
+            answer += str(part.get("text") or "")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="koi-opencode-") as directory:
+            args = [prompt]
+            # Windows npm shims have an 8191-character command limit, below CreateProcess's limit.
+            if sys.platform == "win32" and len(subprocess.list2cmdline(cmd + args)) > 7000:
+                task = Path(directory) / "task.txt"
+                task.write_text(prompt, encoding="utf-8")
+                args = ["Выполни задание из приложенного файла task.txt. Верни ответ в указанном в нём формате.", "--file", str(task)]
+            code = run_json(cmd + args, "", cwd=cwd, timeout=timeout, on_event=receive,
+                            is_cancelled=is_cancelled, on_started=on_started, feed_stdin=False, env=mcp_env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if error_message:
+        raise AgentBackendError("OpenCode: " + error_message)
+    text = answer.strip()
+    return text if code == 0 and text else None
+
+
+# Единственный перечень бэкендов: порядок, подпись, поток событий, запуск, проверка.
+# Добавить агента = добавить строку здесь плюс блок в backend_status().
+_BACKENDS: tuple[tuple[str, str | None, bool, Callable[..., str | None], str], ...] = (
+    ("codex", "Codex", True, run_codex_exec, "_codex_ready"),
+    ("openrouter", None, False, run_openrouter, "_openrouter_ready"),
+    ("claude", "Claude", True, run_claude_code, "_claude_ready"),
+    ("cursor", "Cursor", False, run_cursor_sdk, "_cursor_available"),
+    ("opencode", "OpenCode", True, run_opencode, "_opencode_ready"),
+)
+DEFAULT_BACKEND_ORDER = ",".join(name for name, *_ in _BACKENDS)
+CLI_AGENTS: tuple[tuple[str, str], ...] = tuple((name, label) for name, label, *_ in _BACKENDS if label)
+STREAMING_BACKENDS = tuple(name for name, _, streams, *_ in _BACKENDS if streams)
+_RUNNERS: dict[str, Callable[..., str | None]] = {name: runner for name, _, _, runner, _ in _BACKENDS}
+
+
+def _ready(name: str) -> bool:
+    """Доступность бэкенда на этой машине; проверку ищем в модуле, чтобы её можно было подменить."""
+    for backend, _, _, _, probe in _BACKENDS:
+        if backend == name:
+            return bool(globals()[probe]())
+    return False
+
+
+def known_backend(name: str) -> bool:
+    """Может ли этот бэкенд запускать задачи агента."""
+    return name in _RUNNERS
+
+
+def editable_backend(name: str) -> bool:
+    """Может ли бэкенд править файлы проекта: текстовая модель — нет."""
+    return name in _RUNNERS and name != "openrouter"
+
+
+def editable_backends() -> list[str]:
+    """Бэкенды, которыми можно править проект, в порядке приоритета."""
+    return [name for name in DEFAULT_BACKEND_ORDER.split(",") if editable_backend(name)]
 
 
 def backend_order() -> list[str]:
@@ -347,25 +551,72 @@ def backend_order() -> list[str]:
     return [b.strip().lower() for b in raw.split(",") if b.strip() in _RUNNERS]
 
 
-CLI_AGENTS = (
-    ("cursor", "Cursor"),
-    ("codex", "Codex"),
-    ("claude", "Claude"),
-)
-
-
 def cli_agents() -> list[dict]:
     """Какие CLI реально есть на этой машине."""
-    from koi.literature.cursor_agent_terminal import find_agent_bin
-
-    checks = {
-        "cursor": find_agent_bin() is not None,
-        "codex": _codex_ready(),
-        "claude": _claude_bin() is not None,
-    }
     return [
-        {"id": key, "label": label, "available": checks[key]}
-        for key, label in CLI_AGENTS
+        {"id": name, "label": label, "available": _cursor_cli_ready() if name == "cursor" else _ready(name)}
+        for name, label in CLI_AGENTS
+    ]
+
+
+_CLAUDE_MODELS = (("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))
+# ponytail: список моделей кэшируется на время жизни процесса; новые модели видны после перезапуска.
+_MODEL_CACHE: dict[str, list[dict]] = {}
+
+
+def _list_command(cmd: list[str]) -> str:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def _probe_models(name: str) -> list[dict]:
+    if name == "claude":
+        return [{"id": slug, "label": label} for slug, label in _CLAUDE_MODELS] if _claude_bin() else []
+    if name == "codex" and (binary := _codex_bin()):
+        try:
+            rows = json.loads(_list_command([binary, "debug", "models"]) or "{}").get("models") or []
+        except (json.JSONDecodeError, AttributeError):
+            return []
+        return [{"id": row["slug"], "label": row.get("display_name") or row["slug"]}
+                for row in rows if isinstance(row, dict) and row.get("slug") and row.get("visibility", "list") == "list"]
+    if name == "cursor":
+        binary = _cursor_cli_bin()
+        out = []
+        for line in _list_command([str(binary), "models"]).splitlines() if binary else []:
+            slug, sep, label = line.strip().partition(" - ")
+            if sep and slug and " " not in slug:
+                out.append({"id": slug, "label": label.split(" (")[0].strip() or slug})
+        return out
+    if name == "opencode" and (binary := _opencode_bin()):
+        return [{"id": line.strip(), "label": line.strip()}
+                for line in _list_command([binary, "models"]).splitlines() if "/" in line and " " not in line.strip()]
+    return []
+
+
+def cli_models(name: str) -> list[dict]:
+    """Модели, которые CLI сам сообщает для этой учётной записи."""
+    if name not in _MODEL_CACHE:
+        models = _probe_models(name)
+        if not models:
+            return []
+        _MODEL_CACHE[name] = models
+    return _MODEL_CACHE[name]
+
+
+def acp_agents() -> list[dict]:
+    """Агенты по протоколу ACP: видны только когда есть SDK и их программа."""
+    if importlib.util.find_spec("acp") is None:
+        return []
+    try:
+        from koi.adapters.acp_agents import agents as discovered
+    except ImportError:
+        return []
+    return [
+        {"id": row["id"], "label": row["label"], "available": bool(row["available"])}
+        for row in discovered()
     ]
 
 
@@ -375,33 +626,34 @@ def backend_status() -> dict:
         "order": backend_order(),
         "cli": cli_agents(),
         "codex": {
-            "available": _codex_ready(),
+            "available": _ready("codex"),
             "bin": _codex_bin(),
             "model": os.environ.get("KOI_CODEX_MODEL") or None,
         },
         "openrouter": {
-            "available": _openrouter_ready(),
+            "available": _ready("openrouter"),
             "model": os.environ.get("KOI_OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL),
             "api_key_present": bool(_openrouter_api_key()),
         },
         "claude": {
-            "available": _claude_bin() is not None,
+            "available": _ready("claude"),
             "bin": _claude_bin(),
             "model": os.environ.get("KOI_CLAUDE_MODEL") or None,
         },
         "cursor": {
-            "available": _cursor_ready(),
+            "available": _ready("cursor"),
             "model": os.environ.get("KOI_AGENT_CHAT_MODEL", "composer-2.5"),
+        },
+        "opencode": {
+            "available": _ready("opencode"),
+            "bin": _opencode_bin(),
+            "model": os.environ.get("KOI_OPENCODE_MODEL") or None,
         },
     }
 
 
 def any_agent_available() -> bool:
-    status = backend_status()
-    return any(
-        bool(status.get(name, {}).get("available"))
-        for name in ("codex", "openrouter", "claude", "cursor")
-    )
+    return any(_ready(name) for name, *_ in _BACKENDS)
 
 
 def run_agent(
@@ -410,11 +662,14 @@ def run_agent(
     cwd: Path | str | None = None,
     timeout: int = DEFAULT_TIMEOUT_S,
     allow_edits: bool = False,
-    backend: Optional[str] = None,
+    backend: str | None = None,
     externally_sandboxed: bool = False,
     on_event=None,
     is_cancelled=None,
-) -> tuple[Optional[str], Optional[str]]:
+    on_started=None,
+    delegation=None,
+    model: str | None = None,
+) -> tuple[str | None, str | None]:
     """Запустить агента первым доступным бэкендом.
 
     Возвращает (текст_ответа, имя_бэкенда) либо (None, None), если ни один
@@ -431,10 +686,21 @@ def run_agent(
         runner = _RUNNERS.get(name)
         if runner is None:
             continue
-        extra = {"externally_sandboxed": True} if name == "codex" and externally_sandboxed else {}
-        if on_event is not None and name in ("codex", "claude"):
-            extra.update(on_event=on_event, is_cancelled=is_cancelled)
-        text = runner(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, **extra)
+        extra: dict[str, object] = {"externally_sandboxed": True} if name == "codex" and externally_sandboxed else {}
+        if model:
+            extra["model"] = model
+        if name in STREAMING_BACKENDS or (name == 'cursor' and delegation):
+            if on_started is not None:
+                extra["on_started"] = on_started
+            if on_event is not None:
+                extra["on_event"] = on_event
+            if is_cancelled is not None:
+                extra["is_cancelled"] = is_cancelled
+        from koi.agent_chat.research_mcp import configuration
+        with configuration(name, delegation) as (mcp_args, mcp_env):
+            if delegation and name != 'openrouter':
+                extra.update(mcp_args=mcp_args, mcp_env={**os.environ, **mcp_env} if mcp_env else None)
+            text = runner(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, **extra)
         if text:
             return text, name
     return None, None

@@ -1,3 +1,5 @@
+import { installedAgentStatus } from "./cli-install-dialog.js";
+
 /** API base URL: same port via /api proxy (koi_web_proxy.py), else direct :8010. */
 export function apiBase() {
   if (typeof window !== "undefined" && window.__KOI_API_BASE__) {
@@ -87,6 +89,26 @@ async function api(path, options = {}) {
 }
 
 export const KoiApi = {
+  getCanvas: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/canvas`),
+  getTreeLayout: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/tree-layout`),
+  getTreeOrder: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/tree-order`),
+  saveTreeOrder: (projectId, revision, ids) => api(`/projects/${encodeURIComponent(projectId)}/tree-order`, {
+    method: "PUT", body: JSON.stringify({revision, ids}),
+  }),
+  getSubgraphs: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/subgraphs`),
+  saveSubgraphs: (projectId, revision, groups) => api(`/projects/${encodeURIComponent(projectId)}/subgraphs`, {
+    method: "PUT", body: JSON.stringify({revision, groups}),
+  }),
+  saveTreeLayout: (projectId, revision, positions) => api(`/projects/${encodeURIComponent(projectId)}/tree-layout`, {
+    method: "PUT", body: JSON.stringify({revision, positions}),
+  }),
+  saveCanvas: (projectId, revision, scene) =>
+    api(`/projects/${encodeURIComponent(projectId)}/canvas`, {
+      method: "PUT",
+      body: JSON.stringify({ revision, scene }),
+    }),
+  getGlossary: projectId => api(`/glossary${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  saveGlossary: (projectId, text, revision) => api(`/glossary${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "PUT", body: JSON.stringify({ text, revision }) }),
   health: () => api("/health"),
   translateToEnglish: (text) =>
     api("/agent/translate-to-english", {
@@ -194,6 +216,11 @@ export const KoiApi = {
       method: "POST",
       body: JSON.stringify({ question, refresh, download_pdfs, papers }),
     }),
+  launchLiteratureCluster: (projectId, { question = "", papers = [], cli_agent = null } = {}) =>
+    api(`/projects/${encodeURIComponent(projectId)}/literature/cluster/agent`, {
+      method: "POST",
+      body: JSON.stringify({ question, papers, cli_agent }),
+    }),
   stageLiteratureCluster: (
     projectId,
     { question = "", papers = [] } = {}
@@ -206,14 +233,24 @@ export const KoiApi = {
     api(`/projects/${encodeURIComponent(projectId)}/literature`),
   getLiteratureRun: (projectId, runId) =>
     api(`/projects/${encodeURIComponent(projectId)}/literature/${encodeURIComponent(runId)}`),
-  deleteLiteratureRun: (projectId, runId) =>
-    api(`/projects/${encodeURIComponent(projectId)}/literature/${encodeURIComponent(runId)}`, {
+  deleteLiteratureRun: (projectId, runId, deleteReport = false) =>
+    api(`/projects/${encodeURIComponent(projectId)}/literature/${encodeURIComponent(runId)}${deleteReport ? "?delete_report=true" : ""}`, {
       method: "DELETE",
+    }),
+  launchPaperMorphology: (projectId, paper, cli_agent = null) =>
+    api(`/projects/${encodeURIComponent(projectId)}/morphology/agent`, {
+      method: "POST",
+      body: JSON.stringify({ paper, cli_agent }),
     }),
   stagePaperMorphology: (projectId, paper) =>
     api(`/projects/${encodeURIComponent(projectId)}/morphology/stage`, {
       method: "POST",
       body: JSON.stringify({ paper }),
+    }),
+  explainMorphology: (projectId, prompt, { runId, nodeId } = {}) =>
+    api(`/projects/${encodeURIComponent(projectId)}/morphology/explain`, {
+      method: "POST",
+      body: JSON.stringify({ prompt, run_id: runId, node_id: nodeId }),
     }),
   explainMorphologyInTerminal: (projectId, prompt, { runId, nodeId } = {}) =>
     api(`/projects/${encodeURIComponent(projectId)}/morphology/explain-terminal`, {
@@ -303,13 +340,14 @@ export const KoiApi = {
     const q = encodeURIComponent(String(path || ""));
     return `${apiBase()}/projects/${encodeURIComponent(projectId)}/live/file?path=${q}`;
   },
-  createProject: ({ title, description, tag, programId, programTitle }) =>
+  createProject: ({ title, description, tag, programId, programTitle, rootType }) =>
     api("/projects", {
       method: "POST",
       body: JSON.stringify({
         title,
         description: description || "",
         tag,
+        root_type: rootType || "problem",
         program_id: programId || undefined,
         program_title: programTitle || undefined,
       }),
@@ -321,10 +359,22 @@ export const KoiApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  addGraphNode: (projectId, body) =>
+    api(`/projects/${encodeURIComponent(projectId)}/graph-nodes`, {
+      method: "POST", body: JSON.stringify(body),
+    }),
+  addProjectTree: (projectId, body) =>
+    api(`/projects/${encodeURIComponent(projectId)}/trees`, {
+      method: "POST", body: JSON.stringify(body),
+    }),
   patchNode: (projectId, nodeId, body) =>
     api(`/projects/${projectId}/nodes/${nodeId}`, {
       method: "PATCH",
       body: JSON.stringify(body),
+    }),
+  reparentNode: (projectId, nodeId, parentId) =>
+    api(`/projects/${encodeURIComponent(projectId)}/nodes/${encodeURIComponent(nodeId)}/parent`, {
+      method: "PUT", body: JSON.stringify({parent_id: parentId}),
     }),
   deleteNode: (projectId, nodeId) =>
     api(`/projects/${projectId}/nodes/${nodeId}`, { method: "DELETE" }),
@@ -588,12 +638,14 @@ export const KoiApi = {
     ),
   sendAgentQuestion: (body) =>
     api("/agent-chat", { method: "POST", body: JSON.stringify(body) }),
-  getAgentBackends: () => api("/agent/backends"),
+  getAgentBackends: () => installedAgentStatus(() => api("/agent/backends")),
+  getAgentModels: (agentId) => api(`/agent/backends/${encodeURIComponent(agentId)}/models`),
   listConversations: (scope = {}) => api(`/agent-conversations?${new URLSearchParams(Object.entries(scope).filter(([, v]) => v != null))}`),
   createConversation: body => api("/agent-conversations", { method: "POST", body: JSON.stringify(body) }),
   moveConversation: (id, body) => api(`/agent-conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   chooseConversationContext: (id, body) => api(`/agent-conversations/${encodeURIComponent(id)}/context-choice`, { method: "POST", body: JSON.stringify(body) }),
   deleteConversation: id => api(`/agent-conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  participantActivity: (cid, agentId) => api(`/agent-conversations/${encodeURIComponent(cid)}/participants/${encodeURIComponent(agentId)}`),
   getConversation: id => api(`/agent-conversations/${encodeURIComponent(id)}`),
   markConversationRead: (id, answerId) => api(`/agent-conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ answer_id: answerId }) }),
   conversationActivity: id => api(`/agent-conversations/${encodeURIComponent(id)}/activity`),
@@ -622,6 +674,10 @@ export const KoiApi = {
     api(`/sync/rq-discoveries/feed?limit=${encodeURIComponent(limit)}`),
   ackRqDiscoveries: () => api("/sync/rq-discoveries/ack", { method: "POST" }),
   getArchivedTrees: () => api("/desktop/archived-trees"),
+  getHiddenTrees: () => api("/desktop/hidden-trees"),
+  saveHiddenTrees: (ids) => api("/desktop/hidden-trees", {
+    method: "PUT", body: JSON.stringify({ ids }),
+  }),
   saveArchivedTrees: (ids) => api("/desktop/archived-trees", {
     method: "PUT", body: JSON.stringify({ ids }),
   }),

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "verdicts": {
+    "n-cf785d4b": {
+      "verdict": "open",
+      "title": "Inside group"
+    },
+    "n-bb8cdf23": {
+      "verdict": "open",
+      "title": "Наблюдаемая причина"
+    }
+  },
+  "questions": {},
+  "docs": {}
+}

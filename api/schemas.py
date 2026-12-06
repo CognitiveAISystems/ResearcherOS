@@ -6,10 +6,11 @@ from typing import Optional, Literal
 
 from pydantic import BaseModel, Field
 
-from koi.core.models import NodeType, ResearchQuestionCertainty
+from koi.core.models import EdgeType, NodeType, ResearchQuestionCertainty
 
 
 class CreateProjectBody(BaseModel):
+    root_type: NodeType = NodeType.PROBLEM
     title: str = Field(min_length=1)
     description: str = ""
     tag: str = Field(min_length=1, max_length=48)
@@ -27,6 +28,8 @@ class CreateProgramBody(BaseModel):
 
 
 class CreateNodeBody(BaseModel):
+    edge_type: EdgeType = EdgeType.DIRECTION
+    edge_label: str = ""
     parent_id: str
     node_type: NodeType
     title: str = Field(min_length=1)
@@ -44,6 +47,9 @@ class ResearchQuestionBody(BaseModel):
 
 
 class UpdateNodeBody(BaseModel):
+    root_type: Optional[NodeType] = None
+    edge_type: Optional[EdgeType] = None
+    edge_label: Optional[str] = None
     title: Optional[str] = None
     description: Optional[str] = None
     research_questions: Optional[list[ResearchQuestionBody]] = None
@@ -122,6 +128,7 @@ class PaperQuestionAgentBody(BaseModel):
 
 
 class LiteratureClusterBody(BaseModel):
+    cli_agent: Optional[str] = None
     question: str = Field(min_length=1)
     refresh: bool = False
     download_pdfs: bool = True
@@ -130,6 +137,7 @@ class LiteratureClusterBody(BaseModel):
 
 class MorphologyStageBody(BaseModel):
     paper: dict = Field(default_factory=dict)
+    cli_agent: Optional[str] = None
 
 
 class MorphologyExplainBody(BaseModel):
@@ -192,16 +200,19 @@ class ConversationReadBody(BaseModel):
 
 
 class AgentChatBody(BaseModel):
+    research_scope: Optional[Literal["tree", "method"]] = None
     project_id: Optional[str] = Field(default=None, min_length=1)
     question: str = Field(min_length=1)
     method_id: Optional[str] = None
     node_id: Optional[str] = None
-    purpose: Literal["agent", "question", "report_grill", "grill_me", "make_report", "prose", "run"] = "agent"
+    purpose: Literal["agent", "question", "report_grill", "grill_me", "make_report", "prose", "compress", "run"] = "agent"
     board_id: Optional[str] = None
     card_id: Optional[str] = None
     report_markdown: str = ""
     cli_agent: Optional[str] = None
+    cli_model: Optional[str] = None
     conversation_id: Optional[str] = None
+    git_selection: Optional[list[str]] = None
     git_snapshot: Optional[str] = None
 
 
@@ -237,7 +248,7 @@ class CursorApiKeyBody(BaseModel):
 
 
 class AgentChatSettingsBody(BaseModel):
-    ui_variant: Optional[Literal["chats", "light"]] = None
+    ui_variant: Optional[Literal["quick"]] = None
     chat_panel_width: Optional[int] = Field(default=None, ge=280, le=10000)
     chat_list_main_width: Optional[int] = Field(default=None, ge=160, le=440)
     chat_list_card_width: Optional[int] = Field(default=None, ge=160, le=440)

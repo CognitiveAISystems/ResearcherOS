@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import wraps
 from typing import Optional
 from uuid import uuid4
 
@@ -12,6 +13,8 @@ from koi.core import project_ops
 from koi.core.md_io import card_now_iso, normalize_card_tags, register_project_card_tags
 from koi.core.models import (
     DEFAULT_KANBAN_COLUMNS,
+    ALLOWED_CHILDREN,
+    EdgeType,
     ExperimentCard,
     KanbanBoard,
     KanbanColumn,
@@ -33,6 +36,15 @@ class EntityNotFoundError(LookupError):
     """A project aggregate or one of its requested children does not exist."""
 
 
+def _serialize_project_write(function):
+    """Keep the aggregate read, mutation and save together within this process."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with repository.tree_state_lock:
+            return function(*args, **kwargs)
+    return wrapped
+
+
 @dataclass(frozen=True)
 class CreateProjectCommand:
     title: str
@@ -40,6 +52,7 @@ class CreateProjectCommand:
     description: str = ""
     program_id: Optional[str] = None
     program_title: Optional[str] = None
+    root_type: NodeType = NodeType.PROBLEM
 
 
 @dataclass(frozen=True)
@@ -48,6 +61,8 @@ class CreateNodeCommand:
     node_type: NodeType
     title: str
     description: str = ""
+    edge_type: EdgeType = EdgeType.DIRECTION
+    edge_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -66,6 +81,9 @@ class UpdateNodeCommand:
     title: Optional[str] = None
     description: Optional[str] = None
     research_questions: Optional[list[ResearchQuestionInput]] = None
+    root_type: Optional[NodeType] = None
+    edge_type: Optional[EdgeType] = None
+    edge_label: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +138,8 @@ def _enqueue_sync(project_id: str, reason: str, detail: str) -> None:
 
 
 def create_project(command: CreateProjectCommand) -> Project:
+    if command.root_type not in ALLOWED_CHILDREN[None]:
+        raise ValueError("Unsupported root type")
     if command.program_id and command.program_title:
         raise ValueError("Specify either program_id or program_title, not both")
 
@@ -134,9 +154,11 @@ def create_project(command: CreateProjectCommand) -> Project:
         project_id=command.project_id,
         description=command.description,
         programs=programs,
+        root_type=command.root_type,
     )
 
 
+@_serialize_project_write
 def replace_project(project_id: str, snapshot: dict) -> Project:
     """Replace a project aggregate from the serialized UI snapshot."""
     existing = _require_project(project_id)
@@ -158,6 +180,8 @@ def replace_project(project_id: str, snapshot: dict) -> Project:
             title=raw["title"],
             description=raw.get("description", ""),
             verdict=Verdict(raw.get("verdict", "open")),
+            edge_type=EdgeType(raw.get("edge_type", "direction")),
+            edge_label=raw.get("edge_label", ""),
             research_questions=[
                 MethodResearchQuestion(
                     id=item.get("id") or f"rq-{uuid4().hex[:8]}",
@@ -178,6 +202,8 @@ def replace_project(project_id: str, snapshot: dict) -> Project:
         )
         for raw in snapshot.get("nodes", [])
     ]
+    if any('\n' in node.title or '\r' in node.title for node in project.nodes):
+        raise ValueError("Node title must be a single line")
 
     project.boards = [
         KanbanBoard(
@@ -195,11 +221,13 @@ def replace_project(project_id: str, snapshot: dict) -> Project:
         for board_id, raw in snapshot.get("boards", {}).items()
     ]
 
+    project_ops.validate_tree_links(project.nodes)
     repository.save_project(project)
     _enqueue_sync(project_id, "project_saved", "полное сохранение проекта из UI")
     return project
 
 
+@_serialize_project_write
 def create_node(project_id: str, command: CreateNodeCommand) -> Project:
     project = _require_project(project_id)
     project_ops.add_node(
@@ -208,12 +236,55 @@ def create_node(project_id: str, command: CreateNodeCommand) -> Project:
         command.node_type,
         command.title,
         command.description,
+        edge_type=command.edge_type,
+        edge_label=command.edge_label,
     )
     repository.save_project(project)
     _enqueue_sync(project_id, "tree_updated", f"новый узел: {command.title}")
     return project
 
 
+@_serialize_project_write
+def reparent_node(project_id: str, node_id: str, parent_id: Optional[str]) -> Project:
+    project = _require_project(project_id)
+    node = next((item for item in project.nodes if item.id == node_id), None)
+    if node is None:
+        raise EntityNotFoundError("Node not found")
+    if node.parent_id == parent_id:
+        return project
+    project_ops.reparent_node(project, node_id, parent_id)
+    repository.save_project(project)
+    _enqueue_sync(project_id, "tree_updated", f"связь узла: {node.title}")
+    return project
+
+
+def create_graph_node(project_id: str, parent_id: Optional[str], node_type: NodeType, title: str,
+                      request_id: Optional[str] = None, insertion_side: str = 'right',
+                      sibling_order: Optional[list[str]] = None) -> tuple[Project, Node]:
+    with repository.tree_state_lock:
+        return _create_graph_node_locked(project_id, parent_id, node_type, title, request_id, insertion_side, sibling_order)
+
+
+def _create_graph_node_locked(project_id: str, parent_id: Optional[str], node_type: NodeType, title: str,
+                              request_id: Optional[str], insertion_side: str,
+                              sibling_order: Optional[list[str]]) -> tuple[Project, Node]:
+    project = _require_project(project_id)
+    if request_id is not None and not re.fullmatch(r"[a-f0-9]{32}", request_id):
+        raise ValueError("Invalid request ID")
+    node_id = f"n-{request_id}" if request_id else None
+    existing = next((node for node in project.nodes if node.id == node_id), None) if node_id else None
+    if existing is not None:
+        if existing.parent_id != parent_id or existing.node_type != node_type or existing.title != title.strip():
+            raise ValueError("Request ID already used for a different node")
+        return project, existing
+    node = project_ops.add_graph_node(project, parent_id, node_type, title, node_id=node_id,
+                                      insertion_side=insertion_side, sibling_order=sibling_order)
+    repository.save_project(project)
+    _enqueue_sync(project_id, "tree_updated", f"новый узел: {node.title}")
+    return project, node
+
+
+@_serialize_project_write
 def update_node(project_id: str, node_id: str, command: UpdateNodeCommand) -> Project:
     project = _require_project(project_id)
     questions = None
@@ -237,6 +308,9 @@ def update_node(project_id: str, node_id: str, command: UpdateNodeCommand) -> Pr
             title=command.title,
             description=command.description,
             research_questions=questions,
+            edge_type=command.edge_type,
+            edge_label=command.edge_label,
+            root_type=command.root_type,
         )
     except StopIteration as exc:
         raise EntityNotFoundError("Node not found") from exc
@@ -244,11 +318,12 @@ def update_node(project_id: str, node_id: str, command: UpdateNodeCommand) -> Pr
     repository.save_project(project)
     if command.research_questions is not None:
         _enqueue_sync(project_id, "research_updated", f"research_questions узла {node_id}")
-    elif command.title is not None or command.description is not None:
+    elif any(value is not None for value in (command.title, command.description, command.edge_type, command.edge_label, command.root_type)):
         _enqueue_sync(project_id, "tree_updated", f"обновлён узел {node_id}")
     return project
 
 
+@_serialize_project_write
 def delete_node(project_id: str, node_id: str) -> Project:
     project = _require_project(project_id)
     node = next((item for item in project.nodes if item.id == node_id), None)
@@ -282,6 +357,7 @@ def delete_node(project_id: str, node_id: str) -> Project:
     return project
 
 
+@_serialize_project_write
 def create_card(project_id: str, board_id: str, command: CreateCardCommand) -> Project:
     project = _require_project(project_id)
     board = _require_board(project, board_id)
@@ -310,6 +386,7 @@ def create_card(project_id: str, board_id: str, command: CreateCardCommand) -> P
     return project
 
 
+@_serialize_project_write
 def update_card(
     project_id: str,
     board_id: str,
@@ -390,6 +467,7 @@ def update_card(
     return project
 
 
+@_serialize_project_write
 def delete_card(project_id: str, board_id: str, card_id: str) -> Project:
     project = _require_project(project_id)
     board = _require_board(project, board_id)
@@ -406,6 +484,7 @@ def delete_card(project_id: str, board_id: str, card_id: str) -> Project:
     return project
 
 
+@_serialize_project_write
 def update_card_tag(project_id: str, tag: str, name: str, color: str) -> Project:
     project = _require_project(project_id)
     name = name.strip()
@@ -433,6 +512,7 @@ def update_card_tag(project_id: str, tag: str, name: str, color: str) -> Project
     return project
 
 
+@_serialize_project_write
 def delete_card_tag(project_id: str, tag: str) -> Project:
     project = _require_project(project_id)
     key = tag.lower()

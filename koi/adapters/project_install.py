@@ -20,6 +20,8 @@ Cases
 from __future__ import annotations
 
 import json
+import logging
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ from koi.adapters.project_mount import (
     KOI_STRUCTURE_DIR,
     PROJECT_MD,
     WORKTREE_DIR,
+    discover_projects,
     is_under_tree,
     primary_scan_root,
     rescan_projects,
@@ -247,12 +250,13 @@ def _seed_koi_structure(koi: Path, *, project_id: str, title: str, git_repo: boo
         )
 
 
-def _ensure_gitignore(code_root: Path) -> None:
+def _ensure_gitignore(code_root: Path, *extra: str) -> None:
     gi = code_root / ".gitignore"
     lines = [
         "koi-structure/",
         f"{WORKTREE_DIR}/",
         ".koi-sync-bootstrap/",
+        *extra,
     ]
     existing = gi.read_text(encoding="utf-8") if gi.is_file() else ""
     missing = [ln for ln in lines if ln not in existing.splitlines()]
@@ -260,6 +264,70 @@ def _ensure_gitignore(code_root: Path) -> None:
         return
     prefix = "" if not existing or existing.endswith("\n") else "\n"
     gi.write_text(existing + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+
+
+def _link_research_worktree(plan: InstallPlan) -> None:
+    _ensure_research_link(plan.code_root, plan.tree_worktree, plan.sync_branch)
+
+
+def repair_installed_research_links() -> None:
+    """Backfill links for existing Git worktrees without installing or pushing."""
+    for mount in discover_projects():
+        from koi.adapters.project_mount import sync_worktree_path
+        worktree = sync_worktree_path(mount)
+        if not (
+            mount.git_sync_branch
+            and is_under_tree(mount.koi_root)
+            and _is_git_repo(mount.repo_root)
+            and (worktree / ".git").is_file()
+        ):
+            continue
+        try:
+            code_git = _run_git(mount.repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            tree_git = _run_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            if code_git.returncode or tree_git.returncode or code_git.stdout != tree_git.stdout:
+                continue
+            branch = _run_git(worktree, "branch", "--show-current")
+            if branch.returncode == 0 and branch.stdout.strip() == mount.git_sync_branch:
+                _ensure_research_link(mount.repo_root, worktree, mount.git_sync_branch)
+        except (OSError, ValueError, RuntimeError) as exc:
+            logging.getLogger(__name__).warning("Could not link %s: %s", worktree, exc)
+
+
+def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
+    link = code_root / "koi-research"
+    is_link = link.is_symlink() or getattr(link, "is_junction", lambda: False)()
+    if is_link:
+        if link.resolve() != worktree.resolve():
+            raise ValueError(f"{link} points to a different worktree")
+    elif link.exists():
+        raise ValueError(f"Cannot create research symlink: {link} already exists")
+
+    _ensure_gitignore(code_root, "/koi-research")
+    if _run_git(code_root, "check-ignore", "--quiet", "--", link.name).returncode:
+        raise ValueError(f"{link} must be untracked and ignored before linking")
+
+    agents = code_root / "AGENTS.md"
+    note = (
+        "## ResearcherOS research state\n\n"
+        f"`koi-research` is a local symlink to the `{branch}` worktree of this "
+        "repository. That branch stores the research state used by ResearcherOS. "
+        "Never commit the symlink. Commit and push research state only from the "
+        f"linked worktree and only to `{branch}`."
+    )
+    existing = agents.read_text(encoding="utf-8") if agents.exists() else ""
+    if note not in existing:
+        with agents.open("a", encoding="utf-8") as file:
+            file.write(("\n\n" if existing else "") + note + "\n")
+    if not is_link:
+        if os.name == "nt":
+            # Junctions accept absolute paths across drives and do not require
+            # the Windows privilege needed to create directory symlinks.
+            import _winapi
+
+            _winapi.CreateJunction(str(worktree.resolve()), str(link))
+        else:
+            link.symlink_to(os.path.relpath(worktree, code_root), target_is_directory=True)
 
 
 def _remove_worktree(repo: Path, path: Path) -> None:
@@ -394,10 +462,6 @@ def install_project(
         "steps": [],
     }
 
-    if plan.case == InstallCase.ALREADY_OK:
-        result["message"] = "Already in canonical tree/ layout."
-        return result
-
     if dry_run:
         result["message"] = f"Would run case {plan.case.value}: {plan.detail}"
         return result
@@ -407,6 +471,12 @@ def install_project(
     project_id = tree_name or _project_id_for(plan.repo_name, _find_legacy_koi(plan.code_root))
 
     try:
+        if plan.case == InstallCase.ALREADY_OK:
+            if _is_git_repo(plan.code_root) and _worktree_active(plan.tree_worktree):
+                _link_research_worktree(plan)
+            result["message"] = "Already in canonical tree/ layout."
+            return result
+
         if plan.case == InstallCase.NEW_EMPTY:
             plan.code_root.mkdir(parents=True, exist_ok=False)
             (plan.code_root / "projectcode").mkdir()
@@ -470,7 +540,7 @@ def install_project(
                 result["message"] = attached.get("error", "attach failed")
                 return result
 
-            _ensure_gitignore(plan.code_root)
+            _link_research_worktree(plan)
             steps.append({"action": "gitignore", "path": str(plan.code_root / ".gitignore")})
             rescan_projects()
             result["message"] = "Created orphan sync branch and tree/ worktree."
@@ -483,7 +553,7 @@ def install_project(
                 result["ok"] = False
                 result["message"] = attached.get("error", "attach failed")
                 return result
-            _ensure_gitignore(plan.code_root)
+            _link_research_worktree(plan)
             rescan_projects()
             result["message"] = f"Attached tree/ worktree on {plan.sync_branch}."
             return result
@@ -550,7 +620,10 @@ def install_project(
                 shutil.move(str(legacy), str(plan.tree_koi))
                 steps.append({"action": "moved_local_koi", "to": str(plan.tree_koi)})
 
-            _ensure_gitignore(plan.code_root)
+            if _is_git_repo(plan.code_root):
+                _link_research_worktree(plan)
+            else:
+                _ensure_gitignore(plan.code_root)
             rescan_projects()
             result["message"] = "Migrated koi-structure into tree/."
             return result
