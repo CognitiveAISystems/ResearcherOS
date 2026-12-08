@@ -15,6 +15,8 @@ export class MindmapCamera {
     this.viewport = viewport;
     this.canvas = canvas;
     this.onChange = options.onChange || (() => {});
+    this.panContext = options.panContext;
+    this.onPanEnd = options.onPanEnd;
     this.x = 0;
     this.y = 0;
     this.scale = 1;
@@ -49,25 +51,55 @@ export class MindmapCamera {
       const t = e.target;
       if (
         t.closest?.(
-          ".map-node, .node-actions, .project-list__btn, .method-questions-trigger, .kanban-below, .node-kanban-below, .map-kanban-board, .kanban-card, .kanban-col, .method-activity-overlay, .method-activity-overlay-pin, .method-activity-inspect, .method-activity.is-overlay-beacon, .method-activity-stage"
+          ".map-node, .canvas-tree-actions, .canvas-subgraph, .canvas-node-plus, .canvas-inline-child, .node-actions, .project-list__btn, .method-questions-trigger, .kanban-below, .node-kanban-below, .map-kanban-board, .kanban-card, .kanban-col, .method-activity-overlay, .method-activity-overlay-pin, .method-activity-inspect, .method-activity.is-overlay-beacon, .method-activity-stage"
         )
       ) {
         return;
       }
-      this.viewport.setPointerCapture(e.pointerId);
-      this._drag = { x: e.clientX, y: e.clientY, camX: this.x, camY: this.y };
-      this.viewport.classList.add("is-panning");
+      const rect = this.viewportWorldRect();
+      const startY = rect.y + rect.height / 2;
+      this._drag = {
+        id: e.pointerId, x: e.clientX, y: e.clientY, camX: this.x, camY: this.y,
+        startY, rawY: startY, context: this.panContext?.(), pointerType: e.pointerType,
+        lastY: e.clientY, lastMotion: performance.now(), velocityY: 0,
+      };
+      this.viewport.focus({ preventScroll: true });
     });
 
     this.viewport.addEventListener("pointermove", (e) => {
-      if (!this._drag) return;
+      if (this._drag?.id !== e.pointerId) return;
+      if (!this.viewport.hasPointerCapture(e.pointerId)) {
+        if (Math.abs(e.clientX - this._drag.x) + Math.abs(e.clientY - this._drag.y) <= 4) return;
+        if (this._anim) cancelAnimationFrame(this._anim);
+        this._anim = null;
+        this.viewport.setPointerCapture(e.pointerId);
+        this.viewport.classList.add("is-panning");
+      }
       this.x = this._drag.camX + (e.clientX - this._drag.x);
-      this.y = this._drag.camY + (e.clientY - this._drag.y);
+      const drag = this._drag;
+      const now = performance.now();
+      if (e.clientY !== drag.lastY) {
+        drag.velocityY = (drag.lastY - e.clientY) / Math.max(1, now - drag.lastMotion);
+        drag.lastMotion = now;
+        drag.lastY = e.clientY;
+      }
+      drag.rawY = drag.startY + (drag.y - e.clientY) / this.scale;
+      if (drag.context) {
+        const { min, max, limit } = drag.context;
+        const elastic = (delta) => limit * (1 - Math.exp(-.65 * delta / limit));
+        const y = drag.rawY < min ? min - elastic(min - drag.rawY)
+          : drag.rawY > max ? max + elastic(drag.rawY - max) : drag.rawY;
+        this.y = this.viewportSize().height / 2 - y * this.scale;
+      } else {
+        this.y = drag.camY + (e.clientY - drag.y);
+      }
       this._apply();
     });
 
     const endDrag = (e) => {
-      if (!this._drag) return;
+      if (this._drag?.id !== e.pointerId) return;
+      const drag = this._drag;
+      const moved = this.viewport.classList.contains("is-panning");
       this._drag = null;
       this.viewport.classList.remove("is-panning");
       try {
@@ -75,9 +107,13 @@ export class MindmapCamera {
       } catch {
         /* ignore */
       }
+      if (moved && e.type === "pointerup") this.onPanEnd?.(drag);
     };
     this.viewport.addEventListener("pointerup", endDrag);
     this.viewport.addEventListener("pointercancel", endDrag);
+    this.viewport.addEventListener("pointerleave", (event) => {
+      if (!this.viewport.hasPointerCapture(event.pointerId)) endDrag(event);
+    });
   }
 
   setWorldBounds(bbox) {
@@ -104,12 +140,11 @@ export class MindmapCamera {
 
   _recomputeScaleLimits() {
     const { width: vw, height: vh } = this.viewportSize();
-    const pad = 40;
     const w = Math.max(this.world.width, 1);
     const h = Math.max(this.world.height, 1);
     this.minScale = Math.max(
       0.01,
-      Math.min((vw - pad) / w, (vh - pad) / h)
+      Math.min(vw / w, vh / h) * .8
     );
 
     let maxFit = this.minScale;
@@ -153,6 +188,30 @@ export class MindmapCamera {
   zoomBy(factor) {
     const { width, height } = this.viewportSize();
     this.zoomAt(width / 2, height / 2, this.scale * factor);
+  }
+
+  restoreView({ x, y, scale }) {
+    if (this._anim) cancelAnimationFrame(this._anim);
+    this._anim = null;
+    this.x = x;
+    this.y = y;
+    this.scale = scale;
+    this._apply();
+  }
+
+  centerAtWorld(x, y, duration = 0) {
+    this.focusAt(x, y, this.scale, duration);
+  }
+
+  focusAt(x, y, scale, duration = 0) {
+    const { width, height } = this.viewportSize();
+    scale = this.clampScale(scale);
+    const view = { x: width / 2 - x * scale, y: height / 2 - y * scale, scale };
+    if (duration && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this._animateTo(view.x, view.y, view.scale, duration);
+    } else {
+      this.restoreView(view);
+    }
   }
 
   fitWorld(padding = 48) {

@@ -107,19 +107,8 @@ async def smoke(url):
         # Expanding and scrolling a long list must not move its creation action off screen.
         add_before = await add_chat.bounding_box()
         assert add_before['y'] >= (await page.locator('.research-chat-heading').bounding_box())['y']
-        more = page.locator('.research-chat-show-all')
-        more_before = await more.bounding_box()
-        await page.locator('.research-chat-show-all').click()
         entries = page.locator('.research-chat-entries')
-        assert await more.get_attribute('aria-expanded') == 'true'
-        assert (await more.bounding_box())['y'] == more_before['y']
-        assert await more.evaluate("el => [...el.parentElement.children].slice(0, 3).every(row => row.classList.contains('conversation-entry-row')) && el.nextElementSibling.classList.contains('conversation-entry-row')")
-        await more.focus()
-        await page.keyboard.press('Enter')
-        assert await entries.locator('[data-conversation]').count() == 3
-        assert await more.get_attribute('aria-expanded') == 'false'
-        assert await more.evaluate('el => el === document.activeElement')
-        await page.keyboard.press('Enter')
+        assert await entries.locator('[data-conversation]').count() >= 11
         await entries.evaluate('el => el.scrollTop = el.scrollHeight')
         assert await entries.evaluate('el => el.scrollTop > 0')
         assert await add_chat.bounding_box() == add_before
@@ -129,7 +118,6 @@ async def smoke(url):
         assert last_chat_bounds['y'] + last_chat_bounds['height'] <= add_before['y'], 'The last chat must remain readable above the footer'
         assert await add_chat.evaluate('el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }')
         await page.screenshot(path=str(screenshots / 'expanded-list.png'), animations='disabled')
-        await page.locator('.research-chat-show-all').click()
         await entries.evaluate('el => el.scrollTop = 0')
         # Menu actions do not select/read a chat; hover must not reflow its title or time.
         first_entry = page.locator(f'.research-chat-entries [data-conversation="{first["id"]}"]')

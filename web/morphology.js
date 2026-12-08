@@ -705,16 +705,30 @@ function watchExplainNote(nodeId, cid) {
       showExplainNote(data.live?.permission?.title || "Агент готовит пояснение связки…");
       const root = document.getElementById("morph-explain-permission");
       const permission = data.live?.permission;
-      for (const option of permission?.options || []) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "btn btn-small";
-        button.textContent = option.name;
-        button.onclick = async () => {
-          try { await KoiApi.decideConversationPermission(cid, permission.id, option.optionId); await refresh(); }
-          catch (err) { showExplainNote(err.message); }
-        };
-        root.append(button);
+      if (root) {
+        root.className = permission?.options?.length ? "permission-inline" : "";
+        if (permission?.options?.length) {
+          const actions = document.createElement("div");
+          actions.className = "permission-card__actions";
+          permission.options.forEach((option, index) => {
+            if (index > 0) {
+              const sep = document.createElement("span");
+              sep.className = "permission-card__sep";
+              sep.setAttribute("aria-hidden", "true");
+              actions.append(sep);
+            }
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "permission-card__action";
+            button.textContent = option.name;
+            button.onclick = async () => {
+              try { await KoiApi.decideConversationPermission(cid, permission.id, option.optionId); await refresh(); }
+              catch (err) { showExplainNote(err.message); }
+            };
+            actions.append(button);
+          });
+          root.append(actions);
+        }
       }
     } catch (err) {
       if (selectedNodeId === nodeId && currentRun?.run_id === runId)
@@ -796,18 +810,30 @@ async function refreshProcess(run) {
   const permission = data.live?.permission;
   const root = document.getElementById("morph-agent-permission");
   root.replaceChildren();
-  for (const option of permission?.options || []) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-small";
-    button.textContent = option.name;
-    button.onclick = async () => {
-      try {
-        await KoiApi.decideConversationPermission(cid, permission.id, option.optionId);
-        await refreshProcess(run);
-      } catch (err) { setStatus(err.message, "error"); }
-    };
-    root.append(button);
+  root.className = permission ? "permission-inline" : "";
+  if (permission?.options?.length) {
+    const actions = document.createElement("div");
+    actions.className = "permission-card__actions";
+    permission.options.forEach((option, index) => {
+      if (index > 0) {
+        const sep = document.createElement("span");
+        sep.className = "permission-card__sep";
+        sep.setAttribute("aria-hidden", "true");
+        actions.append(sep);
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "permission-card__action";
+      button.textContent = option.name;
+      button.onclick = async () => {
+        try {
+          await KoiApi.decideConversationPermission(cid, permission.id, option.optionId);
+          await refreshProcess(run);
+        } catch (err) { setStatus(err.message, "error"); }
+      };
+      actions.append(button);
+    });
+    root.append(actions);
   }
   document.getElementById("morph-agent-stop").classList.toggle("hidden", !active);
   if (run.status !== "ready") {

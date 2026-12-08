@@ -95,10 +95,32 @@ def test_research_tree_render(legacy):
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 assert page.evaluate("""() => {
                     const css = s => getComputedStyle(document.querySelector(s));
-                    return css('.map-node.problem').backgroundImage === css('.map-node.direction').backgroundImage
-                      && css('.map-node.topic').backgroundImage !== css('.map-node.problem').backgroundImage
-                      && css('.map-node.program').backgroundImage !== css('.map-node.method').backgroundImage
-                      && css('.tree-edge-evidence').strokeDasharray !== 'none';
+                    const card = css('.map-node.problem');
+                    const paths = [...document.querySelectorAll('.tree-edge')];
+                    const colors = {
+                        topic: 'rgb(185, 36, 97)',
+                        problem: 'rgb(224, 72, 79)',
+                        direction: 'rgb(224, 72, 79)',
+                        method: 'rgb(69, 182, 201)',
+                        program: 'rgb(47, 125, 225)',
+                    };
+                    return card.backgroundImage === 'none'
+                      && card.borderRadius === '10px'
+                      && card.borderInlineStartWidth === '16px'
+                      && Object.entries(colors).every(([type, color]) => {
+                        const incoming = paths.filter(path => path.classList.contains('graph-color-' + type));
+                        return css('.map-node.' + type).borderInlineStartColor === color
+                          && (type === 'topic' || incoming.length > 0)
+                          && incoming.every(path => getComputedStyle(path).stroke === color);
+                      })
+                      && paths.length > 0
+                      && paths.every(path => {
+                        const markerId = path.getAttribute('marker-end').slice(5, -1);
+                        const arrow = document.getElementById(markerId)?.firstElementChild;
+                        return /^[^LC]+L[^LC]+$/.test(path.getAttribute('d'))
+                          && getComputedStyle(path).strokeDasharray === 'none'
+                          && getComputedStyle(path).stroke === getComputedStyle(arrow).fill;
+                      });
                 }""")
                 assert page.evaluate("""() => {
                     const viewport = document.querySelector('#mindmap-viewport').getBoundingClientRect();

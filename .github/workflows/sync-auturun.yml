@@ -1,0 +1,25 @@
+name: Sync remote experiment feature
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: sync-auturun
+  cancel-in-progress: false
+jobs:
+  merge-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: features/auturun_remote_exp
+          fetch-depth: 0
+      - name: Merge main
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin main
+          git merge --no-edit origin/main
+          git push origin HEAD:features/auturun_remote_exp

@@ -62,13 +62,17 @@ def _artifact_task_cwd(item_id: str):
 
 def _sdk_prompt(item_id: str) -> str:
     from koi.adapters.glossary import prompt
+    from koi.adapters.agent_chat_queue import attachment_context
     from koi.agent_chat.project_skills import context, CREATOR, POLICY
     item = find_item(item_id) or {}
     skills = context(item["project_id"], method_id=item.get("method_id"),
                      board_id=item.get("board_id"), card_id=item.get("card_id"), question=item.get("question", "")) if item.get("project_id") else {
                          "skill_creator_path": str(CREATOR), "project_skill_instructions": POLICY}
+    files = attachment_context(item)
+    attached = ("\n\nПользователь приложил файлы к сообщению. Используй их как данные для задачи. "
+                "Список имён и локальных путей: " + json.dumps(files, ensure_ascii=False)) if files else ""
     return (prompt(item.get("project_id")) + "\n\n" + POLICY + "\n"
-            + json.dumps(skills, ensure_ascii=False) + "\n\n" + _base_sdk_prompt(item_id))
+            + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id))
 
 
 def _base_sdk_prompt(item_id: str) -> str:
@@ -358,11 +362,17 @@ def _run_local_agent(
     cli_agent: str | None = None,
     externally_sandboxed: bool = False,
     delegation=None,
+    codex_options=None,
+    cli_on_event=None,
+    raise_on_timeout: bool = False,
+    resume_session: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Prefer the same Cursor CLI used by literature, without opening Terminal.app."""
     workdir = cwd or _artifact_task_cwd(item_id) or _ws.agent_cwd()
     stream = _stream_options(item_id) if log_activity else {}
     extra = {'delegation': delegation} if delegation else {}
+    if cli_agent == "codex" and codex_options:
+        extra.update(codex_options=codex_options)
     if cli_agent and cli_agent.startswith("acp:"):
         from koi.agent_chat import acp_client, conversations
         item = find_item(item_id)
@@ -383,6 +393,8 @@ def _run_local_agent(
         result_text = ""
         def receive(event):
             nonlocal answer, result_text
+            if cli_on_event is not None:
+                cli_on_event(event)
             if stream:
                 stream["on_event"](event)
             kind = event.get("type")
@@ -402,10 +414,16 @@ def _run_local_agent(
         try:
             from koi.agent_chat.research_mcp import configuration
             with configuration('cursor', delegation) as (mcp_args, _):
-                code = run_json(_cursor_print_command(agent_bin, mode=mode, force=force, model=model) + list(mcp_args),
-                            prompt, cwd=workdir, timeout=timeout, on_event=receive,
-                            is_cancelled=stream.get("is_cancelled"), on_started=stream.get("on_started"))
+                command = _cursor_print_command(agent_bin, mode=mode, force=force, model=model) + list(mcp_args)
+                if resume_session:
+                    command += ['--resume', resume_session]
+                code = run_json(
+                    command, prompt, cwd=workdir, timeout=timeout, on_event=receive,
+                    is_cancelled=stream.get("is_cancelled"), on_started=stream.get("on_started"),
+                )
         except subprocess.TimeoutExpired:
+            if raise_on_timeout:
+                raise
             code = -1
         if code == 0 and (answer or result_text):
             return result_text or answer, "Cursor CLI"
@@ -559,6 +577,9 @@ def _process_item(item_id: str) -> bool:
         local_kwargs = {"mode": None, "force": True} if allow_edits else {}
         local_kwargs['delegation'] = (run_id, parent_id)
         model = item.get("cli_model") if chosen else None
+        codex_options = {k: item[k] for k in ("codex_profile", "codex_effort") if chosen == "codex" and item.get(k)}
+        if codex_options:
+            local_kwargs["codex_options"] = codex_options
         if chosen:
             local_kwargs["cli_agent"] = chosen
             if model:
@@ -572,6 +593,7 @@ def _process_item(item_id: str) -> bool:
                     cwd=_artifact_task_cwd(item_id) or _ws.agent_cwd(),
                     allow_edits=allow_edits,
                     backend=chosen,
+                    **({"codex_options": codex_options} if codex_options else {}),
                     **({"model": model} if model else {}),
                     delegation=(run_id, parent_id),
                     **_stream_options(item_id),

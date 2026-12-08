@@ -88,12 +88,15 @@ def build_research_database(project) -> list[dict]:
 
 
 def build_context(item_id: str) -> dict:
+    from koi.adapters.agent_chat_queue import attachment_context
+
     item = find_item(item_id)
     if item is None:
         raise SystemExit(f"Queue item not found: {item_id}")
 
     from koi.adapters.glossary import context as glossary_context
     vocabulary = glossary_context(item.get("project_id"))
+    attachments = attachment_context(item)
 
     if item.get("purpose") in ("git_notice", "git_chat"):
         from koi.agent_chat.git_changes import POLICY, snapshot, _summary, _diff, get_mount
@@ -115,6 +118,7 @@ def build_context(item_id: str) -> dict:
         allowed = {p["project_id"] for p in contexts}
         return {
             "glossary": vocabulary,
+            **({"attachments": attachments} if attachments else {}),
             "queue_id": item["id"], "project_id": None,
             "purpose": item.get("purpose", "agent"), "user_question": item["question"],
             "workspace_root": str(_ws.agent_cwd()),
@@ -127,6 +131,7 @@ def build_context(item_id: str) -> dict:
                           "code_root": str(code_root(p["id"]))} for p in list_projects()
                          if not program_id or p["id"] in allowed],
             "history": [{"user": h["question"], "assistant": h.get("answer"),
+                         **({"attachments": attachment_context(h)} if h.get("attachments") else {}),
                          **({"card_links": h["card_links"]} if h.get("card_links") else {})}
                         for h in reversed(messages(item["conversation_id"]))
                         if h["enqueued_at"] < item["enqueued_at"]],
@@ -182,6 +187,7 @@ def build_context(item_id: str) -> dict:
             "card": _card_meta(project, item.get("board_id"), item.get("card_id")),
             "current_document": item.get("report_markdown", ""),
             "history": [{"user": h["question"], "assistant": h.get("answer"), "proposal": h.get("proposal"),
+                         **({"attachments": attachment_context(h)} if h.get("attachments") else {}),
                          **({"card_links": h["card_links"]} if h.get("card_links") else {})}
                         for h in reversed(history) if h["enqueued_at"] < item["enqueued_at"] and (item_conversation(h) == item_conversation(item))],
         }
@@ -197,6 +203,7 @@ def build_context(item_id: str) -> dict:
             interview["task"] = "Собери отчёт по этой задаче, следуя скиллу koi-execute-card."
     return {
         **interview,
+        **({"attachments": attachments} if attachments else {}),
         **skill_context(
             project.id, method_id=method_id, board_id=item.get("board_id"), card_id=item.get("card_id"), question=item["question"]),
         "glossary": vocabulary,
@@ -209,6 +216,7 @@ def build_context(item_id: str) -> dict:
         "code_root": str(code_root(project.id)),
         "history": interview.get("history", [
             {"user": h["question"], "assistant": h.get("answer"),
+             **({"attachments": attachment_context(h)} if h.get("attachments") else {}),
              **({"card_links": h["card_links"]} if h.get("card_links") else {})}
             for h in reversed(messages(item_conversation(item))[:20])
             if h["enqueued_at"] < item["enqueued_at"] and (item_conversation(h) == item_conversation(item))

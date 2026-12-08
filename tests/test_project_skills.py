@@ -28,7 +28,7 @@ def create(root, name):
 
 def names(ctx):
     assert not ctx["skill_errors"]
-    return {s["name"] for s in ctx["applicable_project_skills"]}
+    return {s["name"] for s in ctx["applicable_project_skills"] if s.get("source") != "application"}
 
 
 def test_levels_are_reusable_in_every_context_and_keep_work_boundaries(project):
@@ -180,7 +180,7 @@ def test_menu_api_returns_only_skills_at_requested_level(project, monkeypatch):
     for level, name in (("card", "shap"), ("method", "plan-method"), ("tree", "edit-tree")):
         response = client.get(f"/projects/demo/skills?level={level}")
         assert response.status_code == 200
-        assert [row["command"] for row in response.json()["items"]] == [name]
+        assert [row["command"] for row in response.json()["items"]] == (["run-monitor", name] if level == "card" else [name])
     assert client.get("/projects/demo/skills?level=report").status_code == 422
 
 
@@ -228,3 +228,25 @@ def test_method_skill_can_create_cards_only_in_current_method(project, tmp_path,
         with pytest.raises(ValueError):
             research_tools.perform(run, "create_node", {"title": "Wrong node"})
     assert created == ["b1", "b2"]
+
+
+@pytest.mark.parametrize('project_id', ['demo', 'other'])
+@pytest.mark.parametrize('card_id', ['c1', 'c2'])
+def test_run_monitor_is_application_owned_in_every_project_card(project, project_id, card_id):
+    for command in ('/run-monitor', '/run_monitor'):
+        ctx = skills.context(project_id, card_id=card_id, question=command)
+        selected = ctx['selected_project_skill']
+        assert selected['name'] == 'run-monitor'
+        assert selected['source'] == 'application'
+        assert selected['path'] == str(skills.CREATOR.parents[1] / 'run-monitor/SKILL.md')
+        assert ctx['skill_execution_scope']['card_id'] == card_id
+    assert [s['command'] for s in skills.menu(project_id, 'card')['items']] == ['run-monitor']
+    assert not skills.menu(project_id, 'method')['items']
+    assert not skills.menu(project_id, 'tree')['items']
+    assert not (project.parent / project_id / 'skills/bindings.json').exists()
+
+
+def test_application_command_cannot_be_overridden(project):
+    create(project, 'run-monitor')
+    with pytest.raises(ValueError, match='reserved'):
+        skills.bind('demo', 'run-monitor', 'card')

@@ -6,8 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from api.routers.programs import router
 from koi.adapters import project_mount as pm
+from koi.adapters.paths import project_md
+from koi.adapters.repository import load_project, save_project
 from koi.adapters.workspace import reset_workspace_cache
 from koi.laboratory.programs import (
     grouped_projects,
@@ -55,10 +60,10 @@ def program_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     write_project("proj_b", "proj-b", ["embodied-ai", "demos"])
 
     monkeypatch.setattr(pm, "ENGINE_ROOT", engine)
-    monkeypatch.setenv("KOI_SCAN_ROOTS", str(tmp_path))
+    monkeypatch.setattr(pm, "scan_roots", lambda: (tmp_path,))
     reset_workspace_cache()
     pm.rescan_projects()
-    yield
+    yield write_project
     reset_workspace_cache()
 
 
@@ -97,3 +102,71 @@ def test_project_summaries_include_programs_and_composite(program_layout: None) 
 
     assert projects["proj-a"]["programs"] == ["embodied-ai"]
     assert projects["proj-a"]["composite_id"] == "shared-problem"
+
+
+def test_move_rewrites_membership_and_order_seen_by_a_fresh_client(program_layout):
+    program_layout("proj_c", "proj-c", ["demos"])
+    pm.rescan_projects()
+    path = project_md("proj-b")
+    path.write_text(path.read_text().replace(
+        "  - embodied-ai", "  - id: embodied-ai\n    title: Embodiment\n    description: Research on embodied agents"
+    ))
+    original_body = path.read_text().split("\n---\n", 1)[1]
+    unrelated_body = project_md("proj-a").read_text().split("\n---\n", 1)[1]
+    app = FastAPI()
+    app.include_router(router)
+
+    def move(source, destination, before):
+        with TestClient(app) as client:
+            response = client.post("/programs/move-tree", json={
+                "tree_id": "proj-b", "source_id": source, "destination_id": destination, "before_id": before,
+            })
+            assert response.status_code == 200, response.text
+
+    move("embodied-ai", "demos", None)
+    assert programs_for_project("proj-b") == ["demos"]
+    assert project_md("proj-a").read_text().split("\n---\n", 1)[1] == unrelated_body
+    assert path.read_text().split("\n---\n", 1)[1] == original_body
+    assert program_summary("demos")["projects"] == ["proj-c", "proj-b"]
+    source = program_summary("embodied-ai")
+    assert source["projects"] == ["proj-a"]
+    assert (source["title"], source["description"]) == ("Embodiment", "Research on embodied agents")
+
+    move("demos", "demos", "proj-c")
+    save_project(load_project("proj-b", sync_reports=False))
+    pm.rescan_projects()
+    with TestClient(app) as client:
+        data = client.get("/projects/grouped").json()
+        assert next(group for group in data["groups"] if group["id"] == "demos")["tree_order"] == ["proj-b", "proj-c"]
+
+
+def test_move_composite_preserves_other_programs_and_saved_position(program_layout):
+    from koi.laboratory.programs import move_tree
+
+    program_layout("proj_c", "proj-c", ["embodied-ai", "other"], composite_id="shared-problem")
+    pm.rescan_projects()
+    result = move_tree("composite:shared-problem", "embodied-ai", "demos")
+    groups = {group["id"]: group for group in result["groups"]}
+    assert groups["embodied-ai"]["tree_order"] == ["proj-b"]
+    assert programs_for_project("proj-a") == ["demos"]
+    assert programs_for_project("proj-c") == ["other", "demos"]
+    assert [tid for tid in groups["demos"]["tree_order"] if tid not in {"proj-a", "proj-c"}] == [
+        "proj-b", "composite:shared-problem",
+    ]
+
+
+def test_failed_multi_file_save_leaves_programs_as_they_were(program_layout, monkeypatch):
+    from koi.laboratory import programs
+
+    before = {mount.project_id: project_md(mount.project_id).read_bytes() for mount in pm.list_mounts()}
+    replace = programs.os.replace
+
+    def fail_second_write(source, destination):
+        if source.name == "new" and destination == project_md("proj-b"):
+            raise PermissionError("read only")
+        replace(source, destination)
+
+    monkeypatch.setattr(programs.os, "replace", fail_second_write)
+    with pytest.raises(PermissionError):
+        programs.move_tree("proj-a", "embodied-ai", "demos", "proj-b")
+    assert {pid: project_md(pid).read_bytes() for pid in before} == before

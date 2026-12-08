@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,12 @@ from koi.core.md_io import parse_project_md, serialize_project_md
 from koi.core.models import EdgeType, KanbanBoard, Node, NodeType, Project
 
 _LOCK = threading.RLock()
+AGENT_TIMEOUT_SECONDS = 120
+DRAFT_FOLLOWUP = (
+    "Верни сейчас черновик дерева по тому, что уже успел узнать. "
+    "Не запускай дополнительные поиски и команды. Отметь неизвестное и предположения в брифе. "
+    "Верни полный JSON по исходной схеме. Если без уточнения пока нельзя выбрать метод, задай один вопрос."
+)
 SKILL_PATH = Path(__file__).resolve().parents[2] / "agents/skills/koi-project-onboard/SKILL.md"
 TREE_APPROVAL_MESSAGE = "Можно отредактировать дерево вручную. **Пришли ОК, если одобряешь дерево, или напиши, что поправить.**"
 PROGRAM_QUESTION = (
@@ -52,6 +59,12 @@ BRIEF_FIELDS = (
 
 class InterviewError(ValueError):
     """A recoverable interview or draft validation error."""
+
+
+class InterviewTimeout(InterviewError):
+    def __init__(self, agent: str, session_id: str | None):
+        super().__init__(f"{agent} не успел ответить за {AGENT_TIMEOUT_SECONDS} секунд. Повтори отправку или выбери другого агента.")
+        self.session_id = session_id
 
 
 def _repo(raw: str, branch: str | None = None, *, fetch_remote: bool = True) -> Path:
@@ -135,13 +148,17 @@ def _json_reply(text: str | None) -> dict[str, Any]:
     return result
 
 
-def _cursor_cli_text(prompt: str, repo: Path, *, model: str | None = None) -> str | None:
+def _cursor_cli_text(
+    prompt: str, repo: Path, *, model: str | None = None, on_event=None, resume_session: str | None = None,
+) -> str | None:
     """Cursor CLI first: Codex is one backend, and it can be out of credits."""
     from koi.agent_chat.runner import _run_local_agent
 
     text, _backend = _run_local_agent(
-        prompt, "onboarding", mode="ask", force=False, cwd=repo, timeout=120, fallback=False,
+        prompt, "onboarding", mode="ask", force=False, cwd=repo, timeout=AGENT_TIMEOUT_SECONDS, fallback=False,
         cli_agent="cursor", log_activity=False, **({"model": model} if model else {}),
+        cli_on_event=on_event, raise_on_timeout=on_event is not None or bool(resume_session),
+        resume_session=resume_session,
     )
     return text or None
 
@@ -150,20 +167,46 @@ INTERVIEW_AGENTS = dict(CLI_AGENTS)
 AGENT_CHOICE_ERROR = "Выберите агента: " + ", ".join(INTERVIEW_AGENTS.values()) + "."
 
 
-def _ask_agent(prompt: str, repo: Path, *, cli_agent: str = "cursor", cli_model: str | None = None) -> dict[str, Any]:
+def _ask_agent(
+    prompt: str, repo: Path, *, cli_agent: str = "cursor", cli_model: str | None = None,
+    observe_timeout: bool = False, resume_session: str | None = None,
+) -> dict[str, Any]:
     if cli_agent not in INTERVIEW_AGENTS:
         raise InterviewError(AGENT_CHOICE_ERROR)
     options = {"model": cli_model} if cli_model else {}
+    session_id = None
+
+    def receive(event):
+        nonlocal session_id
+        if session_id is not None:
+            return
+        if cli_agent == "codex":
+            ident = event.get("thread_id") if event.get("type") == "thread.started" else None
+        else:
+            ident = event.get("session_id") or event.get("sessionID")
+        if isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", ident):
+            session_id = ident
+
+    if observe_timeout:
+        options["on_event"] = receive
+    if resume_session:
+        options["resume_session"] = resume_session
     try:
         if cli_agent == "cursor":
             result = _cursor_cli_text(prompt, repo, **options)
         else:
-            result, _backend = run_agent(prompt, cwd=repo, backend=cli_agent, allow_edits=False, timeout=120, **options)
+            if observe_timeout or resume_session:
+                options["raise_on_timeout"] = True
+            result, _backend = run_agent(
+                prompt, cwd=repo, backend=cli_agent, allow_edits=False, timeout=AGENT_TIMEOUT_SECONDS, **options,
+            )
+    except subprocess.TimeoutExpired as exc:
+        raise InterviewTimeout(INTERVIEW_AGENTS[cli_agent], session_id) from exc
     except AgentBackendError as exc:
         raise InterviewError(f"{exc}. Выберите другую модель или проверьте доступ к провайдеру и повторите отправку.") from exc
     if not result:
         label = INTERVIEW_AGENTS[cli_agent]
-        raise InterviewError(f"{label} не вернул ответ за 120 секунд или завершился с ошибкой. Проверь доступ к выбранной модели либо выбери другую модель или агента и повтори отправку.")
+        raise InterviewError(f"{label} не вернул ответ. Проверь доступ к выбранной модели либо выбери другую модель или агента и повтори отправку.")
     return _json_reply(result)
 
 
@@ -613,8 +656,16 @@ def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer",
         if cli_model:
             agent_options["cli_model"] = cli_model
         prompt = _prompt(draft, context)
+        resume_session = None
         for attempt in range(2):
-            reply = _ask_agent(prompt, repo, **agent_options)
+            try:
+                reply = _ask_agent(prompt, repo, observe_timeout=True, resume_session=resume_session, **agent_options)
+            except InterviewTimeout as exc:
+                if attempt:
+                    raise
+                resume_session = exc.session_id
+                prompt = DRAFT_FOLLOWUP if resume_session else f"{prompt}\n\n{DRAFT_FOLLOWUP}"
+                continue
             candidate = json.loads(json.dumps(draft, ensure_ascii=False))
             try:
                 _apply_reply(candidate, reply)

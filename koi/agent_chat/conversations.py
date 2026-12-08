@@ -168,4 +168,6 @@ def delete(cid):
             raise ValueError("Дождитесь завершения ответа перед удалением чата")
         queue._save([item for item in items if item_conversation(item) != cid])
         _save([row for row in _load() if row["id"] != cid])
+        for item in history:
+            queue.delete_attachments(item)
         return [item["id"] for item in history]

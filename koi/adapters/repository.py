@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from threading import RLock
 from typing import Optional
 
 import yaml
@@ -35,6 +36,8 @@ from koi.core.models import (
     NodeType,
     Project,
 )
+
+PROJECT_MD_LOCK = RLock()
 
 
 def _slugify(title: str) -> str:
@@ -115,6 +118,7 @@ def load_project(project_id: str, *, sync_reports: bool = False) -> Optional[Pro
 
 ORG_FRONTMATTER_KEYS = (
     "programs",
+    "program_order",
     "code_root",
     "literature_keywords",
     "card_tags",
@@ -165,7 +169,8 @@ def save_project(project: Project) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "project.md"
     text = serialize_project_md(project)
-    path.write_text(_merge_preserved_frontmatter(text, path), encoding="utf-8")
+    with PROJECT_MD_LOCK:
+        path.write_text(_merge_preserved_frontmatter(text, path), encoding="utf-8")
     from koi.adapters.done_research_queue import sync_done_research_on_save
 
     sync_done_research_on_save(before, project)

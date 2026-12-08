@@ -1,6 +1,8 @@
 /** Display legacy relation nodes as edges without migrating research records. */
 export function projectTreeNodes(nodes) {
   const result = nodes.map(node => ({ ...node }));
+  // Only collapse a cause when there is a branch to show in its place.
+  const parents = new Set(nodes.filter(node => node.node_type !== 'experiment').map(node => node.parent_id));
   for (const source of nodes) {
     const node = result.find(item => item.id === source.id);
     if (!['remediation', 'cause_evidence'].includes(source.node_type) || !source.parent_id) continue;
@@ -17,7 +19,7 @@ export function projectTreeNodes(nodes) {
       // Empty branches remain accessible and can receive their first method.
       Object.assign(node, edge, {
         node_type: 'program',
-        title: source.node_type === 'remediation' ? 'Проверка гипотезы' : 'Проверка проблемы',
+        title: children.length ? (source.node_type === 'remediation' ? 'Проверка гипотезы' : 'Проверка проблемы') : source.title,
         source_node: source,
       });
     }
@@ -32,5 +34,5 @@ export function projectTreeNodes(nodes) {
       parent = sources.get(parent.parent_id);
     }
   }
-  return result.filter(node => node.node_type !== 'cause' || !node.parent_id);
+  return result.filter(node => node.node_type !== 'cause' || !node.parent_id || !parents.has(node.id));
 }

@@ -37,16 +37,22 @@ async function post(url, payload) {
   return data;
 }
 
-export function activitySvg() {
-  return `<svg class="method-activity-svg theme-agent" viewBox="0 0 88 44" aria-hidden="true">
-    <defs><linearGradient id="onboard-activity-grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="var(--pink)"/><stop offset="50%" stop-color="var(--purple)"/><stop offset="100%" stop-color="var(--cyan)"/></linearGradient></defs>
-    <ellipse class="ma-floor" cx="44" cy="38" rx="28" ry="4"/>
-    <circle class="ma-core" cx="44" cy="22" r="9" fill="url(#onboard-activity-grad)"/>
-    <circle class="ma-core-ring" cx="44" cy="22" r="13"/>
-    <g class="ma-orbit ma-orbit-a"><circle cx="44" cy="8" r="2.5" fill="var(--cyan)"/></g>
-    <g class="ma-orbit ma-orbit-b"><circle cx="68" cy="22" r="2" fill="var(--pink)"/></g>
-    <g class="ma-orbit ma-orbit-c"><circle cx="44" cy="36" r="1.8" fill="var(--lime)"/></g>
-    <text class="ma-q" x="58" y="14">?</text>
+const breathingRoutes = {
+  circle: { path: 'M60 100 a40 40 0 1 1 0 -80 a40 40 0 1 1 0 80', start: '60 100', duration: 9 },
+  triangle: { path: 'M17 88 L60 14 L103 88 Z', start: '17 88', duration: 12 },
+  square: { path: 'M23 97 V23 H97 V97 Z', start: '23 97', duration: 16 },
+};
+
+export function activitySvg(shape = 'circle') {
+  const { path, start, duration } = breathingRoutes[shape];
+  const agent = `<rect x="-10" y="-6" width="20" height="12" rx="6" fill="var(--onboarding-surface)" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M-4 -1v2 M4 -1v2" stroke="var(--onboarding-pink)" stroke-width="2.5" stroke-linecap="round"/>`;
+  return `<svg class="onboard-route" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+    <path d="${path}" fill="none" stroke="currentColor" stroke-opacity=".42" stroke-width="1.5" stroke-linejoin="round"/>
+    <g class="onboard-route__moving">${agent}
+      <animateMotion path="${path}" dur="${duration}s" repeatCount="indefinite"/>
+    </g>
+    <g class="onboard-route__still" transform="translate(${start})">${agent}</g>
   </svg>`;
 }
 
@@ -238,7 +244,7 @@ export function renderExistingTree(container, nodes, branch) {
 }
 
 
-export async function runOnboardingInterview({ overlay, repoPath = null, workspaceRoot = null, onBack, program, branch, localProject = null, onboarding = false }) {
+export async function runOnboardingInterview({ overlay, repoPath = null, workspaceRoot = null, onBack, onCreated, program, branch, localProject = null, onboarding = false }) {
   const previousFocus = document.activeElement;
   const shell = el('div', 'desktop-onboarding__shell onboarding-interview');
   shell.setAttribute('role', 'dialog');
@@ -274,7 +280,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
             <linearGradient id="onboard-edge-grad" x1="0%" y1="0%" x2="100%"><stop offset="0%" stop-color="#ff6bcb"/><stop offset="50%" stop-color="#7b5cff"/><stop offset="100%" stop-color="#3de8ff"/></linearGradient>
             <marker id="onboard-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3de8ff"/></marker>
           </defs></svg>
-          <div class="onboarding-interview__empty">${activitySvg()}<span>Здесь появится дерево вашего исследования</span></div>
+          <div class="onboarding-interview__empty">${activitySvg('triangle')}<span>Здесь появится дерево вашего исследования</span></div>
         </div>
       </section>
     </div>
@@ -490,7 +496,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
       loading.dataset.loading = 'true'; loading.setAttribute('role', 'status');
       const bubble = el('div', 'onboarding-interview__bubble');
       const activity = el('div', 'onboarding-interview__activity');
-      activity.innerHTML = activitySvg();
+      activity.innerHTML = activitySvg('square');
       const captions = ['Агент погружается в ваше исследование', 'Агент выстраивает дерево', 'Агент выбирает программу'];
       const caption = el('span', 'onboarding-interview__typing-label', label || captions[0]);
       bubble.append(activity, caption);
@@ -568,6 +574,10 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     try {
       const created = await post('/api/desktop/onboarding/interview/finish', { path: repoPath, branch, session_id: state.session_id });
       if (localSessionKey) sessionStorage.removeItem(localSessionKey);
+      if (onCreated) {
+        try { await onCreated(created.project_id); }
+        catch (problem) { window.alert(`Дерево создано. Не удалось сохранить позицию: ${problem.message}`); }
+      }
       window.location.replace(`/?project=${encodeURIComponent(created.project_id)}`);
     } catch (problem) { error.textContent = problem.message; setBusy(false); }
   }

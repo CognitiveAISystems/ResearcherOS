@@ -98,12 +98,13 @@ Inputs: (A) promises from §3.x / §3.3, (B) filled §4+ or .run.md §2–§5.
 
 Check:
 
-1. Coverage: every §3.x «Подзадачи» item that should be done has corresponding numbers/tables or explicit «не выполнено потому что …»
+1. Coverage: every §3.x «Подзадачи» item that should be done has corresponding numbers/tables or a brief statement of the missing result and its effect on the card's conclusion. Operational reasons and troubleshooting belong in the monitor.
 2. §N.1 structure: Table A = §2 final protocol first; diagnostics labeled «не финальный тест»; no conclusions under tables (only in §N.2)
 3. §N.2: answers the question from §1 / §3 «В §N.2» tasks; «Из таблицы A/B» + «Общий вывод»; human language — reader understands without opening json
 4. Numbers tied to claims; status / checkpoint for next step if template requires
 5. §3.3 completion table filled where applicable
 6. For .run.md: §2 table complete; §3 rule applied with numbers; §5.2 narrative human-readable (metrics in answer field of json, not narrative)
+7. Goal relevance: FAIL if the report body or appendix contains execution commentary (SSH/access checks, resource selection history, queues, job IDs/status updates, commands used for troubleshooting, restarts, approval history, critic PASS/rounds). Route it to the monitor via live_note/live_log. Service live-fields in the header are allowed; do not duplicate them in prose. Keep technical facts only when needed to understand the experimental protocol, results, or limits of conclusions for this card's goal. Missing measurements must not be replaced with an operational diary.
 
 Style in results: conclusions and Protocol lines follow natural Russian + explained abbreviations (same spirit as critic 1, but focus on completeness first)
 

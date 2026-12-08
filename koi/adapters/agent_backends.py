@@ -174,7 +174,10 @@ def run_codex_exec(
     on_started=None,
     mcp_args=(),
     mcp_env=None,
+    codex_options: dict | None = None,
     model: str | None = None,
+    raise_on_timeout: bool = False,
+    resume_session: str | None = None,
 ) -> str | None:
     """Non-interactive вызов локального Codex CLI; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
@@ -190,7 +193,6 @@ def run_codex_exec(
         bin_path,
         "exec",
         "--skip-git-repo-check",
-        "--ephemeral",
         "-s",
         sandbox_mode,
         "-C",
@@ -199,7 +201,17 @@ def run_codex_exec(
         str(output_path),
         "-",
     ]
+    # Onboarding can resume a timed-out turn only if Codex records its session.
+    if resume_session:
+        cmd[-1:-1] = ["resume", resume_session]
+    elif not raise_on_timeout:
+        cmd.insert(2, "--ephemeral")
     model = model or os.environ.get("KOI_CODEX_MODEL", "").strip()
+    if codex_options:
+        if profile := codex_options.get("codex_profile"):
+            cmd[2:2] = ["--profile", profile]
+        if effort := codex_options.get("codex_effort"):
+            cmd[2:2] = ["-c", f'model_reasoning_effort="{effort}"']
     if model:
         cmd[2:2] = ["-m", model]
     # Research tasks need APIs and local preview servers inside the workspace.
@@ -233,7 +245,11 @@ def run_codex_exec(
             text = (stdout or "").strip()
             return text or None
         return None
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if raise_on_timeout:
+            raise
+        return None
+    except OSError:
         return None
     finally:
         try:
@@ -325,6 +341,8 @@ def run_claude_code(
     mcp_args=(),
     mcp_env=None,
     model: str | None = None,
+    raise_on_timeout: bool = False,
+    resume_session: str | None = None,
 ) -> str | None:
     """Headless-вызов Claude Code; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
@@ -332,6 +350,8 @@ def run_claude_code(
     if not bin_path:
         return None
     cmd = [bin_path, "-p", "--output-format", "text"]
+    if resume_session:
+        cmd += ["--resume", resume_session]
     model = model or os.environ.get("KOI_CLAUDE_MODEL", "").strip()
     if model:
         cmd += ["--model", model]
@@ -375,7 +395,11 @@ def run_claude_code(
             timeout=timeout,
             env=mcp_env,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if raise_on_timeout:
+            raise
+        return None
+    except OSError:
         return None
     if proc.returncode != 0:
         return None
@@ -453,6 +477,8 @@ def run_opencode(
     mcp_args=(),
     mcp_env=None,
     model: str | None = None,
+    raise_on_timeout: bool = False,
+    resume_session: str | None = None,
 ) -> str | None:
     """Non-interactive вызов установленного OpenCode CLI; возвращает финальный текст или None."""
     cwd = _resolve_cwd(cwd)
@@ -461,6 +487,8 @@ def run_opencode(
         return None
     flags = _opencode_run_flags(bin_path)
     cmd = [bin_path, *(["--standalone"] if "--standalone" in flags else []), "run"]
+    if resume_session:
+        cmd += ["--session", resume_session]
     model = model or os.environ.get("KOI_OPENCODE_MODEL", "").strip()
     if model:
         cmd += ["--model", model]
@@ -496,7 +524,11 @@ def run_opencode(
                 args = ["Выполни задание из приложенного файла task.txt. Верни ответ в указанном в нём формате.", "--file", str(task)]
             code = run_json(cmd + args, "", cwd=cwd, timeout=timeout, on_event=receive,
                             is_cancelled=is_cancelled, on_started=on_started, feed_stdin=False, env=mcp_env)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if raise_on_timeout:
+            raise
+        return None
+    except OSError:
         return None
     if error_message:
         raise AgentBackendError("OpenCode: " + error_message)
@@ -668,7 +700,10 @@ def run_agent(
     is_cancelled=None,
     on_started=None,
     delegation=None,
+    codex_options: dict | None = None,
     model: str | None = None,
+    raise_on_timeout: bool = False,
+    resume_session: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Запустить агента первым доступным бэкендом.
 
@@ -687,6 +722,8 @@ def run_agent(
         if runner is None:
             continue
         extra: dict[str, object] = {"externally_sandboxed": True} if name == "codex" and externally_sandboxed else {}
+        if name == "codex" and codex_options:
+            extra["codex_options"] = codex_options
         if model:
             extra["model"] = model
         if name in STREAMING_BACKENDS or (name == 'cursor' and delegation):
@@ -696,6 +733,10 @@ def run_agent(
                 extra["on_event"] = on_event
             if is_cancelled is not None:
                 extra["is_cancelled"] = is_cancelled
+        if name in STREAMING_BACKENDS and raise_on_timeout:
+            extra["raise_on_timeout"] = True
+        if name in STREAMING_BACKENDS and resume_session:
+            extra["resume_session"] = resume_session
         from koi.agent_chat.research_mcp import configuration
         with configuration(name, delegation) as (mcp_args, mcp_env):
             if delegation and name != 'openrouter':

@@ -37,7 +37,9 @@ def _db():
                 id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
                 role TEXT NOT NULL, task TEXT NOT NULL, backend TEXT NOT NULL,
                 status TEXT NOT NULL, card_id TEXT, board_id TEXT,
-                updated_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '');
+                updated_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
+                parent_id TEXT REFERENCES participants(id),
+                allow_edits INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS budgets (
                 run_id TEXT PRIMARY KEY REFERENCES runs(id),
                 deadline REAL NOT NULL, max_executors INTEGER NOT NULL,
@@ -60,15 +62,22 @@ def _db():
                 id INTEGER PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES participants(id),
                 at TEXT NOT NULL, message TEXT NOT NULL);
         ''')
-        if "metadata" not in {row[1] for row in db.execute("PRAGMA table_info(runs)")}:
-            db.execute("ALTER TABLE runs ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
-        if "group_owner" not in {row[1] for row in db.execute("PRAGMA table_info(handles)")} :
-            db.execute("ALTER TABLE handles ADD COLUMN group_owner INTEGER NOT NULL DEFAULT 0")
-        columns = {row[1] for row in db.execute("PRAGMA table_info(participants)")}
-        if "parent_id" not in columns:
-            db.execute("ALTER TABLE participants ADD COLUMN parent_id TEXT REFERENCES participants(id)")
-        if "allow_edits" not in columns:
-            db.execute("ALTER TABLE participants ADD COLUMN allow_edits INTEGER NOT NULL DEFAULT 1")
+        migrations = (
+            ("runs", "metadata", "TEXT NOT NULL DEFAULT '{}'"),
+            ("handles", "group_owner", "INTEGER NOT NULL DEFAULT 0"),
+            ("participants", "parent_id", "TEXT REFERENCES participants(id)"),
+            ("participants", "allow_edits", "INTEGER NOT NULL DEFAULT 1"),
+        )
+
+        def column_missing(table, column):
+            return all(row[1] != column for row in db.execute(f"PRAGMA table_info({table})"))
+
+        if any(column_missing(table, column) for table, column, _ in migrations):
+            db.execute("BEGIN IMMEDIATE")
+            for table, column, definition in migrations:
+                if column_missing(table, column):
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            db.commit()
         yield db
 
 

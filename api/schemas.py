@@ -27,6 +27,13 @@ class CreateProgramBody(BaseModel):
     description: str = ""
 
 
+class MoveProgramTreeBody(BaseModel):
+    tree_id: str = Field(min_length=1)
+    source_id: str
+    destination_id: str
+    before_id: str | None = None
+
+
 class CreateNodeBody(BaseModel):
     edge_type: EdgeType = EdgeType.DIRECTION
     edge_label: str = ""
@@ -199,6 +206,16 @@ class ConversationReadBody(BaseModel):
     answer_id: str = Field(min_length=1)
 
 
+MAX_CHAT_ATTACHMENTS = 5
+MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024
+MAX_CHAT_ATTACHMENT_BASE64 = 4 * ((MAX_CHAT_ATTACHMENT_BYTES + 2) // 3)
+
+
+class AgentChatAttachment(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    data: str = Field(max_length=MAX_CHAT_ATTACHMENT_BASE64)
+
+
 class AgentChatBody(BaseModel):
     research_scope: Optional[Literal["tree", "method"]] = None
     project_id: Optional[str] = Field(default=None, min_length=1)
@@ -211,9 +228,12 @@ class AgentChatBody(BaseModel):
     report_markdown: str = ""
     cli_agent: Optional[str] = None
     cli_model: Optional[str] = None
+    codex_profile: Optional[str] = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+    codex_effort: Optional[Literal["low", "medium", "high", "xhigh"]] = None
     conversation_id: Optional[str] = None
     git_selection: Optional[list[str]] = None
     git_snapshot: Optional[str] = None
+    attachments: list[AgentChatAttachment] = Field(default_factory=list, max_length=MAX_CHAT_ATTACHMENTS)
 
 
 class ConversationScopeBody(BaseModel):

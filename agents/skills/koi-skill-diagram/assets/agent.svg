@@ -1,0 +1,16 @@
+<svg width="100" height="100" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect x="0.5" y="0.5" width="99" height="99" rx="49.5" fill="white" stroke="#011936"/>
+<rect x="70.5" y="47.5" width="19" height="23" rx="9.5" fill="white" stroke="#011936"/>
+<rect x="10.5" y="47.5" width="19" height="23" rx="9.5" fill="white" stroke="#011936"/>
+<rect x="15.5" y="34.5" width="69" height="49" rx="24.5" fill="white" stroke="#011936"/>
+<path d="M34 50C34 55 29 60 24 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M34 50C34 55 39 60 44 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M34 70C34 65 29 60 24 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M34 70C34 65 39 60 44 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M66 50C66 55 61 60 56 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M66 50C66 55 71 60 76 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M66 70C66 65 61 60 56 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M66 70C66 65 71 60 76 60" stroke-linecap="round" stroke="#011936"/>
+<path d="M50 27V34" stroke-linecap="round" stroke="#011936"/>
+<rect x="45.5" y="17.5" width="9" height="9" rx="4.5" fill="white" stroke="#011936"/>
+</svg>

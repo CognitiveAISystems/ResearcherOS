@@ -25,5 +25,6 @@ REFACTORING_PLAN.md
 .claude/
 
 /mockups/
+/specs/
 
 *.zip

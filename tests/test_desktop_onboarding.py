@@ -363,7 +363,7 @@ def test_second_tree_interview_preserves_existing_tree_and_code(tmp_path: Path, 
         "brief": {key: {"answer": "Не определено", "source": "Описание проекта", "needs_clarification": False, "clarification": ""} for key, *_ in onboarding_interview.BRIEF_FIELDS},
         "method_status": "provided", "question": None, "message": "Дерево построено.",
     }
-    monkeypatch.setattr(onboarding_interview, "_ask_agent", lambda *_: response)
+    monkeypatch.setattr(onboarding_interview, "_ask_agent", lambda *_, **_kwargs: response)
     repo = code_repo(tmp_path)
     workspace = tmp_path / 'research'
     workspace.mkdir()

@@ -11,10 +11,10 @@
   place-items: center;
   overflow-y: auto;
   padding: 24px;
-  background:
-    radial-gradient(circle at 14% 18%, rgba(199, 77, 190, .17), transparent 28%),
-    radial-gradient(circle at 84% 76%, rgba(38, 173, 220, .18), transparent 32%),
-    #e7e7f0;
+  background-color: #f2f4f6;
+  background-image: linear-gradient(to right, rgba(1,25,54,.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(1,25,54,.055) 1px, transparent 1px);
+  background-size: 40px 40px;
   color: #1b2430;
   font-family: "Inter", system-ui, sans-serif;
   color-scheme: light;
@@ -289,11 +289,11 @@
 
 :root {
   --onboarding-surface: #ffffff;
-  --onboarding-text: #1a1d26;
+  --onboarding-text: #011936;
   --onboarding-muted: #5c6370;
   --onboarding-control: #858995;
-  --onboarding-pink: #c93d9a;
-  --onboarding-purple: #6b42d4;
+  --onboarding-pink: #b92461;
+  --onboarding-purple: #b92461;
   --onboarding-cyan: #0a8fad;
 }
 
@@ -337,10 +337,16 @@
   width: min(264px, 100%);
   min-height: 144px;
   margin: 0 auto 32px;
-  background: radial-gradient(ellipse, color-mix(in srgb, var(--purple) 7%, transparent), transparent 66%);
+
 }
 
-.desktop-onboarding__activity .method-activity-svg { width: 232px; max-width: 100%; }
+.onboard-route { display: block; color: var(--onboarding-text); max-width: 100%; }
+.desktop-onboarding__wave { display: block; width: min(220px, 100%); aspect-ratio: 11 / 8; height: auto; border: 0; pointer-events: none; }
+.onboard-route__still { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .onboard-route__moving { display: none; }
+  .onboard-route__still { display: inline; }
+}
 .desktop-onboarding__entry-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
 .desktop-onboarding__entry-actions:empty { display: none; }
 
@@ -365,7 +371,7 @@
 
 .desktop-onboarding__shell--entry .desktop-onboarding__button--primary {
   border-color: transparent;
-  background: linear-gradient(115deg, var(--pink), var(--purple) 55%, color-mix(in srgb, var(--cyan) 85%, var(--onboarding-text)));
+  background: var(--onboarding-purple);
   color: var(--onboarding-surface);
 }
 
@@ -546,7 +552,7 @@
   .desktop-onboarding__shell--entry .desktop-onboarding__header { padding-top: 52px; }
   .desktop-onboarding__shell--entry .desktop-onboarding__body { padding-bottom: 32px; }
   .desktop-onboarding__activity { min-height: 120px; margin-bottom: 24px; }
-  .desktop-onboarding__activity .method-activity-svg { width: 208px; }
+  .desktop-onboarding__wave { width: min(184px, 100%); }
   .desktop-onboarding__repository-row,
   .desktop-onboarding__folder-row { grid-template-columns: minmax(0, 1fr); }
 }

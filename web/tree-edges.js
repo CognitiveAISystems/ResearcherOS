@@ -1,5 +1,6 @@
 /** Incoming edge metadata belongs to the child; old trees retain their nodes. */
 export const EDGE_LABELS = { direction: "Направление", hypothesis: "Гипотеза", evidence: "Доказательство" };
+const TARGET_COLORS = new Set(["topic", "problem", "direction", "cause", "cause_evidence", "method", "program", "remediation"]);
 
 export function edgeKind(node) {
   if (node.edge_type && node.edge_type !== "direction") return node.edge_type;
@@ -20,24 +21,24 @@ export function edgeLabelHeight(node) {
 }
 
 export function treeEdgeDefs(prefix) {
-  return `<defs>${Object.keys(EDGE_LABELS).map(kind => `<marker id="${prefix}-${kind}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path class="tree-arrow-${kind}" d="${kind === 'hypothesis' ? 'M0 0 L10 5 L0 10 Z' : 'M1 1 L9 5 L1 9'}"/></marker>`).join("")}</defs>`;
+  return `<defs>${[...TARGET_COLORS].map(type => `<marker id="${prefix}-${type}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="graph-arrow graph-color-${type}" d="M0 0 L10 5 L0 10 Z"/></marker>`).join("")}</defs>`;
 }
 
 export function appendTreeEdge(group, start, end, node, prefix, onEdit) {
   const ns = "http://www.w3.org/2000/svg";
   const kind = edgeKind(node);
   const path = document.createElementNS(ns, "path");
-  const middle = (start.y + end.y) / 2;
-  path.setAttribute("d", `M${start.x} ${start.y} C${start.x} ${middle},${end.x} ${middle},${end.x} ${end.y}`);
-  path.setAttribute("class", `edge tree-edge tree-edge-${kind}`);
-  path.setAttribute("marker-end", `url(#${prefix}-${kind})`);
+  const type = TARGET_COLORS.has(node.node_type) ? node.node_type : "topic";
+  path.setAttribute("d", `M${start.x} ${start.y + 6} L${end.x} ${end.y - 26}`);
+  path.setAttribute("class", `edge tree-edge tree-edge-${kind} graph-color-${type}`);
+  path.setAttribute("marker-end", `url(#${prefix}-${type})`);
   group.append(path);
   const caption = edgeCaption(node);
   if (!caption) return;
   const label = document.createElementNS(ns, "foreignObject");
   const height = edgeLabelHeight(node);
   label.setAttribute("x", String(end.x - 90));
-  label.setAttribute("y", String(end.y - height - 12));
+  label.setAttribute("y", String(end.y - height - 28));
   label.setAttribute("width", "180");
   label.setAttribute("height", String(height));
   label.classList.add("tree-edge-label");

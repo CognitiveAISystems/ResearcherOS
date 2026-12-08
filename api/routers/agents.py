@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from base64 import b64decode
+from binascii import Error
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -12,6 +14,7 @@ from api.schemas import (
     ConversationReadBody,
     PermissionBody,
     AgentChatBody,
+    MAX_CHAT_ATTACHMENT_BASE64,
     AgentChatSettingsBody,
     CursorApiKeyBody,
     InboxConfiguredBody,
@@ -319,7 +322,8 @@ def _auto_answer_pending(project_id: str) -> None:
     if get_agent_chat_mode() == "local":
         return
     for item in list_for_project(project_id, limit=10):
-        if item.get("status") == "answered" or item.get("card_id") or item.get("purpose") != "question":
+        if (item.get("status") == "answered" or item.get("card_id") or item.get("attachments")
+                or item.get("purpose") != "question"):
             continue
         auto = try_auto_answer(project_id, item["question"])
         if auto:
@@ -359,6 +363,9 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
     cli_model = (getattr(body, "cli_model", None) if getattr(body, "cli_agent", None)
                  else (conversation or {}).get("model")) or None
     git_chat = (conversation or {}).get("kind") == "git_sync"
+    attachments = getattr(body, "attachments", ())
+    if attachments and (not cid or git_chat):
+        raise HTTPException(400, "Вложения доступны в обычном чате.")
     if cli_agent and not git_chat:
         row = next((agent for agent in cli_agents() if agent["id"] == cli_agent), None)
         if row is None or not row["available"]:
@@ -377,6 +384,9 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
         if not cid and any(i.get("status") != "answered" for i in history):
             raise HTTPException(409, "Дождитесь ответа агента на предыдущий вопрос")
     try:
+        if sum(len(file.data) for file in attachments) > MAX_CHAT_ATTACHMENT_BASE64 + 4 * max(0, len(attachments) - 1):
+            raise ValueError("Общий размер вложений превышает 10 МБ.")
+        files = [(file.name, b64decode(file.data, validate=True)) for file in attachments]
         item = enqueue_question(
             body.project_id,
             body.question,
@@ -389,9 +399,13 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             report_markdown=getattr(body, "report_markdown", ""),
             cli_agent=cli_agent,
             cli_model=cli_model,
+            **{k: getattr(body, k) for k in ("codex_profile", "codex_effort") if cli_agent == "codex" and getattr(body, k, None)},
+            **({"attachments": files} if files else {}),
             **({"conversation_id": cid} if cid else {}),
             **({"git_snapshot": getattr(body, "git_snapshot", None), "git_selection": getattr(body, "git_selection", None)} if git_chat else {}),
         )
+    except Error as e:
+        raise HTTPException(400, "Не удалось прочитать вложение.") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 

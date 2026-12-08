@@ -305,6 +305,12 @@ export const KoiApi = {
     }),
   listProjects: () => api("/projects"),
   listProjectsGrouped: () => api("/projects/grouped"),
+  undoTreeMove: (token) => api(`/programs/move-tree/${encodeURIComponent(token)}/undo`, { method: "POST" }),
+  moveProgramTree: (treeId, sourceId, destinationId, beforeId) =>
+    api("/programs/move-tree", {
+      method: "POST",
+      body: JSON.stringify({ tree_id: treeId, source_id: sourceId, destination_id: destinationId, before_id: beforeId }),
+    }),
   listComposites: () => api("/composites"),
   getComposite: (id) => api(`/composites/${encodeURIComponent(id)}`),
   listPrograms: () => api("/programs"),

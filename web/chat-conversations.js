@@ -9,11 +9,19 @@ export function conversationDisplayTitle(title) {
 const ICONS = {
   compose: '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
   folder: '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/>',
-  agent: '<path d="M8 5 7 2l4 2h2l4-2-1 4a6 6 0 1 1-8-1Z"/><path d="M4 22v-2a8 8 0 0 1 16 0v2Z"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8Z"/>',
   card: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h6M8 16h4"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
   trash: '<path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6"/>',
 };
+
+function permissionDetailText(rawInput) {
+  if (!rawInput || typeof rawInput !== "object") return "";
+  if (typeof rawInput.details === "string" && rawInput.details.trim()) return rawInput.details.trim();
+  const keys = Object.keys(rawInput);
+  if (keys.length === 1 && typeof rawInput[keys[0]] === "string") return String(rawInput[keys[0]]).trim();
+  return "";
+}
 
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -24,6 +32,64 @@ function icon(name) {
 }
 
 /* Conversation selection belongs to ResearcherOS, independently of ACP sessions. */
+// The original Figma layers from ResearchOS.html, composed in the same order.
+export function agentAvatar(index) {
+  const eyes = ["spark", "up", "eepy", "wise"];
+  const accessories = ["antenna", "leaf", "crown", "cat"];
+  const layers = [`acc-${accessories[(index + Math.floor(index / 4)) % 4]}`, "base", `eyes-${eyes[index % 4]}`];
+  return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">${layers.map((layer) =>
+    `<image href="icons/agents/${layer}.svg" width="100" height="100"/>`).join("")}</svg>`;
+}
+
+const messageDate = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+});
+
+export function renderMessageCard(button, { title, author, text, date, unread, decision, openChat }) {
+  button.classList.add("nt", "research-message-card");
+  button.classList.toggle("un", Boolean(unread));
+  const heading = document.createElement("b");
+  heading.textContent = title;
+  button.replaceChildren(heading);
+  if (decision) {
+    const label = document.createElement("span");
+    label.className = "ux-note-priority";
+    label.textContent = "Требуется решение";
+    button.append(label);
+  }
+  if (author) {
+    const byline = document.createElement("span");
+    byline.className = "note-author";
+    if (author !== "Вы") {
+      const index = author.toLowerCase() === "codex" ? 0 :
+        [...author].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 4;
+      byline.innerHTML = agentAvatar(index);
+    }
+    byline.append(document.createTextNode(author));
+    if (openChat) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "note-chat-link";
+      link.textContent = "Открыть чат";
+      link.addEventListener("click", openChat);
+      byline.append(link);
+    }
+    button.append(byline);
+  }
+  const description = document.createElement("span");
+  description.className = "research-message-text";
+  description.textContent = text;
+  button.append(description);
+  const timestamp = new Date(date || "");
+  const time = document.createElement("time");
+  time.className = "note-time";
+  if (Number.isFinite(timestamp.getTime())) {
+    time.dateTime = timestamp.toISOString();
+    time.textContent = messageDate.format(timestamp);
+  } else time.textContent = "Дата не указана";
+  button.append(time);
+}
+
 export class ChatConversations {
   constructor({ api, sidebar, controls, scope, input, changed, projectName, main = false, renderNavigation, titleForScope }) {
     Object.assign(this, { api, sidebar, controls, scope, input, changed, projectName, main, renderNavigation, titleForScope });
@@ -38,6 +104,8 @@ export class ChatConversations {
     this.contextScope = null; this.contextSelections = new Map();
     this.layout = sidebar.closest(".conversation-layout");
     this.log = this.layout.querySelector('.agent-chat-log');
+    this.attachmentList = this.input.form?.querySelector('.agent-chat-attachments');
+    this.attachments = [];
     try { document.documentElement.dataset.chatBlink = localStorage.getItem('researchos-chat-blink') || 'on'; } catch { /* Private storage. */ }
     this.log?.addEventListener('scroll', () => this.scheduleRead(), {passive: true});
     window.addEventListener('focus', () => this.scheduleRead());
@@ -214,13 +282,41 @@ export class ChatConversations {
     this.row = this.contextSelections.get(JSON.stringify(scope)) || null;
     if (!this.acceptsScope(this.row)) this.row = null;
     this.live = null; this.epoch++; this.sidebarSignature = null;
-    this.input.value = this.drafts.get(this.row?.id || this.draftKey()) || "";
+    this.restoreDraft();
     this.syncSendButton();
     return true;
   }
 
   rememberDraft() {
-    this.drafts.set(this.row?.id || this.draftKey(), this.input.value);
+    this.drafts.set(this.row?.id || this.draftKey(), {text: this.input.value, files: this.attachments});
+  }
+
+  restoreDraft(fallback) {
+    const draft = this.drafts.get(this.row?.id || this.draftKey()) || fallback;
+    this.input.value = draft?.text || "";
+    this.setAttachments(draft?.files || []);
+  }
+
+  setAttachments(files) {
+    this.attachments = files;
+    if (!this.attachmentList) return;
+    this.attachmentList.replaceChildren(...files.map(file => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      name.title = file.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Убрать вложение ${file.name}`);
+      remove.append(icon("close"));
+      remove.onclick = () => {
+        this.setAttachments(this.attachments.filter(attached => attached !== file));
+        this.input.focus();
+      };
+      item.append(name, remove);
+      return item;
+    }));
+    this.attachmentList.hidden = !files.length;
   }
 
   acceptsScope(scope) {
@@ -236,7 +332,7 @@ export class ChatConversations {
     this.row = row;
     this.live = null; this.syncSendButton();
     this.epoch++;
-    this.input.value = this.drafts.get(row.id) || "";
+    this.restoreDraft();
     await this.changed();
     this.input.focus();
   }
@@ -280,6 +376,7 @@ export class ChatConversations {
     this.rows = [];
     this.epoch++;
     this.input.value = "";
+    this.setAttachments([]);
     this.controls.replaceChildren();
     this.sidebarSignature = null;
     this.controlsSignature = null;
@@ -300,11 +397,13 @@ export class ChatConversations {
     this.rows = data.items || [];
     this.rows = this.rows.filter(row => this.acceptsScope(row));
     if (this.row && !this.rows.some(r => r.id === this.row.id)) {
-      this.rememberDraft(); this.row = null; this.input.value = "";
+      this.rememberDraft(); this.row = null; this.input.value = ""; this.setAttachments([]);
     }
-    if (!this.row) {
-      this.row = this.rows[0] || null;
-      this.input.value = this.drafts.get(this.row?.id || this.draftKey()) || this.input.value;
+    if (!this.row && this.rows.length) {
+      this.rememberDraft();
+      const draft = this.drafts.get(this.draftKey());
+      this.row = this.rows[0];
+      this.restoreDraft(draft);
     }
     if (this.row) {
       this.row = this.rows.find(r => r.id === this.row.id) || this.row;
@@ -322,8 +421,7 @@ export class ChatConversations {
 
   renderParticipants(rows) {
     if (!this.log) return;
-    const priority = {running: 0, waiting: 1, pending: 2};
-    rows = [...rows].sort((a, b) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3));
+
     if (!this.participantHost) {
       this.participantHost = document.createElement('section');
       this.participantHost.className = 'research-participants';
@@ -347,15 +445,20 @@ export class ChatConversations {
     strip.setAttribute('aria-label', 'Список агентов');
     const panel = document.createElement('div'); panel.className = 'research-agent-panel';
     panel.hidden = true;
-    for (const direction of [-1, 1]) {
-      const arrow = document.createElement('button'); arrow.type = 'button';
-      arrow.className = 'research-agent-arrow'; arrow.textContent = direction < 0 ? '‹' : '›';
-      arrow.setAttribute('aria-label', direction < 0 ? 'Предыдущие агенты' : 'Следующие агенты');
-      arrow.addEventListener('click', () => strip.scrollBy({left: direction * strip.clientWidth * .75,
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'}));
-      toolbar.append(arrow);
-      if (direction < 0) toolbar.append(strip);
-    }
+    toolbar.append(strip);
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "research-agent-all";
+    all.innerHTML = '<span class="research-agent-avatar" aria-hidden="true">Все</span><span class="research-agent-name">Все</span>';
+    all.setAttribute("aria-pressed", String(!rows.some((row) => row.id === this.selectedParticipant)));
+    all.onclick = () => {
+      this.selectedParticipant = null;
+      all.setAttribute("aria-pressed", "true");
+      panel.hidden = true;
+      panel.replaceChildren();
+      strip.querySelectorAll("details[open]").forEach((detail) => { detail.open = false; });
+    };
+    strip.append(all);
     strip.addEventListener('wheel', event => {
       if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && strip.scrollWidth > strip.clientWidth) {
         event.preventDefault(); strip.scrollLeft += event.deltaY;
@@ -364,20 +467,16 @@ export class ChatConversations {
     this.participantHost.append(toolbar, panel);
     const labels = {pending: 'Ожидает запуска', running: 'Работает', waiting: 'Ожидает',
       completed: 'Завершён', failed: 'Ошибка', cancelled: 'Остановлен', unknown: 'Состояние неизвестно'};
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       const detail = document.createElement('details');
       detail.dataset.agentId = row.id;
       const summary = document.createElement('summary');
       summary.setAttribute('aria-label', `${row.role}: ${labels[row.status] || row.status}`);
-      const avatar = icon('agent');
+      const avatar = agentAvatar(index);
       const label = document.createElement('span');
       label.className = 'research-agent-name'; label.textContent = row.role;
       const portrait = document.createElement('span'); portrait.className = 'research-agent-avatar';
-      const badge = document.createElement('span'); badge.className = 'research-agent-badge';
-      badge.dataset.status = row.status; badge.setAttribute('aria-hidden', 'true');
-      badge.textContent = row.status === 'completed' ? '✓' : row.status === 'failed' ? '!' :
-        row.status === 'cancelled' ? '−' : row.status === 'running' ? '' : '·';
-      portrait.append(avatar, badge);
+      portrait.innerHTML = avatar;
       summary.append(portrait, label);
       summary.title = `${row.role}: ${labels[row.status] || row.status}`;
       const body = document.createElement('div');
@@ -399,10 +498,12 @@ export class ChatConversations {
         if (!detail.open) {
           if (this.selectedParticipant === row.id) {
             this.selectedParticipant = null; panel.hidden = true; panel.replaceChildren();
+            all.setAttribute("aria-pressed", "true");
           }
           return;
         }
         this.selectedParticipant = row.id;
+        all.setAttribute("aria-pressed", "false");
         panel.replaceChildren(body); panel.hidden = false;
         for (const other of this.participantHost.querySelectorAll('details')) {
           if (other !== detail) other.open = false;
@@ -431,7 +532,7 @@ export class ChatConversations {
     const active = Boolean(this.live);
     const label = active ? (stopping ? "Останавливаем…" : "Остановить") : this.sendLabel;
     button.type = active ? "button" : "submit";
-    button.disabled = stopping || (!active && Boolean(this.row?.pending));
+    button.disabled = stopping || (!active && Boolean(this.sending || this.row?.pending));
     button.setAttribute('aria-label', label); button.title = label;
     const state = active ? 'stop' : 'send';
     if (button.dataset.action !== state) {
@@ -503,40 +604,60 @@ export class ChatConversations {
     if (controlsSignature === this.controlsSignature) return;
     this.controlsSignature = controlsSignature;
     const focusedOption = this.controls.contains(document.activeElement) ? document.activeElement.dataset.permissionOption : null;
-    this.controls.querySelector("dialog[open]")?.close();
     this.controls.replaceChildren();
     if (live) {
       if (live.permission) {
-        const dialog = document.createElement("dialog");
-        dialog.setAttribute("aria-label", live.permission.title);
-        dialog.style.cssText = "max-width:min(640px,90vw);max-height:80vh;overflow:auto;overscroll-behavior:contain;padding:24px;border-radius:12px";
+        const dialog = document.createElement("section");
+        dialog.className = "permission-card";
+        dialog.setAttribute("role", "alertdialog");
+        dialog.setAttribute("aria-labelledby", "permission-card-title");
         this.controls.append(dialog);
-        const title = document.createElement("p"); title.textContent = live.permission.title;
+
+        const title = document.createElement("h2");
+        title.id = "permission-card-title";
+        title.className = "permission-card__title";
+        title.textContent = live.permission.title;
         dialog.append(title);
+
         const call = live.permission.tool_call;
-        if (call?.rawInput) {
+        const detail = permissionDetailText(call?.rawInput);
+        if (detail) {
+          const body = document.createElement("p");
+          body.className = "permission-card__detail";
+          body.textContent = detail;
+          dialog.append(body);
+        } else if (call?.rawInput) {
           const details = document.createElement("details");
-          const summary = document.createElement("summary"); summary.textContent = "Подробности действия";
-          const pre = document.createElement("pre"); pre.textContent = JSON.stringify(call.rawInput, null, 2);
-          pre.style.whiteSpace = "pre-wrap";
-          details.append(summary, pre); dialog.append(details);
+          details.className = "permission-card__more";
+          const summary = document.createElement("summary");
+          summary.textContent = "Подробности действия";
+          const pre = document.createElement("pre");
+          pre.className = "permission-card__pre";
+          pre.textContent = JSON.stringify(call.rawInput, null, 2);
+          details.append(summary, pre);
+          dialog.append(details);
         }
-        for (const option of live.permission.options) {
+
+        const actions = document.createElement("div");
+        actions.className = "permission-card__actions";
+        const options = live.permission.options || [];
+        options.forEach((option, index) => {
+          if (index > 0) {
+            const sep = document.createElement("span");
+            sep.className = "permission-card__sep";
+            sep.setAttribute("aria-hidden", "true");
+            actions.append(sep);
+          }
           const button = document.createElement("button");
-          button.type = "button"; button.className = "btn btn-small";
+          button.type = "button";
+          button.className = "permission-card__action";
           button.dataset.permissionOption = option.optionId;
           button.dataset.permission = live.permission.id;
-          button.textContent = option.name; dialog.append(button);
+          button.textContent = option.name;
+          actions.append(button);
           if (focusedOption === option.optionId) button.focus({ preventScroll: true });
-        }
-        dialog.showModal();
-        [...dialog.querySelectorAll("[data-permission-option]")]
-          .find(button => button.dataset.permissionOption === (focusedOption || "reject"))?.focus();
-        const reopen = document.createElement("button");
-        reopen.type = "button"; reopen.className = "btn btn-small";
-        reopen.textContent = "Открыть запрос согласования";
-        reopen.addEventListener("click", () => dialog.showModal());
-        this.controls.append(reopen);
+        });
+        dialog.append(actions);
       }
     }
     if (this.log) requestAnimationFrame(() => this.scheduleRead());
@@ -680,7 +801,7 @@ export class ChatConversations {
         await this.api.deleteConversation(row.id);
         this.drafts.delete(row.id);
         for (const [key, selected] of this.contextSelections) if (selected?.id === row.id) this.contextSelections.delete(key);
-        if (this.row?.id === row.id) { this.row = null; this.live = null; this.input.value = ''; }
+        if (this.row?.id === row.id) { this.row = null; this.live = null; this.input.value = ''; this.setAttachments([]); }
         this.epoch++; this.sidebarSignature = null;
         dialog.close();
         await this.changed({open: false});

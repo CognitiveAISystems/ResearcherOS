@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import threading
 from functools import wraps
 
@@ -59,6 +61,28 @@ class AgentChatItem(TypedDict, total=False):
     git_selection: Optional[list[str]]
     git_snapshot: Optional[str]
     git_notice_version: Optional[int]
+    attachments: list[str]
+
+
+def _attachment_dir(item_id: str) -> Path:
+    return QUEUE_PATH.parent / "chat-attachments" / item_id
+
+
+def _attachment_filename(index: int, name: str) -> str:
+    suffix = Path(name).suffix
+    return str(index) + (suffix.lower() if re.fullmatch(r"\.[a-zA-Z0-9]{1,16}", suffix) else "")
+
+
+def attachment_context(item: AgentChatItem) -> list[dict[str, str]]:
+    return [
+        {"name": name, "path": str((_attachment_dir(item["id"]) / _attachment_filename(index, name)).absolute())}
+        for index, name in enumerate(item.get("attachments", []))
+    ]
+
+
+def delete_attachments(item: AgentChatItem) -> None:
+    if item.get("attachments"):
+        shutil.rmtree(_attachment_dir(item["id"]), ignore_errors=True)
 
 
 def _load() -> list[AgentChatItem]:
@@ -112,8 +136,12 @@ def _normalize(item: dict) -> AgentChatItem:
         "git_notice_version": item.get("git_notice_version"),
     }
     cli_agent = item.get("cli_agent") or None
+    if item.get("attachments"):
+        out["attachments"] = item["attachments"]
     if cli_agent:
         out["cli_agent"] = str(cli_agent)
+        if cli_agent == "codex":
+            out.update({k: item[k] for k in ("codex_profile", "codex_effort") if item.get(k)})
         if item.get("cli_model"):
             out["cli_model"] = str(item["cli_model"])
     if out["status"] == "answered" and not out.get("answer"):
@@ -157,10 +185,13 @@ def enqueue_question(
     report_markdown: str = "",
     cli_agent: Optional[str] = None,
     cli_model: Optional[str] = None,
+    codex_profile: Optional[str] = None,
+    codex_effort: Optional[str] = None,
     conversation_id: Optional[str] = None,
     git_selection: Optional[list[str]] = None,
     git_snapshot: Optional[str] = None,
     git_notice_version: Optional[int] = None,
+    attachments: list[tuple[str, bytes]] | None = None,
 ) -> AgentChatItem:
     text = question.strip()
     if not text:
@@ -190,11 +221,32 @@ def enqueue_question(
     }
     if cli_agent:
         item["cli_agent"] = cli_agent
+        if cli_agent == "codex":
+            if codex_profile:
+                item["codex_profile"] = codex_profile
+            if codex_effort:
+                item["codex_effort"] = codex_effort
         if cli_model:
             item["cli_model"] = cli_model
     items.append(item)
     items = _prune_project(items, project_id)
-    _save(items)
+    if attachments:
+        if not conversation_id or len(attachments) > 5 or sum(len(content) for _, content in attachments) > 10 * 1024 * 1024:
+            raise ValueError("В одном сообщении можно отправить до 5 файлов общим размером до 10 МБ.")
+        if any(not name.strip() or any(ord(char) < 32 for char in name) for name, _ in attachments):
+            raise ValueError("Недопустимое имя файла.")
+        item["attachments"] = [name for name, _ in attachments]
+        directory = _attachment_dir(item["id"])
+        directory.mkdir(mode=0o700, parents=True)
+        try:
+            for index, (name, content) in enumerate(attachments):
+                (directory / _attachment_filename(index, name)).write_bytes(content)
+            _save(items)
+        except BaseException:
+            delete_attachments(item)
+            raise
+    else:
+        _save(items)
     return item
 
 
@@ -316,4 +368,5 @@ def dequeue(item_id: str) -> bool:
     if len(next_items) == len(items):
         return False
     _save(next_items)
+    delete_attachments(next(i for i in items if i["id"] == item_id))
     return True

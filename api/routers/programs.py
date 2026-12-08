@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from api.schemas import CreateProgramBody
+from api.schemas import CreateProgramBody, MoveProgramTreeBody
 from koi.laboratory.programs import (
     create_program,
     grouped_projects,
     list_programs,
     load_laboratory,
+    move_tree,
+    undo_tree_move,
     program_summary,
 )
 
@@ -40,3 +42,20 @@ def post_program(body: CreateProgramBody) -> dict:
 @router.get("/projects/grouped")
 def projects_grouped() -> dict:
     return grouped_projects()
+
+
+@router.post("/programs/move-tree")
+def post_move_tree(body: MoveProgramTreeBody) -> dict:
+    try:
+        return move_tree(body.tree_id, body.source_id, body.destination_id, body.before_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    except (KeyError, OSError) as error:
+        raise HTTPException(409, "Не удалось сохранить состав программ. Проверьте доступ к файлам деревьев.") from error
+
+@router.post("/programs/move-tree/{token}/undo")
+def undo_move(token: str) -> dict:
+    try:
+        return undo_tree_move(token)
+    except (KeyError, ValueError, OSError) as error:
+        raise HTTPException(409, str(error)) from error

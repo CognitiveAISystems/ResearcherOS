@@ -238,6 +238,10 @@ export function methodActivityHtml(state, node, context = {}) {
     ${cardId ? `data-card-id="${escapeHtml(cardId)}"` : ""}
     aria-label="${escapeHtml(previewText)}">
     <div class="method-activity-stage">
+      <span class="method-activity-status" role="status">
+        <span class="method-activity-status__spinner" aria-hidden="true"></span>
+        <span>Агент в работе…</span>
+      </span>
       ${activitySvgMarkup(theme, uid)}
       ${inspectBtn}
     </div>

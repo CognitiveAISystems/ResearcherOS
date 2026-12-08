@@ -703,7 +703,7 @@ def _compile_pdflatex_bibtex(tex_dir: Path) -> tuple[bool, str, str]:
     aux_path = tex_dir / f"{base}.aux"
     if bibtex and aux_path.is_file():
         aux_text = aux_path.read_text(encoding="utf-8", errors="replace")
-        if "\\citation" in aux_text or "\\bibdata" in aux_text:
+        if "\\bibdata{" in aux_text or "\\bibstyle{" in aux_text:
             bproc = run_bibtex()
             if bproc is not None and bproc.returncode != 0:
                 return False, "pdflatex+bibtex", _compile_log_tail(logs)

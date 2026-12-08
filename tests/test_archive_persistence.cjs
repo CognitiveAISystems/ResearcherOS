@@ -11,6 +11,7 @@ const mutation = source.slice(source.indexOf('async function setTreeArchived('),
 function renderer(server, legacy = []) {
   const context = vm.createContext({
     isHubMode: () => false,
+    usesAgentMessageBell: () => false,
     console: { warn: () => {} },
     KoiApi: {
       getArchivedTrees: async () => {
@@ -25,6 +26,10 @@ function renderer(server, legacy = []) {
     localStorage: { getItem: () => JSON.stringify(legacy) },
     window: { alert: () => {} },
     state: { project: null },
+    commitCanvas: () => {},
+    replayingTreeAction: false,
+    rememberTreeAction: () => {},
+    reverseArchive: () => {},
     loadProjectList: async () => {},
   });
   vm.runInContext(`const ARCHIVED_TREES_KEY = 'archive';
@@ -73,4 +78,13 @@ test('fresh install loads without requiring a settings write', async () => {
   const run = renderer(server);
   assert.equal(await run('restoreArchivedTrees()'), true);
   assert.equal(run('ensureArchivedTrees().size'), 0);
+});
+
+test('hiding and showing multiple trees preserves the rest of the archive', async () => {
+  const server = { ids: ['saved'] };
+  const run = renderer(server);
+  await run('setTreeArchived(["a", "b"], true)');
+  assert.deepEqual(Array.from(server.ids), ['saved', 'a', 'b']);
+  await run('setTreeArchived(["a", "b"], false)');
+  assert.deepEqual(Array.from(server.ids), ['saved']);
 });

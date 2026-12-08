@@ -87,6 +87,11 @@ def update(path, patch=None):
             job_id = patch['job_id']
             current = next((j for j in data['jobs'] if j['job_id'] == job_id), None)
             row = dict(current or {}, **patch)
+            if row['status'] in {'completed', 'failed', 'cancelled'} and not row.get('stopped_at'):
+                previous_terminal = current and current['status'] in {'completed', 'failed', 'cancelled'}
+                row['stopped_at'] = row.get('cancellation_confirmed_at') or (
+                    current['checked_at'] if previous_terminal else row['checked_at']
+                )
             validate(row)
             if current:
                 if current['status'] in {'completed', 'failed', 'cancelled'} and row['status'] in {'pending', 'running'}:

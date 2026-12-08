@@ -15,7 +15,7 @@ from koi.adapters.paths import koi_root
 from koi.adapters.repository import load_project
 
 CREATOR = Path(__file__).resolve().parents[2] / "agents/skills/koi-create-project-skill/SKILL.md"
-BUILTIN_COMMANDS = {"add-skill", "koi-arbor-autoresearch", "grill-me", "prose", "compress", "question", "run", "make-report"}
+BUILTIN_COMMANDS = {"add-skill", "koi-arbor-autoresearch", "grill-me", "prose", "compress", "question", "run", "make-report", "run-monitor", "run_monitor"}
 POLICY = """Для создания, установки, изменения или подключения скилла по просьбе
 человека (в том числе /add-skill) прочитай skill_creator_path. Уточни УРОВЕНЬ
 работы: карточка, метод/канбан или дерево. Это НЕ привязка к конкретному объекту.
@@ -26,7 +26,7 @@ POLICY = """Для создания, установки, изменения ил
 если уровень явно выбран. При прежнем ошибочном вопросе агента исправь его;
 старый ответ агента не считается выбором человека. Файлы сохраняй в
 project_skills_root; привязки меняй через project_skill_command из engine_root.
-В applicable_project_skills перечислены ДОСТУПНЫЕ скиллы этого уровня. Выбирай
+В applicable_project_skills перечислены ДОСТУПНЫЕ скиллы этого уровня, включая встроенные (source=application). Встроенный run-monitor доступен из карточек всех проектов и не требует проектной привязки. Выбирай
 по задаче или явной /команде, прочитай выбранный SKILL.md. Само открытие карточки
 не запускает скиллы. Соблюдай skill_execution_scope: card — только задача
 текущей карточки, без создания карточек и изменения соседних; method — только
@@ -71,6 +71,13 @@ def _metadata(path: Path, name: str) -> dict:
     if not isinstance(display_name, str) or not display_name.strip():
         display_name = name
     return {"name": name, "display_name": display_name, "description": meta["description"], "path": str(path)}
+
+
+def _application_skills(level):
+    if level != 'card':
+        return []
+    skill = _metadata(CREATOR.parents[1] / 'run-monitor/SKILL.md', 'run-monitor')
+    return [{**skill, 'display_name': 'Исследование с мониторингом', 'source': 'application'}]
 
 
 def _bindings(root: Path) -> list[dict]:
@@ -150,7 +157,8 @@ def context(project_id: str, *, method_id=None, card_id=None, board_id=None, que
         level = "card" if card_id else "method" if method_id else "tree"
         result["skill_execution_scope"] = {"level": level, "project_id": project_id,
                                           "method_id": method_id, "board_id": board_id, "card_id": card_id}
-        seen = set()
+        result["applicable_project_skills"] = _application_skills(level)
+        seen = {s["name"] for s in result["applicable_project_skills"]}
         for entry in _bindings(root):
             if entry.get("legacy"):
                 applies = entry["scope"] == "tree" or (entry["scope"] == "method" and entry["target_id"] == method_id) or (entry["scope"] == "report" and entry["target_id"] == card_id)
@@ -166,6 +174,8 @@ def context(project_id: str, *, method_id=None, card_id=None, board_id=None, que
     except (OSError, ValueError, KeyError) as exc:
         result["skill_errors"].append(str(exc))
     command_name = question.strip().split(maxsplit=1)[0].removeprefix("/") if question.strip().startswith("/") else None
+    if command_name == "run_monitor":
+        command_name = "run-monitor"
     result["selected_project_skill"] = next((s for s in result["applicable_project_skills"] if s["name"] == command_name), None)
     return result
 
@@ -176,7 +186,9 @@ def menu(project_id: str, level: str) -> dict:
     result = {"items": [], "errors": []}
     try:
         root = _root(project_id)
-        seen = set()
+        application = _application_skills(level)
+        result["items"] = [{"command": s["name"], "name": s["display_name"], "description": s["description"]} for s in application]
+        seen = {s["name"] for s in application}
         for entry in _bindings(root):
             if entry.get("legacy") or entry["scope"] != level or entry["skill"] in seen:
                 continue

@@ -54,7 +54,7 @@
 .onboarding-interview__node.is-pending { outline: 2px solid #8561d8; outline-offset: 4px; }
 .onboarding-interview__empty { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 9px; width: 300px; color: #8d8798; text-align: center; font-size: 13px; }
 .onboarding-interview__empty[hidden] { display: none; }
-.onboarding-interview__empty .method-activity-svg { width: 176px; height: 88px; overflow: visible; }
+.onboarding-interview__empty .onboard-route { width: 112px; }
 .onboarding-interview__back { min-height: 36px; padding: 6px 0; border: 0; background: transparent; color: #526477; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 @media (max-width: 800px) {
   .onboarding-interview.desktop-onboarding__shell { height: min(96vh, 920px); min-height: 0; }
@@ -135,7 +135,7 @@
 .onboarding-interview__brief-panel .onboarding-interview__brief { padding: 0; }
 .onboarding-interview [hidden] { display: none !important; }
 
-.onboarding-interview__activity .method-activity-svg { width: 132px; height: 66px; overflow: visible; }
+.onboarding-interview__activity .onboard-route { width: 66px; }
 .onboarding-interview__typing .onboarding-interview__bubble { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 @media (prefers-reduced-motion: reduce) {
   .onboarding-interview__activity .method-activity-svg * { animation: none !important; }

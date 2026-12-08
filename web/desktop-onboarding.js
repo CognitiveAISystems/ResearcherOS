@@ -1,4 +1,4 @@
-import { activitySvg, renderExistingTree, runOnboardingInterview } from './onboarding-interview.js';
+import { renderExistingTree, runOnboardingInterview } from './onboarding-interview.js';
 
 const desktop = window.researchOSDesktop;
 
@@ -52,7 +52,13 @@ async function openOnboarding({ newTree = false } = {}) {
     if (state.step !== 'existing') {
       const activity = element('div', 'desktop-onboarding__activity');
       activity.setAttribute('aria-hidden', 'true');
-      activity.innerHTML = activitySvg();
+      const wave = element('iframe', 'desktop-onboarding__wave');
+      wave.src = new URL('./icons/onboarding-circle.svg', import.meta.url).href;
+      wave.title = 'Дыхание по кругу';
+      wave.setAttribute('sandbox', 'allow-scripts');
+      wave.tabIndex = -1;
+      wave.inert = true;
+      activity.append(wave);
       main.append(activity);
     }
 
@@ -316,13 +322,14 @@ export async function openNewProjectWizard() {
   return true;
 }
 
-export async function openLocalTreeInterview({ title, description, tag, programId, programTitle, onBack }) {
+export async function openLocalTreeInterview({ title, description, tag, programId, programTitle, onBack, onCreated }) {
   const overlay = document.createElement('div');
   overlay.className = 'desktop-onboarding';
   document.body.append(overlay);
   await runOnboardingInterview({
     overlay,
     localProject: { title, description, tag },
+    onCreated,
     program: programId ? { id: programId } : (programTitle ? { title: programTitle } : null),
     onBack: () => { overlay.remove(); onBack(); },
   });

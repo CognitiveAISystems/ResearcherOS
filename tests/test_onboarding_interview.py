@@ -305,7 +305,7 @@ def test_api_passes_claude_to_interview(repo, tmp_path, monkeypatch):
     with TestClient(app) as client:
         start(client, repo, tmp_path / 'research')
         answer(client, repo, 'Описание и выбранный метод', cli_agent='claude')
-    assert calls == [{'cli_agent': 'claude'}]
+    assert calls == [{'cli_agent': 'claude', 'observe_timeout': True, 'resume_session': None}]
 
 
 def test_selected_model_reaches_opencode(tmp_path, monkeypatch):
@@ -332,6 +332,7 @@ def test_api_provider_error_preserves_draft_and_can_retry_with_model(repo, tmp_p
         failed = client.post('/desktop/onboarding/interview/reply', json={'repo_path': str(repo), 'answer': 'Описание', 'cli_agent': 'opencode'})
         assert failed.status_code == 400
         assert 'Model unavailable' in failed.json()['detail']
+        assert len(calls) == 1
         resumed = start(client, repo, tmp_path / 'research')
         assert resumed['messages'] == before['messages']
         result = answer(client, repo, 'Описание', cli_agent='opencode', cli_model='opencode/big-pickle')
@@ -356,7 +357,68 @@ def test_api_passes_selected_agent_to_interview(repo, tmp_path, monkeypatch):
     with TestClient(app) as client:
         start(client, repo, tmp_path / 'research')
         answer(client, repo, 'Описание и выбранный метод', cli_agent='codex')
-    assert calls == [{'cli_agent': 'codex'}]
+    assert calls == [{'cli_agent': 'codex', 'observe_timeout': True, 'resume_session': None}]
+
+
+@pytest.mark.parametrize('session', ['018906af-05cb-7000-8000-000000000001', None])
+def test_tree_timeout_automatically_requests_draft(repo, tmp_path, monkeypatch, session):
+    from koi.adapters import agent_backends
+
+    calls = []
+    description = 'Сквозные металлизированные отверстия в кремнии'
+    monkeypatch.setattr(agent_backends, '_codex_bin', lambda: 'codex')
+
+    def run(command, prompt, *, timeout, on_event, **_kwargs):
+        calls.append((command, prompt))
+        assert timeout == 120
+        assert command[command.index('-m') + 1] == 'test-model'
+        assert command[command.index('-s') + 1] == 'read-only'
+        assert '--ephemeral' not in command
+        if len(calls) == 1:
+            if session:
+                on_event({'type': 'thread.started', 'thread_id': session})
+            raise subprocess.TimeoutExpired(command, timeout)
+        Path(command[command.index('-o') + 1]).write_text(json.dumps(reply(method=False)), encoding='utf-8')
+        return 0
+
+    monkeypatch.setattr(agent_backends, 'run_json', run)
+    with TestClient(app) as client:
+        start(client, repo, tmp_path / 'research')
+        state = answer(client, repo, description, cli_agent='codex', cli_model='test-model')
+        assert start(client, repo, tmp_path / 'research') == state
+
+    assert len(calls) == 2
+    assert description in calls[0][1]
+    second_command, followup = calls[1]
+    assert 'Верни сейчас черновик дерева по тому, что уже успел узнать.' in followup
+    if session:
+        assert second_command[-3:] == ['resume', session, '-']
+        assert description not in followup
+    else:
+        assert 'resume' not in second_command
+        assert description in followup
+    assert [entry['text'] for entry in state['messages'] if entry['role'] == 'user'] == [description]
+    assert len(state['nodes']) == 1
+    assert not state['complete']
+
+
+def test_repeated_tree_timeout_preserves_draft(repo, tmp_path, monkeypatch):
+    calls = []
+
+    def run(prompt, **kwargs):
+        calls.append(prompt)
+        raise subprocess.TimeoutExpired([], kwargs['timeout'])
+
+    monkeypatch.setattr(interview, 'run_agent', run)
+    with TestClient(app) as client:
+        original = start(client, repo, tmp_path / 'research')
+        response = client.post('/desktop/onboarding/interview/reply', json={
+            'repo_path': str(repo), 'answer': 'Описание', 'cli_agent': 'codex',
+        })
+        assert response.status_code == 400
+        assert 'не успел ответить за 120 секунд' in response.json()['detail']
+        assert start(client, repo, tmp_path / 'research') == original
+    assert len(calls) == 2
 
 
 def test_ready_tree_can_be_corrected_through_chat(repo, tmp_path, monkeypatch):

@@ -91,14 +91,26 @@ async function refreshLiteratureAgent() {
   document.getElementById("literature-agent-stop")?.classList.toggle("hidden", !active);
   const message = document.getElementById("literature-agent-message");
   const permissionRoot = document.getElementById("literature-agent-permission");
-  if (permissionRoot) permissionRoot.replaceChildren();
+  if (permissionRoot) {
+    permissionRoot.replaceChildren();
+    permissionRoot.className = "";
+  }
   const permission = data.live?.permission;
   if (active && message) message.textContent = permission ? permission.title : "Готовим обзор литературы…";
   if (permission && permissionRoot) {
-    for (const option of permission.options || []) {
+    permissionRoot.className = "permission-inline";
+    const actions = document.createElement("div");
+    actions.className = "permission-card__actions";
+    (permission.options || []).forEach((option, index) => {
+      if (index > 0) {
+        const sep = document.createElement("span");
+        sep.className = "permission-card__sep";
+        sep.setAttribute("aria-hidden", "true");
+        actions.append(sep);
+      }
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "btn btn-small";
+      button.className = "permission-card__action";
       button.textContent = option.name;
       button.addEventListener("click", async () => {
         try {
@@ -106,8 +118,9 @@ async function refreshLiteratureAgent() {
           await refreshLiteratureAgent();
         } catch (err) { setLiteratureStatus(err.message, true); }
       });
-      permissionRoot.append(button);
-    }
+      actions.append(button);
+    });
+    permissionRoot.append(actions);
   }
   if (!active) {
     const last = items.at(-1);

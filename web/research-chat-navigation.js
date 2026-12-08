@@ -1,4 +1,4 @@
-import { conversationDisplayTitle } from './chat-conversations.js';
+import { conversationDisplayTitle, renderMessageCard } from './chat-conversations.js';
 
 const navIcon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${{
   plus: '<path d="M12 3v18M3 12h18"/>',
@@ -11,7 +11,7 @@ const navIcon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${{
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>'
 }[name]}</svg>`;
 
-/* Programs group trees; Quick navigation opens one tree's conversations directly. */
+/* Program folders collect chats across their research trees. */
 export class ResearchChatNavigation {
   constructor({ sidebar, rail, groups, activeTree, chooseTree, openList, collapse, leaveContext }) {
     Object.assign(this, { sidebar, rail, groups, activeTree, chooseTree, openList, collapse, leaveContext });
@@ -23,13 +23,12 @@ export class ResearchChatNavigation {
     this.host.className = 'research-chat-browser';
     this.host.innerHTML = `<header class="research-chat-heading"><h2></h2><button type="button" class="conversation-icon-button" data-research-collapse aria-label="Свернуть панель" title="Свернуть панель">${navIcon("left")}</button></header>
       <div class="research-chat-search-row"><label class="research-chat-search"><span class="sr-only">Поиск по чатам</span>${navIcon("search")}<input type="search" placeholder="Поиск по чатам" aria-label="Поиск по чатам"></label><button type="button" class="btn research-create" data-research-create aria-label="Новый чат" title="Новый чат">${navIcon("compose")}</button></div>
-      <p class="research-navigation-error" role="alert"></p>
       <div class="research-chat-entries"></div>`;
     this.searchInput = this.host.querySelector("input");
     sidebar.prepend(this.host);
     this.programs = document.createElement('nav');
     this.programs.className = 'research-programs';
-    this.programs.setAttribute('aria-label', this.quick ? 'Чаты по деревьям' : 'Научные программы');
+    this.programs.setAttribute('aria-label', 'Научные программы');
     rail.insertBefore(this.programs, rail.querySelector('#btn-theme'));
     const compose = document.createElement('button');
     compose.type = 'button'; compose.className = 'btn btn-primary research-global-compose';
@@ -48,9 +47,6 @@ export class ResearchChatNavigation {
     this.createButton = this.host.querySelector('[data-research-create]');
     if (this.quick) {
       this.host.querySelector('h2').tabIndex = 0;
-      this.createButton.classList.add('research-quick-compose');
-      rail.querySelector('#btn-agent-chat').after(this.createButton);
-      this.host.prepend(this.host.querySelector('.research-chat-search-row'));
       this.host.querySelector('[data-research-collapse]').innerHTML = navIcon('panel');
       const add = this.addButton = document.createElement('button');
       add.type = 'button'; add.className = 'btn research-chat-add'; add.hidden = true;
@@ -61,9 +57,23 @@ export class ResearchChatNavigation {
         try { await this.create(); } finally { add.disabled = false; }
       };
       this.host.append(add);
-      this.host.querySelector('.research-chat-search-row').remove();
+      const old = this.host.querySelector('.research-chat-search-row');
+      const form = document.createElement('form');
+      form.className = 'note-search research-folder-search';
+      this.searchInput.placeholder = 'Поиск…';
+      this.searchInput.setAttribute('aria-label', 'Поиск в выбранной папке');
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.setAttribute('aria-label', 'Найти');
+      submit.innerHTML = navIcon('search');
+      form.append(this.searchInput, submit);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        this.renderEntries();
+      });
+      old.replaceWith(form);
     }
-    this.createButton.onclick = () => void (this.quick ? this.createGlobal() : this.create());
+    this.createButton.onclick = () => void this.create();
     this.host.querySelector('[data-research-collapse]').onclick = () => {
       collapse();
       if (this.quick) rail.querySelector('#btn-agent-chat')?.focus();
@@ -78,7 +88,7 @@ export class ResearchChatNavigation {
   }
 
   async selectGroup(group) {
-    if (this.quick && this.controller.contextScope && !this.selectingTree) {
+    if (this.quick && this.controller.contextScope) {
       if (await this.leaveContext() === false) return;
     }
     if (!group || !this.allowsGroup(group)) return;
@@ -90,42 +100,15 @@ export class ResearchChatNavigation {
     this.openList();
     this.render(this.controller);
     const tree = group.trees.find(t => t.id === this.activeTree()) || group.trees[0];
-    if (!this.controller.contextScope && tree && tree.id !== this.activeTree() && !['global', 'all'].includes(group.id)) await this.chooseTree(tree.id);
+    if (!this.quick && !this.controller.contextScope && tree && tree.id !== this.activeTree() && !['global', 'all'].includes(group.id)) await this.chooseTree(tree.id);
     this.render(this.controller);
-  }
-
-  async selectTree(group, tree) {
-    if (this.quick && this.controller.contextScope && !this.selectingTree) {
-      if (await this.leaveContext() === false) return;
-    }
-    if (this.selectingTree || !this.allowsGroup(group) ||
-        this.controller.contextScope && !tree.projectIds.includes(this.controller.contextScope.project_id)) return;
-    const previous = {groupId: this.groupId, quickTreeId: this.quickTreeId};
-    this.followActive = false;
-    this.keepAllPrograms = false;
-    this.groupId = group.id;
-    this.quickTreeId = tree.id;
-    this.query = ''; this.searchInput.value = '';
-    const error = this.host.querySelector('.research-navigation-error');
-    error.textContent = '';
-    this.openList();
-    this.selectingTree = true;
-    this.render(this.controller);
-    try {
-      if (!this.controller.contextScope) await this.chooseTree(tree.id);
-    } catch {
-      Object.assign(this, previous);
-      error.textContent = 'Не удалось открыть дерево. Выберите его ещё раз.';
-    } finally {
-      this.selectingTree = false;
-      this.render(this.controller);
-    }
   }
 
   async focusConversation(row) {
     if (this.controller.contextScope) return;
     if (this.quick && row && !row.project_id) {
-      this.groupId = 'global'; this.quickTreeId = null;
+      this.groupId = this.groups().some(group => group.id === row.program_id) ? row.program_id : 'global';
+      this.quickTreeId = null;
       this.keepAllPrograms = false; this.followActive = false;
       this.render(this.controller);
       return;
@@ -143,22 +126,8 @@ export class ResearchChatNavigation {
     this.render(this.controller);
   }
 
-  async createGlobal() {
-    const button = this.createButton;
-    button.disabled = true;
-    try {
-      if (this.controller.contextScope && await this.leaveContext() === false) return;
-      this.controller.setContext(null);
-      await this.selectGroup(this.groups().find(group => group.id === 'global'));
-      await this.controller.newChat({project_id: null});
-    } finally { button.disabled = false; }
-  }
-
   create() {
     if (this.controller.contextScope) return this.controller.newChat(this.controller.contextScope);
-    if (this.quick && this.tree && !['global', 'all'].includes(this.groupId)) {
-      return this.controller.newChat({project_id: this.tree.projectIds[0], program_id: this.groupId});
-    }
     const scope = {project_id: null};
     if (!['global', 'all'].includes(this.groupId)) {
       scope.program_id = this.groupId;
@@ -172,12 +141,14 @@ export class ResearchChatNavigation {
     rows = rows.filter(row => this.controller.acceptsScope(row));
     if (this.controller.contextScope) return rows;
     const group = this.groups().find(g => g.id === this.groupId);
-    if (this.quick && this.query.trim()) return rows;
     if (this.groupId === 'all') return rows;
-    if (!group || this.groupId === 'global') return rows.filter(r => !r.project_id);
-    if (this.quick && this.tree) return rows.filter(row => this.tree.projectIds.includes(row.project_id));
-    const ids = group.trees.flatMap(t => t.projectIds);
-    return rows.filter(row => row.program_id ? row.program_id === group.id : ids.includes(row.project_id));
+    return rows.filter(row => this.rowInGroup(row, group));
+  }
+
+  rowInGroup(row, group) {
+    if (!group || group.id === 'global') return !row.project_id && !row.program_id;
+    if (row.program_id) return row.program_id === group.id;
+    return group.trees.some(tree => tree.projectIds.includes(row.project_id));
   }
 
   allowsGroup(group) {
@@ -221,7 +192,7 @@ export class ResearchChatNavigation {
     if (this.quick && !this.tree && !['global', 'all'].includes(this.groupId)) this.tree = group?.trees[0] || null;
     if (this.quick && this.tree && !scope) this.quickTreeId = this.tree.id;
     if (this.quick) {
-      create.title = scope?.card_id ? 'Новый чат карточки' : scope ? 'Новый чат метода' : this.tree && !['global', 'all'].includes(this.groupId) ? 'Новый чат дерева' : 'Новый общий чат';
+      create.title = scope?.card_id ? 'Новый чат карточки' : scope ? 'Новый чат метода' : !['global', 'all'].includes(this.groupId) ? 'Новый чат программы' : 'Новый общий чат';
       this.addButton.setAttribute('aria-label', create.title);
       create.title = 'Новый общий чат';
       create.setAttribute('aria-label', create.title);
@@ -252,7 +223,7 @@ export class ResearchChatNavigation {
       }));
       if (key) [...this.programs.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === key)?.focus({preventScroll: true});
     }
-    const heading = (this.quick && (scope && controller.contextTitle || this.tree?.title)) || group?.title || 'Чаты';
+    const heading = (scope && controller.contextTitle) || group?.title || 'Чаты';
     this.host.querySelector('h2').textContent = heading;
     this.host.querySelector('h2').title = heading;
     if (this.quick) this.paintQuickIndicators();
@@ -261,68 +232,40 @@ export class ResearchChatNavigation {
   }
 
   renderQuickRail(groups) {
-    const visibleGroups = [...groups.filter(group => group.id === 'global'), ...groups.filter(group => !['global', 'all'].includes(group.id))];
-    this.programs.replaceChildren(...visibleGroups.map(group => {
-      const section = document.createElement('section'); section.className = 'research-quick-group';
-      section.setAttribute('aria-label', group.title);
-      const heading = document.createElement('h3'); heading.textContent = group.id === 'global' ? 'General' : group.title;
-      section.append(heading);
-      const list = document.createElement('div'); list.className = 'research-quick-tree-list';
-      section.append(list);
-      for (const tree of group.id === 'global' ? [null] : group.trees) {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = 'research-quick-tree';
-        button.dataset.tooltipSide = 'right';
-        if (tree) button.dataset.treeId = tree.id;
-        button.dataset.programId = group.id;
-        button.dataset.focusKey = JSON.stringify([group.id, tree?.id]);
-        button.innerHTML = '<span class="research-quick-dot" aria-hidden="true"></span>';
-        button.title = tree?.title || group.title; button.setAttribute('aria-label', button.title);
-        button.onclick = () => void (tree ? this.selectTree(group, tree) : this.selectGroup(group));
-        list.append(button);
-      }
-      return section;
+    const folders = groups.filter(group => group.id !== 'all');
+    this.programs.replaceChildren(...folders.map(group => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'research-program program-folder';
+      button.dataset.tooltipSide = 'right';
+      button.dataset.programId = group.id;
+      button.dataset.focusKey = 'program-' + group.id;
+      button.innerHTML = group.id === 'global'
+        ? navIcon('chat')
+        : '<span class="liquid-icon liquid-icon--Folder" aria-hidden="true"></span>';
+      const label = document.createElement('span');
+      label.textContent = group.title;
+      button.append(label);
+      button.onclick = () => void this.selectGroup(group);
+      return button;
     }));
   }
 
   paintQuickIndicators() {
-    const groups = this.groups();
-    this.programs.setAttribute('aria-busy', String(Boolean(this.selectingTree)));
-    for (const button of this.programs.querySelectorAll('button')) {
-      const group = groups.find(g => g.id === button.dataset.programId);
-      const tree = group?.trees.find(t => t.id === button.dataset.treeId);
-      const rows = this.controller.rows.filter(row => tree ? tree.projectIds.includes(row.project_id) : group?.id === 'all' || !row.project_id);
+    for (const group of this.groups()) {
+      const button = [...this.programs.children].find(item => item.dataset.programId === group.id);
+      if (!button) continue;
+      const rows = this.controller.rows.filter(row => this.rowInGroup(row, group));
       const unread = rows.some(row => row.unread);
-      const selected = group?.id === this.groupId && (tree ? tree.id === this.tree?.id : true);
-      button.disabled = Boolean(this.selectingTree);
-      button.setAttribute('aria-pressed', String(selected));
+      const active = rows.some(row => row.agent_active);
+      button.setAttribute('aria-pressed', String(group.id === this.groupId));
       button.classList.toggle('has-unread', unread);
-      const label = [tree?.title || group?.title, selected ? 'Текущее' : '', unread ? 'Есть непрочитанный ответ' : ''].filter(Boolean).join(' · ');
+      button.classList.toggle('has-activity', active);
+      const label = [group.title, unread ? 'Есть непрочитанный ответ' : '', active ? 'Агент отвечает' : ''].filter(Boolean).join(' · ');
       if (button.getAttribute('aria-label') !== label) {
         button.title = label;
         button.setAttribute('aria-label', label);
       }
-    }
-    for (const list of this.programs.querySelectorAll('.research-quick-tree-list')) {
-      const listRect = list.getBoundingClientRect();
-      const markers = [...list.querySelectorAll('.research-quick-dot')];
-      const top = markers[0]?.getBoundingClientRect().top ?? listRect.top;
-      const bottom = markers.at(-1)?.getBoundingClientRect().bottom ?? listRect.bottom;
-      list.style.setProperty('--quick-gradient-width', `${listRect.width}px`);
-      list.style.setProperty('--quick-gradient-height', `${Math.max(1, bottom - top)}px`);
-      const gradientPosition = (element, x, y) => {
-        element.style.setProperty('--quick-gradient-x', `${listRect.left - x}px`);
-        element.style.setProperty('--quick-gradient-y', `${top - y}px`);
-      };
-      for (const marker of markers) {
-        const rect = marker.getBoundingClientRect();
-        gradientPosition(marker, rect.left, rect.top);
-      }
-      gradientPosition(list, listRect.left + listRect.width / 2 - 1.5, listRect.top + 22);
-      const buttons = [...list.children];
-      const current = buttons.findIndex(button => button.getAttribute('aria-pressed') === 'true');
-      list.dataset.current = String(current >= 0);
-      list.style.setProperty('--quick-current-position', `${current >= 0 && buttons.length > 1 ? 100 * current / (buttons.length - 1) : 50}%`);
     }
   }
 
@@ -362,7 +305,11 @@ export class ResearchChatNavigation {
     if (!controller || controller.dragging) return;
     const group = this.groups().find(g => g.id === this.groupId);
     if (this.addButton) this.addButton.hidden = !group || Boolean(this.query.trim());
-    const rows = this.visibleRows(controller.rows).filter(r => conversationDisplayTitle(r.title).toLocaleLowerCase().includes(this.query.toLocaleLowerCase()));
+    const terms = this.query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    const rows = this.visibleRows(controller.rows).filter(r => {
+      const text = [conversationDisplayTitle(r.title), r.last_message_preview].join(' ').toLocaleLowerCase();
+      return terms.every(term => text.includes(term));
+    });
     rows.sort((a, b) => Number(b.kind === "git_sync") - Number(a.kind === "git_sync") || (Date.parse(b.updated_at || b.created_at) || 0) - (Date.parse(a.updated_at || a.created_at) || 0));
     const entries = this.host.querySelector('.research-chat-entries');
     const signature = JSON.stringify([group, this.tree?.id, controller.contextScope, rows, controller.row?.id, this.query, new Date().toDateString()]);
@@ -378,7 +325,7 @@ export class ResearchChatNavigation {
     const searching = this.quick && this.query.trim() && !controller.contextScope;
     this.host.classList.toggle('is-searching', Boolean(searching));
     const trees = searching ? [...new Map(this.groups().filter(g => !['global', 'all'].includes(g.id)).flatMap(g => g.trees).map(t => [t.id, t])).values()] : group.trees;
-    const sections = [
+    const sections = this.quick ? [{id: group.id, title: group.title, icon: 'chat', rows}] : [
       ...(rows.some(r => !r.project_id) || this.groupId === 'global' ? [{id: 'unassigned', title: 'Общие чаты', icon: 'chat', rows: rows.filter(r => !r.project_id)}] : []),
       ...trees.filter(tree => searching || !this.quick || this.groupId === 'all' || tree.id === this.tree?.id).map(tree => ({id: tree.id, title: tree.title, icon: 'tree', tree,
         disabled: Boolean(controller.contextScope && !tree.projectIds.includes(controller.contextScope.project_id)),
@@ -464,19 +411,19 @@ export class ResearchChatNavigation {
     if (content.dataset.signature === signature) return;
     content.dataset.signature = signature;
     if (!open) { content.replaceChildren(); return; }
-    const full = state.full || Boolean(this.query);
+    const full = this.quick || state.full || Boolean(this.query);
     this.renderChats(content, full ? data.rows : data.rows.slice(0, 3));
-    if (data.rows.length > 3 && !this.query) {
+    if (!this.quick && data.rows.length > 3 && !this.query) {
       const more = document.createElement('button'); more.type = 'button'; more.className = 'research-chat-show-all';
       more.textContent = full ? 'Свернуть' : 'Показать все';
       more.setAttribute('aria-expanded', String(full));
       more.dataset.focusKey = 'chat-history-' + section.dataset.chatSection;
       more.onclick = () => {
         state.full = !state.full; this.paintSection(section);
-        const target = state.full ? content.querySelector('.research-chat-show-all') : section.querySelector('.research-chat-section-toggle') || content.querySelector('.research-chat-show-all');
+        const target = state.full ? content.querySelector('.research-chat-show-all') : section.querySelector('.research-chat-section-toggle');
         target.focus({preventScroll: true});
       };
-      content.insertBefore(more, this.quick ? content.children[3] || null : null);
+      content.append(more);
     }
   }
 
@@ -495,24 +442,18 @@ export class ResearchChatNavigation {
       meta.textContent = this.controller.status(row) || [kind, when].filter(Boolean).join(' · ');
       if (this.quick) {
         const button = entry.matches('[data-conversation]') ? entry : entry.querySelector('[data-conversation]');
-        button.querySelector(':scope > svg')?.remove();
-        const text = button.querySelector('.conversation-entry-text');
-        const titleLine = document.createElement('span'); titleLine.className = 'research-chat-title-line';
-        titleLine.append(text.querySelector('.conversation-entry-title'));
-        const time = document.createElement('time'); time.className = 'research-chat-time'; time.textContent = when;
-        if (!Number.isNaN(date.getTime())) time.dateTime = date.toISOString();
-        titleLine.append(time); text.append(titleLine);
-        const preview = row.last_message_preview ? (row.last_message_role === 'user' ? 'Вы: ' : '') + row.last_message_preview : 'Нет сообщений';
-        meta.textContent = row.agent_active ? 'Агент отвечает…' : row.pending ? 'Ожидает агента' : preview;
-        const previewLine = document.createElement('span'); previewLine.className = 'research-chat-preview-line';
-        previewLine.append(meta);
-        if (row.unread) {
-          const badge = document.createElement('span'); badge.className = 'research-chat-unread'; badge.setAttribute('aria-hidden', 'true');
-          const count = row.unread_count || 1; badge.textContent = count > 99 ? '99+' : String(count); previewLine.append(badge);
-        }
-        text.append(previewLine);
-        const label = [conversationDisplayTitle(row.title), meta.textContent, when, row.unread ? `Непрочитанных ответов: ${row.unread_count || 1}` : ''].filter(Boolean).join(' · ');
-        button.title = label; button.setAttribute('aria-label', label);
+        const title = conversationDisplayTitle(row.title);
+        const author = row.last_message_role === 'user' ? 'Вы' : row.backend || 'Агент';
+        const preview = row.last_message_preview || 'Нет сообщений';
+        renderMessageCard(button, {
+          title: title || 'Чат',
+          author: row.last_message_preview ? author : '',
+          text: row.agent_active ? 'Агент отвечает…' : row.pending ? 'Ожидает агента' : preview,
+          date: row.updated_at || row.created_at,
+          unread: row.unread,
+          decision: row.priority === 'decision',
+        });
+        if (row.project_id) button.title = `tree/${row.project_id} · ${title}`;
         return entry;
       }
       entry.querySelector('.conversation-entry-text').append(meta);
