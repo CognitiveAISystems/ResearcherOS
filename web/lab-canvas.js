@@ -15,6 +15,7 @@ export class MindmapCamera {
     this.viewport = viewport;
     this.canvas = canvas;
     this.onChange = options.onChange || (() => {});
+    this.onZoom = options.onZoom;
     this.panContext = options.panContext;
     this.onPanEnd = options.onPanEnd;
     this.x = 0;
@@ -40,7 +41,8 @@ export class MindmapCamera {
         const rect = this.viewport.getBoundingClientRect();
         const mx = e.clientX - rect.left;
         const my = e.clientY - rect.top;
-        const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+        const factor = Math.exp(-e.deltaY * unit * (e.ctrlKey ? .01 : .0015));
         this.zoomAt(mx, my, this.scale * factor);
       },
       { passive: false }
@@ -183,6 +185,7 @@ export class MindmapCamera {
     this.x = mx - wx * this.scale;
     this.y = my - wy * this.scale;
     this._apply();
+    this.onZoom?.();
   }
 
   zoomBy(factor) {

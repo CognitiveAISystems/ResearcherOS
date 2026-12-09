@@ -253,29 +253,6 @@
 
 [data-app-variant="quick"] {
   --shell-rail-width: 68px;
-  --shell-accent: #b92461;
-  --shell-accent-hover: #a31f55;
-  --shell-accent-text: #fff;
-  --shell-workspace: #f0f2f4;
-  --shell-grid: rgba(1, 25, 54, 0.055);
-  --shell-surface: #fff;
-  --shell-text: #343b46;
-  --shell-muted: #626875;
-  --shell-border: #e1e4e9;
-  --shell-shadow: rgba(1, 25, 54, 0.16);
-}
-
-[data-app-variant="quick"]:not([data-theme="light"]) {
-  --shell-accent: #eb87ad;
-  --shell-accent-hover: #f4a1c0;
-  --shell-accent-text: #24141b;
-  --shell-workspace: #15161c;
-  --shell-grid: rgba(200, 205, 255, 0.06);
-  --shell-surface: #1f2027;
-  --shell-text: #e6e6ee;
-  --shell-muted: #b0b2c0;
-  --shell-border: #34363f;
-  --shell-shadow: rgba(0, 0, 0, 0.25);
 }
 
 [data-app-variant="quick"] .unified-workspace .topbar {
@@ -390,7 +367,7 @@
   transform: none;
 }
 
-[data-app-variant="quick"] .topbar-row .workspace-dock__item:not([hidden], #btn-knowledge) ~ .workspace-dock__item:not([hidden], #btn-knowledge)::before {
+[data-app-variant="quick"] .topbar-row .workspace-dock__item:not([hidden]) ~ .workspace-dock__item:not([hidden])::before {
   content: "";
   position: absolute;
   inset-inline-start: -3.5px;
@@ -949,7 +926,6 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .lab-project-fram
   display: inline;
 }
 
-[data-app-variant="quick"] .workspace-dock #btn-knowledge,
 [data-app-variant="quick"] .conversation-rail #global-glossary-settings { display: none; }
 
 .lab-project-frame__label { display: none; }
@@ -1455,11 +1431,17 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .lab-project-fram
 .canvas-subgraph .subgraph-select { cursor: grab; touch-action: none; }
 .canvas-subgraph .subgraph-select:active { cursor: grabbing; }
 .subgraph-select[aria-pressed="true"] .card { outline: 2px dotted var(--shell-accent, var(--pink)); }
+.method-kanban-enter,
 .canvas-subgraph .subgraph-enter {
   position: absolute; top: 29px; right: 8px; display: grid; place-items: center;
   width: 32px; height: 32px; border: 0; border-radius: 6px; cursor: pointer;
   color: var(--shell-accent, var(--pink)); background: var(--surface-muted-btn);
 }
+.method-kanban-enter {
+  top: 8px; right: calc(50% - var(--method-card-width) / 2 + 8px); z-index: 2;
+}
+.node-wrap:not(.is-group-selected) > .method-kanban-enter { display: none; }
+.mindmap .has-kanban-wrap.is-group-selected > .map-node { padding-inline-end: 48px; }
 .canvas-subgraph .node-title { display: block; margin-right: 30px; overflow-wrap: anywhere; }
 .canvas-subgraph b { display: block; font-size: 15px; margin-bottom: 4px; }
 .canvas-subgraph .card {

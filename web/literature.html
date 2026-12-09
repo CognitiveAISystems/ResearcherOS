@@ -8,9 +8,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261101-report-answer1" />
+  <link rel="stylesheet" href="research-tools.css" />
   <script>
     (function () {
-      var t = localStorage.getItem("koi-literature-theme");
+      var embedded = window.parent !== window && new URLSearchParams(location.search).has("embedded");
+      document.documentElement.classList.toggle("embedded-literature", embedded);
+      var t = embedded ? parent.document.documentElement.dataset.theme : localStorage.getItem("koi-literature-theme");
+      if (embedded && !t) t = "dark";
       document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
     })();
   </script>
@@ -69,7 +73,7 @@
         <div class="rw-library-body" id="rw-library-body">
           <div class="rw-library-papers">
             <div class="rw-zotero-loading" role="status">
-              <span class="rw-zotero-loading-animation" aria-hidden="true"></span>
+              <img class="rw-zotero-loading-animation" src="icons/onboarding-circle.svg" alt="" />
               <span>Загружаем статьи из Zotero…</span>
             </div>
         <div id="rw-library-empty" class="rw-library-empty">
@@ -126,18 +130,7 @@
             </div>
           </section>
           <div id="rw-search-loader" class="koi-loader rw-loader rw-loader--compact hidden" aria-live="polite" aria-busy="false">
-            <div class="koi-loader__viz" aria-hidden="true">
-              <div class="koi-loader__ring"></div>
-              <div class="koi-loader__ring koi-loader__ring--delay"></div>
-              <span class="koi-loader__dot koi-loader__dot--a"></span>
-              <span class="koi-loader__dot koi-loader__dot--b"></span>
-              <span class="koi-loader__dot koi-loader__dot--c"></span>
-              <div class="koi-loader__center">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                  <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h5v2H8v-2z"/>
-                </svg>
-              </div>
-            </div>
+            <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
             <p id="rw-search-loader-step" class="koi-loader__step">Подготовка…</p>
             <p class="koi-loader__hint" aria-hidden="true"></p>
           </div>
@@ -150,18 +143,7 @@
         <div class="rw-clusters-block hidden" id="rw-clusters-block">
         <div id="rw-generation-stage" class="rw-generation-stage hidden" aria-live="polite">
           <div id="rw-loader" class="koi-loader rw-loader" aria-busy="true">
-            <div class="koi-loader__viz" aria-hidden="true">
-              <div class="koi-loader__ring"></div>
-              <div class="koi-loader__ring koi-loader__ring--delay"></div>
-              <span class="koi-loader__dot koi-loader__dot--a"></span>
-              <span class="koi-loader__dot koi-loader__dot--b"></span>
-              <span class="koi-loader__dot koi-loader__dot--c"></span>
-              <div class="koi-loader__center">
-                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                  <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h5v2H8v-2z"/>
-                </svg>
-              </div>
-            </div>
+            <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
             <p id="rw-loader-step" class="koi-loader__step">Исследуем литературу…</p>
             <p class="koi-loader__hint" aria-hidden="true"></p>
           </div>
@@ -213,18 +195,7 @@
                   <div id="rw-related-queue-panel" class="rw-related-queue-panel hidden">
                     <div class="rw-related-queue-panel__row">
                       <div class="koi-loader koi-loader--compact koi-loader--warm" aria-hidden="true">
-                        <div class="koi-loader__viz">
-                          <div class="koi-loader__ring"></div>
-                          <div class="koi-loader__ring koi-loader__ring--delay"></div>
-                          <span class="koi-loader__dot koi-loader__dot--a"></span>
-                          <span class="koi-loader__dot koi-loader__dot--b"></span>
-                          <span class="koi-loader__dot koi-loader__dot--c"></span>
-                          <div class="koi-loader__center">
-                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                              <path fill="currentColor" d="M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10zm0-2a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l4.75 2.85.75-1.23-4-2.35V7z"/>
-                            </svg>
-                          </div>
-                        </div>
+                        <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
                       </div>
                       <div>
                         <p class="rw-related-queue-panel__title">Ждём агента</p>
@@ -235,18 +206,7 @@
                   <div id="rw-related-agent-panel" class="rw-related-agent-panel hidden" aria-live="polite">
                     <div class="rw-related-agent-panel__row">
                       <div class="koi-loader koi-loader--compact" aria-hidden="true">
-                        <div class="koi-loader__viz">
-                          <div class="koi-loader__ring"></div>
-                          <div class="koi-loader__ring koi-loader__ring--delay"></div>
-                          <span class="koi-loader__dot koi-loader__dot--a"></span>
-                          <span class="koi-loader__dot koi-loader__dot--b"></span>
-                          <span class="koi-loader__dot koi-loader__dot--c"></span>
-                          <div class="koi-loader__center">
-                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                              <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/>
-                            </svg>
-                          </div>
-                        </div>
+                        <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
                       </div>
                       <div>
                         <p class="rw-related-agent-panel__title">Агент работает</p>
@@ -263,18 +223,7 @@
                 </div>
                 <p id="related-works-status" class="rw-pane-meta rw-related-status hidden"></p>
                 <div id="rw-related-loader" class="koi-loader rw-loader rw-loader--compact hidden" aria-live="polite">
-                  <div class="koi-loader__viz" aria-hidden="true">
-                    <div class="koi-loader__ring"></div>
-                    <div class="koi-loader__ring koi-loader__ring--delay"></div>
-                    <span class="koi-loader__dot koi-loader__dot--a"></span>
-                    <span class="koi-loader__dot koi-loader__dot--b"></span>
-                    <span class="koi-loader__dot koi-loader__dot--c"></span>
-                    <div class="koi-loader__center">
-                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/>
-                      </svg>
-                    </div>
-                  </div>
+                  <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
                   <p id="rw-related-loader-step" class="koi-loader__step">Генерация Related Work…</p>
                   <p class="koi-loader__hint" aria-hidden="true"></p>
                 </div>

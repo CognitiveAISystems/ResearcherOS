@@ -59,19 +59,8 @@ export const KOI_LOADER_POOLS = {
 
 const hintTimers = new WeakMap();
 
-const LOADER_VIZ_HTML = `
-  <div class="koi-loader__viz" aria-hidden="true">
-    <div class="koi-loader__ring"></div>
-    <div class="koi-loader__ring koi-loader__ring--delay"></div>
-    <span class="koi-loader__dot koi-loader__dot--a"></span>
-    <span class="koi-loader__dot koi-loader__dot--b"></span>
-    <span class="koi-loader__dot koi-loader__dot--c"></span>
-    <div class="koi-loader__center">
-      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-        <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h5v2H8v-2z"/>
-      </svg>
-    </div>
-  </div>`;
+const circleUrl = new URL("./icons/onboarding-circle.svg", import.meta.url);
+const LOADER_VIZ_HTML = `<img class="koi-loader__viz" src="${circleUrl.href}" alt="" />`;
 
 function resolveRoot(rootOrId) {
   if (!rootOrId) return null;

@@ -12,6 +12,10 @@ function mountVariantSettings() {
         <h2 id="app-variant-title">Настройки</h2>
         <button type="button" class="modal-close" data-cancel aria-label="Закрыть настройки">×</button>
         <div class="settings-content">
+        <section aria-labelledby="settings-workspace-title">
+          <h3 id="settings-workspace-title">Рабочее пространство</h3>
+          <button type="button" id="btn-widgets" class="btn" aria-haspopup="dialog" aria-controls="widgets-dialog">Настроить виджеты</button>
+        </section>
         <section class="settings-trees" aria-labelledby="settings-trees-title">
           <h3 id="settings-trees-title">Управление деревьями</h3>
           <div class="view-control view-control__segmented settings-archive-switch" aria-label="Показать деревья">

@@ -8,6 +8,7 @@ export function openProjectCanvas(projectId, title) {
   dialog.innerHTML = `
     <header class="project-canvas__toolbar">
       <h2 id="project-canvas-title"></h2>
+      <img class="project-canvas__loader" src="./icons/onboarding-circle.svg" alt="" />
       <span role="status">Загрузка холста…</span>
       <button type="button" class="btn btn-primary" data-save disabled>Сохранить</button>
       <button type="button" class="btn" data-close>Закрыть</button>
@@ -16,6 +17,7 @@ export function openProjectCanvas(projectId, title) {
   `;
   dialog.querySelector("h2").textContent = `Холст · ${title}`;
   const status = dialog.querySelector('[role="status"]');
+  const loader = dialog.querySelector(".project-canvas__loader");
   const save = dialog.querySelector("[data-save]");
   const close = dialog.querySelector("[data-close]");
   const frame = dialog.querySelector("iframe");
@@ -56,10 +58,12 @@ export function openProjectCanvas(projectId, title) {
         }, "*");
       } catch (error) {
         clearTimeout(timeout);
+        loader.hidden = true;
         status.textContent = `Не удалось открыть холст. ${error.message}`;
       }
     } else if (message?.type === "canvas-ready" && revision !== undefined) {
       clearTimeout(timeout);
+      loader.hidden = true;
       save.disabled = false;
       status.textContent = "";
     } else if (message?.type === "canvas-dirty") {
@@ -80,6 +84,7 @@ export function openProjectCanvas(projectId, title) {
       }
     } else if (message?.type === "canvas-error") {
       clearTimeout(timeout);
+      loader.hidden = true;
       status.textContent = "Не удалось загрузить редактор Excalidraw";
     }
   };
@@ -112,6 +117,8 @@ export function openProjectCanvas(projectId, title) {
   timeout = setTimeout(() => {
     status.textContent = "Редактор загружается дольше обычного";
   }, 12000);
-  document.body.append(dialog);
-  dialog.showModal();
+  const workspace = document.querySelector("#workspace.unified-navigation");
+  (workspace || document.body).append(dialog);
+  if (workspace) dialog.show();
+  else dialog.showModal();
 }

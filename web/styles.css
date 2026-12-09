@@ -4560,6 +4560,11 @@ body.hub-readonly .project-list__pull {
   box-shadow: 0 0 10px #fff;
 }
 
+/* Raise the wrapper on hover so its controls stay above the card. */
+.has-kanban-wrap.is-group-selected > .map-node:hover {
+  z-index: auto;
+}
+
 .map-node:hover {
   z-index: 20;
 }
@@ -18422,7 +18427,7 @@ button.kb-doc {
 .rw-history-item-title { white-space: normal; overflow-wrap: anywhere; }
 .rw-history-state { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; font-weight: 500; }
 .rw-history-indicator { display: inline-flex; align-items: center; justify-content: center; width: 1rem; height: 1rem; flex-shrink: 0; }
-.is-running .rw-history-indicator { box-sizing: border-box; border: 2px solid var(--border); border-block-start-color: var(--purple); border-inline-end-color: var(--purple); border-radius: 50%; }
+.is-running .rw-history-indicator { background: url("./icons/onboarding-circle.svg") center / cover no-repeat; }
 .rw-history-open { position: absolute; inset-inline-end: 1rem; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-muted-btn); }
 .rw-history-open svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .rw-history-cancel { min-width: 2.75rem; min-height: 2.75rem; }
@@ -18430,10 +18435,9 @@ button.kb-doc {
   .rw-history-item.is-ready:hover { background: color-mix(in srgb, var(--cyan) 5%, var(--bg-elevated)); border-color: var(--cyan); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .is-running .rw-history-indicator { animation: rw-research-spin 1.2s linear infinite; }
   .rw-history-item.is-ready:active { transform: scale(0.996); }
 }
-@keyframes rw-research-spin { to { transform: rotate(360deg); } }
+
 
 /* Keep the question, agent and send action in one compact composer. */
 .rw-search-form { max-width: 56rem; container-type: inline-size; }
@@ -19012,3 +19016,29 @@ button.kb-doc {
 }
 
 .git-request button:disabled { opacity: .5; cursor: not-allowed; }
+
+:root {
+  --shell-accent: #b92461;
+  --shell-accent-hover: #a31f55;
+  --shell-accent-text: #fff;
+  --shell-workspace: #f0f2f4;
+  --shell-grid: rgba(1, 25, 54, 0.055);
+  --shell-surface: #fff;
+  --shell-text: #343b46;
+  --shell-muted: #626875;
+  --shell-border: #e1e4e9;
+  --shell-shadow: rgba(1, 25, 54, 0.16);
+}
+
+:root:not([data-theme="light"]) {
+  --shell-accent: #eb87ad;
+  --shell-accent-hover: #f4a1c0;
+  --shell-accent-text: #24141b;
+  --shell-workspace: #15161c;
+  --shell-grid: rgba(200, 205, 255, 0.06);
+  --shell-surface: #1f2027;
+  --shell-text: #e6e6ee;
+  --shell-muted: #b0b2c0;
+  --shell-border: #34363f;
+  --shell-shadow: rgba(0, 0, 0, 0.25);
+}

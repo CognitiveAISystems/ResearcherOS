@@ -1,4 +1,3 @@
-import { activitySvg } from "./onboarding-interview.js";
 import { KoiApi } from "./api.js?v=20261101-background4";
 import {
   showKoiLoader,
@@ -505,6 +504,15 @@ function setTheme(theme) {
 }
 
 function initTheme() {
+  if (document.documentElement.classList.contains("embedded-literature")) {
+    const shell = window.parent.document.documentElement;
+    const sync = () => { document.documentElement.dataset.theme = shell.dataset.theme || "dark"; };
+    sync();
+    new MutationObserver(sync).observe(shell, { attributes: true, attributeFilter: ["data-theme"] });
+    document.getElementById("btn-theme").hidden = true;
+    document.querySelector(".rw-library-header-tools").append(document.getElementById("btn-rw-settings"));
+    return;
+  }
   const stored = localStorage.getItem(THEME_STORAGE_KEY);
   const theme = stored === "dark" ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", theme);
@@ -3043,8 +3051,6 @@ async function saveProjectZoteroLink(projectId = selectedProjectId()) {
 let zoteroLoadingCount = 0;
 
 function startZoteroLibraryLoading() {
-  const animation = document.querySelector(".rw-zotero-loading-animation");
-  if (animation && !animation.firstElementChild) animation.innerHTML = activitySvg();
   zoteroLoadingCount += 1;
   const column = document.getElementById("rw-library-column");
   column?.classList.add("is-zotero-loading");

@@ -1,0 +1,126 @@
+/* Shared controls and surfaces for the three research tools. */
+:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) {
+  --bg: var(--shell-workspace);
+  --bg-elevated: var(--shell-surface);
+  --text: var(--shell-text);
+  --muted: var(--shell-muted);
+  --border: var(--shell-border);
+  --surface-modal: var(--shell-surface);
+  --surface-card: var(--shell-surface);
+  --surface-input: var(--shell-surface);
+  --surface-muted-btn: var(--shell-workspace);
+  --surface-muted-btn-hover: var(--surface-selected);
+  --surface-selected: color-mix(in srgb, var(--shell-accent) 12%, var(--shell-surface));
+  --btn-fill: var(--shell-surface);
+  --btn-fill-hover: var(--shell-workspace);
+  --btn-border: var(--shell-border);
+  --btn-primary-text: var(--shell-accent-text);
+  --purple: var(--shell-accent);
+  --pink: var(--shell-accent);
+  --link: var(--shell-accent);
+  --grad-hero: linear-gradient(var(--shell-accent), var(--shell-accent));
+  --quick-compose-gradient: var(--grad-hero);
+  --glow-purple: none;
+  color: var(--text);
+}
+
+body.rw-body { background: var(--shell-workspace); }
+
+body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
+:is(#paper-modal, #knowledge-modal) :is(.modal-panel, .paper-versions, .knowledge-body) {
+  background: var(--shell-surface);
+  color: var(--text);
+  border-color: var(--border);
+  border-radius: 12px;
+}
+
+:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(.btn, .paper-version-action, .card-report-mode-btn, .card-live-card-tab) {
+  border-radius: 8px;
+}
+
+:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit) {
+  background: var(--shell-accent);
+  color: var(--shell-accent-text);
+  border-color: var(--shell-accent);
+  box-shadow: none;
+}
+:is(.rw-body, #paper-modal, #widgets-dialog, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit):hover:not(:disabled) {
+  background: var(--shell-accent-hover);
+}
+
+:is(.rw-body, #paper-modal, #knowledge-modal) :is([role="tab"][aria-selected="true"], .rw-library-item.is-selected, .rw-project-rail-item.is-active, .rw-zotero-folder-row.is-active) {
+  background: var(--surface-selected);
+  color: var(--shell-accent);
+  border-color: var(--shell-accent);
+  box-shadow: none;
+}
+
+:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 2px;
+}
+
+/* The header and navigation rail frame each project tool. */
+.unified-navigation > :is(#paper-modal, #knowledge-modal, #literature-workspace, .project-canvas) {
+  position: absolute;
+  inset: 0 0 0 var(--shell-rail-width);
+  width: calc(100% - var(--shell-rail-width));
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  background: var(--shell-surface);
+  z-index: 20;
+}
+.unified-navigation > :is(#paper-modal, #knowledge-modal) > .modal-backdrop { display: none; }
+.unified-navigation > :is(#paper-modal, #knowledge-modal) > .modal-panel {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.embedded-literature body.rw-body .rw-page { padding: 0; }
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) {
+  grid-template-columns: clamp(17rem, 27vw, 29rem) minmax(0, 1fr);
+  min-height: 100dvh;
+  gap: 0;
+  background-color: var(--shell-workspace);
+  background-image: linear-gradient(var(--shell-grid) 1px, transparent 1px), linear-gradient(90deg, var(--shell-grid) 1px, transparent 1px);
+  background-size: 29px 29px;
+}
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) #rw-project-column { display: none; }
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-library-column {
+  grid-area: 1 / 1;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  border-width: 0 1px 0 0;
+}
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-search-column {
+  grid-area: 1 / 2;
+  height: 100dvh;
+  max-height: none;
+  box-sizing: border-box;
+  padding: 1rem clamp(1rem, 5vw, 7rem);
+}
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-browser { margin-block: auto; }
+.embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-search-stage { display: none; }
+.embedded-literature .rw-search-bar { border-radius: 999px; background: var(--shell-surface); }
+.embedded-literature #literature-search-button { border-radius: 50%; }
+@media (max-width: 640px) {
+  .embedded-literature #rw-workspace:not(.is-split):not(.is-history) { display: flex; flex-direction: column; }
+  .embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-search-column { order: -1; height: auto; padding: 1rem; }
+  .embedded-literature #rw-workspace:not(.is-split):not(.is-history) .rw-library-column { height: auto; min-height: 55dvh; }
+}
+
+.project-canvas__toolbar {
+  background: var(--shell-surface);
+  border-bottom: 1px solid var(--shell-border);
+}
+.project-canvas__loader { width: 3rem; height: 2rem; object-fit: contain; }

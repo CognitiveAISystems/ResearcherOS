@@ -28,6 +28,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261111-permission-card" />
+  <link rel="stylesheet" href="research-tools.css" />
   <link rel="stylesheet" href="app-shell.css" />
   <link rel="stylesheet" href="desktop-onboarding.css" />
   <link rel="stylesheet" href="onboarding-interview.css" />
@@ -166,10 +167,6 @@
           <p id="canvas-hint" class="sr-only" aria-live="polite"></p>
         </div>
         <nav class="workspace-dock" aria-label="Панель инструментов">
-          <button type="button" id="btn-knowledge" class="workspace-dock__item" title="База знаний проекта" aria-label="База знаний проекта">
-            <span class="liquid-icon liquid-icon--Book" aria-hidden="true"></span>
-            <span class="workspace-dock__label">Knowledge</span>
-          </button>
           <a href="literature.html" id="btn-related-work" class="workspace-dock__item" title="Related work — литература и обзор статей" aria-label="Related work — литература и обзор статей">
             <span class="liquid-icon liquid-icon--Copy" aria-hidden="true"></span>
             <span class="workspace-dock__label">RelatedWork</span>
@@ -178,9 +175,9 @@
             <span class="liquid-icon liquid-icon--Edit" aria-hidden="true"></span>
             <span class="workspace-dock__label">PaperDraft</span>
           </button>
-          <button type="button" id="btn-widgets" class="workspace-dock__item" title="Настроить виджеты" aria-label="Настроить виджеты" aria-haspopup="dialog" aria-controls="widgets-dialog">
-            <span class="liquid-icon liquid-icon--Star" aria-hidden="true"></span>
-            <span class="workspace-dock__label">Виджеты</span>
+          <button type="button" id="btn-knowledge" class="workspace-dock__item" title="База знаний проекта" aria-label="База знаний проекта">
+            <span class="liquid-icon liquid-icon--Book" aria-hidden="true"></span>
+            <span class="workspace-dock__label">Knowledge</span>
           </button>
           <button type="button" id="btn-project-canvas" class="workspace-dock__item" title="Холст дерева" aria-label="Холст дерева" aria-haspopup="dialog" disabled>
             <span class="liquid-icon liquid-icon--Graph" aria-hidden="true"></span>
@@ -700,18 +697,7 @@
       </div>
       <div class="paper-viewer">
         <div id="paper-loader" class="koi-loader rw-loader paper-loader hidden" aria-live="polite" aria-busy="false">
-          <div class="koi-loader__viz" aria-hidden="true">
-            <div class="koi-loader__ring"></div>
-            <div class="koi-loader__ring koi-loader__ring--delay"></div>
-            <span class="koi-loader__dot koi-loader__dot--a"></span>
-            <span class="koi-loader__dot koi-loader__dot--b"></span>
-            <span class="koi-loader__dot koi-loader__dot--c"></span>
-            <div class="koi-loader__center">
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2.5L18.5 10H13V4.5zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/>
-              </svg>
-            </div>
-          </div>
+          <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
           <p id="paper-loader-step" class="koi-loader__step">Генерация статьи…</p>
           <p class="koi-loader__hint" aria-hidden="true"></p>
         </div>

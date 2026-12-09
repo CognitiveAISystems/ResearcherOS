@@ -1120,22 +1120,35 @@ function refreshMapKanbansForProject(_projectId, _nodeId = null) {
 function appendKanbanBelow(wrap, node, project = state.project) {
   const board = getBoardForNode(project, node);
   if (!board) return;
+  const enter = document.createElement("button");
+  enter.type = "button";
+  enter.className = "method-kanban-enter";
+  enter.title = "Войти в канбан";
+  enter.setAttribute("aria-label", enter.title);
+  enter.innerHTML = '<span class="liquid-icon liquid-icon--EnterSubgraph" aria-hidden="true"></span>';
+  wrap.style.setProperty("--method-card-width", wrap.querySelector(".map-node").style.width);
+  enter.addEventListener("pointerdown", event => event.stopPropagation());
+  wrap.appendChild(enter);
   const activityState = getMethodActivityState(board);
   const context = activityContextForProject(project);
   const below = document.createElement("div");
   below.className = "node-kanban-below";
   below.innerHTML = '<div class="node-kanban-compact" aria-hidden="true"></div>';
-  const openKanbanFromBelow = (e) => {
+  const openBoard = (e) => {
     e.stopPropagation();
     if (e.target.closest(".method-activity-inspect")) return;
-    if (state.project?.id !== project.id) state.project = project;
+    if (state.project?.id !== project.id) {
+      state.project = project;
+      setActiveProjectInList(project.id);
+    }
     openKanbanModal(node);
   };
-  below.querySelector(".node-kanban-compact")?.addEventListener("click", openKanbanFromBelow);
+  enter.addEventListener("click", openBoard);
+  below.querySelector(".node-kanban-compact")?.addEventListener("click", openBoard);
   below.addEventListener("click", (e) => {
     if (e.target.closest(".method-activity-inspect")) return;
     if (e.target.closest(".node-kanban-compact")) return;
-    openKanbanFromBelow(e);
+    openBoard(e);
   });
   wrap.appendChild(below);
   syncMethodActivity(below, node, board, context);
@@ -2885,8 +2898,8 @@ function layoutLaboratory(grouped, projectsById) {
 
   // ResearchOS.html reflowGrid: expand each column and row to its largest tree,
   // round to 100 world units, then centre each tree in its shared cell.
-  const cols = Array(Math.max(1, ...rows.map(({ trees }) => trees.length))).fill(500);
-  const heights = Array(Math.max(1, rows.length)).fill(300);
+  const cols = Array(Math.max(1, ...rows.map(({ trees }) => trees.length))).fill(1000);
+  const heights = Array(Math.max(1, rows.length)).fill(960);
   rows.forEach(({ trees }, l) => trees.forEach(({ bbox }, t) => {
     cols[t] = Math.max(cols[t], Math.ceil((bbox.width + 120) / 100) * 100);
     heights[l] = Math.max(heights[l], Math.ceil((bbox.height + 120) / 100) * 100);
@@ -2904,7 +2917,7 @@ function layoutLaboratory(grouped, projectsById) {
       const region = {
         projectId: item.id, programId: group.id || "", title: item.title,
         row: l, column: t,
-        x: bbox.x + dx - 60, y: bbox.y + dy - 60, width: bbox.width + 120, height: bbox.height + 120,
+        x: gx(t) + 4, y: gy(l) + 4, width: cols[t] - 8, height: heights[l] - 8,
         content: { ...bbox, x: bbox.x + dx, y: bbox.y + dy },
       };
       projectRegions[item.id] = region;
@@ -3038,6 +3051,45 @@ function finishLabPan({ context, rawY, startY, pointerType, velocityY, lastMotio
   }
 }
 
+function updateLabZoomMode() {
+  if (organizer.view || !labWorldLayoutFull?.placements.length) return;
+  const view = labCamera.viewportWorldRect();
+  const contains = b => b.left >= view.x && b.right <= view.x + view.width &&
+    b.top >= view.y && b.bottom <= view.y + view.height;
+  const intersects = b => b.right > view.x && b.left < view.x + view.width &&
+    b.bottom > view.y && b.top < view.y + view.height;
+  const groups = labWorldLayoutFull.placements.map(({ project, visiblePositions, nodeSizes, canvasGroups, region }) => {
+    const boxes = [];
+    for (const { node, x, y } of Object.values(visiblePositions)) {
+      if (!isVisualNode(node)) continue;
+      const { w, h } = nodeSizes[node.id];
+      boxes.push({ left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 });
+    }
+    for (const { x, y } of canvasGroups) {
+      boxes.push({ left: x - 150, right: x + 150, top: y - 60, bottom: y + 60 });
+    }
+    return { id: project.id, boxes, region };
+  });
+  const visible = groups.filter(group => group.boxes.some(contains));
+  const active = groups.find(group => group.id === state.project?.id);
+  let tree = visible.length === 1 && visible[0].boxes.every(contains) ? visible[0] : null;
+  if (!tree && getViewMode() === "researcher" && active?.boxes.some(intersects) &&
+      visible.every(group => group === active)) tree = active;
+  const cx = view.x + view.width / 2, cy = view.y + view.height / 2;
+  const cell = tree || groups.find(({ region: r }) => cx >= r.x && cx <= r.x + r.width &&
+    cy >= r.y && cy <= r.y + r.height) || active || groups[0];
+  const row = labWorldLayoutFull.programs[cell.region.row];
+  const mode = tree ? "researcher" : view.width <= row.width * 3.2 &&
+    view.height <= row.height * 2.8 ? "teamlead" : "chief";
+  const changed = mode !== getViewMode();
+  if (changed) setViewMode(mode, { rerender: false });
+  if (cell.id !== state.project?.id && mode !== "chief") {
+    void focusLabProject(cell.id, { preserveCamera: true });
+  } else if (changed) {
+    renderLabMindmap({ preserveCamera: true });
+  }
+}
+
 function ensureLabCamera() {
   if (labCamera) return;
   const viewport = document.getElementById("mindmap-viewport");
@@ -3045,6 +3097,7 @@ function ensureLabCamera() {
   if (!viewport || !canvas) return;
 
   labCamera = new MindmapCamera(viewport, canvas, {
+    onZoom: updateLabZoomMode,
     panContext: labPanContext,
     onPanEnd: finishLabPan,
     onChange: () => {
@@ -3451,17 +3504,6 @@ function renderLabMindmap(options = {}) {
       const shifted = (id, pos) => ids.has(id) ? { ...pos, x: pos.x + dx, y: pos.y + dy } : pos;
       const positions = Object.fromEntries(Object.entries(placement.positions).map(([id, pos]) => [id, shifted(id, pos)]));
       const canvasGroups = placement.canvasGroups.map(group => shifted(group.id, group));
-      const bounds = withProject(placement.project, () => {
-        state.nodeSizes = placement.nodeSizes;
-        return positionsBBox(positions, canvasGroups);
-      });
-      Object.assign(frame.style, { left: bounds.x - 60 + "px", top: bounds.y - 60 + "px",
-        width: bounds.width + 120 + "px", height: bounds.height + 120 + "px" });
-      const actions = frame.nextElementSibling;
-      if (actions?.classList.contains("canvas-tree-actions")) {
-        actions.style.left = bounds.x + bounds.width - 76 + "px";
-        actions.style.top = bounds.y - 44 + "px";
-      }
       const lines = svg.querySelector(`.lab-tree-edges[data-project-id="${CSS.escape(placement.project.id)}"]`);
       if (lines) renderLabEdges(svg, [{ ...placement, positions, canvasGroups }], worldW, worldH, lines);
     };
@@ -3842,8 +3884,9 @@ function renderMindmap(options = {}) {
       <span class="node-title">${escapeHtml(displayTitle(n))}</span>
       ${verdictBadge ? `<span class="node-verdict node-verdict--${n.verdict}" title="${verdictBadge.label}">${verdictBadge.mark}</span>` : ""}`;
     wireMapNodeTitle(el, n, () => {
-      if (hasKanban) openKanbanModal(n);
-    });
+      layer.querySelector(".node-wrap.is-group-selected")?.classList.remove("is-group-selected");
+      if (hasKanban) wrap.classList.add("is-group-selected");
+    }, undefined, true);
     el.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       if (hasKanban) openKanbanModal(n);
@@ -10838,6 +10881,78 @@ function withLiveAnswer(data) {
     ? { ...item, acp_active: true, ...(data.live.text ? { answer: data.live.text, streaming: true } : {}) } : item);
 }
 
+function mountResearchWorkspace(workspace, dock, treeLink) {
+  const literature = document.createElement("iframe");
+  literature.id = "literature-workspace";
+  literature.title = "Обзор литературы";
+  literature.hidden = true;
+  const paper = document.getElementById("paper-modal");
+  const knowledge = document.getElementById("knowledge-modal");
+  workspace.append(literature, paper, knowledge);
+  const related = document.getElementById("btn-related-work");
+  const paperButton = document.getElementById("btn-paper");
+  const knowledgeButton = document.getElementById("btn-knowledge");
+
+  const canvasButton = document.getElementById("btn-project-canvas");
+  function updateSelection() {
+    const active = workspace.querySelector(".project-canvas[open]") ? canvasButton : !literature.hidden ? related : !paper.classList.contains("hidden") ? paperButton
+      : !knowledge.classList.contains("hidden") ? knowledgeButton : treeLink;
+    for (const button of [treeLink, related, paperButton, knowledgeButton, canvasButton]) {
+      if (button === active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+  }
+  const observer = new MutationObserver(updateSelection);
+  for (const panel of [paper, knowledge]) observer.observe(panel, { attributes: true, attributeFilter: ["class"] });
+
+  observer.observe(workspace, { childList: true });
+
+  function leaveTool(event) {
+    const canvas = workspace.querySelector(".project-canvas[open]");
+    if (canvas) {
+      canvas.querySelector("[data-close]").click();
+      if (canvas.open) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+    if (!paper.classList.contains("hidden")) {
+      paper.querySelector(".modal-close").click();
+      if (!paper.classList.contains("hidden")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+    if (!knowledge.classList.contains("hidden")) hideModal("knowledge-modal");
+    literature.hidden = true;
+    updateSelection();
+  }
+  dock.addEventListener("click", event => {
+    const button = event.target.closest(".workspace-dock__item");
+    if (!button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (button !== treeLink && button.getAttribute("aria-current") === "page") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    leaveTool(event);
+    if (event.defaultPrevented || button !== related) return;
+    event.preventDefault();
+    const url = new URL(related.href);
+    url.searchParams.set("embedded", "1");
+    if (literature.src !== url.href) literature.src = url.href;
+    literature.hidden = false;
+    updateSelection();
+  }, true);
+  for (const section of document.querySelectorAll(".conversation-rail, .view-control--canvas")) {
+    section.addEventListener("click", event => {
+      if (event.target.closest("button, a")) leaveTool(event);
+    }, true);
+  }
+}
+
 function initUnifiedNavigation() {
   if (isHubMode() || !usesChatNavigation()) return;
   const sidebar = document.getElementById("agent-chat-conversations");
@@ -10876,6 +10991,7 @@ function initUnifiedNavigation() {
   treeLink.innerHTML = '<span class="liquid-icon liquid-icon--TreeSection" aria-hidden="true"></span>';
   document.getElementById("mindmap-viewport").tabIndex = -1;
   dock.prepend(treeLink);
+  mountResearchWorkspace(workspace, dock, treeLink);
   toolbar.before(document.querySelector(".view-control--canvas"), dock);
   document.getElementById("agent-chat-panel").classList.remove("hidden");
   syncWorkspaceSidebarToggle(true);
