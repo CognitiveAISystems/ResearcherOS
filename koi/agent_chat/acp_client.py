@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # pragma: no cover — зависит от сост
     Client = RequestError = connect_to_agent = _MissingSDK
     ClientCapabilities = Implementation = TextContentBlock = RequestPermissionResponse = _MissingSDK
     AVAILABLE = False
+from koi.adapters.agent_process import agent_subprocess_env
 from koi.agent_chat import conversations
 from koi.agent_chat.activity import record
 
@@ -165,7 +166,7 @@ async def _run(cid, item_id, prompt, cwd, backend, timeout, *, transient=False, 
             proc = await asyncio.create_subprocess_exec(*command, cwd=str(cwd),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, limit=4 * 1024 * 1024,
-                start_new_session=os.name != "nt")
+                start_new_session=os.name != "nt", env=agent_subprocess_env())
             if on_started:
                 on_started(proc.pid)
             client = UIClient(state)
