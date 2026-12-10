@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Документ — ResearcherOS</title>
+  <script>
+    const entry = new URL("./", location.href);
+    entry.search = location.search;
+    entry.searchParams.set("knowledge", "1");
+    location.replace(entry);
+  </script>
+</head>
+</html>

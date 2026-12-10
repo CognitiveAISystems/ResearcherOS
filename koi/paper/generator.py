@@ -391,6 +391,25 @@ def latex_escape(text: str) -> str:
     return "".join(_LATEX_ESCAPES.get(ch, ch) for ch in text)
 
 
+def draft_tex(title: str) -> str:
+    lines = [r"\documentclass{article}"]
+    if re.search(r"[А-Яа-яЁё]", title):
+        lines.extend((
+            r"\usepackage{iftex}",
+            r"\ifPDFTeX",
+            r"  \usepackage[T2A]{fontenc}",
+            r"\else",
+            r"  \usepackage{fontspec}",
+            r"  \IfFontExistsTF{DejaVu Serif}{\setmainfont{DejaVu Serif}}{}",
+            r"\fi",
+        ))
+    lines.extend((
+        r"\title{" + latex_escape(title) + "}", r"\author{}", r"\date{}", "",
+        r"\begin{document}", r"\maketitle", "", "", r"\end{document}", "",
+    ))
+    return "\n".join(lines)
+
+
 def _assemble_tex(title: str, body: str) -> str:
     return (
         PREAMBLE

@@ -56,6 +56,7 @@ class AgentChatItem(TypedDict, total=False):
     cli_agent: Optional[str]
     cli_model: Optional[str]
     conversation_id: Optional[str]
+    paper_slug: Optional[str]
     context_suggestions: Optional[dict]
     card_links: list[dict]
     git_selection: Optional[list[str]]
@@ -129,6 +130,7 @@ def _normalize(item: dict) -> AgentChatItem:
         "proposal": item.get("proposal"),
         "review_passed": bool(item.get("review_passed", False)),
         "conversation_id": item.get("conversation_id"),
+        "paper_slug": item.get("paper_slug"),
         "context_suggestions": item.get("context_suggestions"),
         "card_links": item.get("card_links", []),
         "git_selection": item.get("git_selection"),
@@ -188,6 +190,7 @@ def enqueue_question(
     codex_profile: Optional[str] = None,
     codex_effort: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    paper_slug: Optional[str] = None,
     git_selection: Optional[list[str]] = None,
     git_snapshot: Optional[str] = None,
     git_notice_version: Optional[int] = None,
@@ -201,6 +204,7 @@ def enqueue_question(
         "id": f"aq-{uuid4().hex[:10]}",
         "project_id": project_id,
         "conversation_id": conversation_id,
+        "paper_slug": paper_slug,
         "git_selection": git_selection,
         "git_snapshot": git_snapshot,
         "git_notice_version": git_notice_version,

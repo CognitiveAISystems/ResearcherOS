@@ -243,6 +243,9 @@ class ConversationScopeBody(BaseModel):
 
 
 class ConversationCreateBody(ConversationScopeBody):
+    kind: Optional[Literal["knowledge", "paper"]] = None
+    paper_slug: Optional[str] = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    document_path: Optional[str] = Field(default=None, min_length=1)
     title: str = Field(default="Новый чат", min_length=1, max_length=80)
     backend: Optional[str] = None
     program_id: Optional[str] = Field(default=None, min_length=1)

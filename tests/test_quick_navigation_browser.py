@@ -76,7 +76,15 @@ async def smoke(url):
         assert not await page.locator('#btn-theme').is_visible()
         assert not await page.locator('.research-manage').is_visible()
         assert await page.locator('.conversation-rail [data-research-create]').is_visible()
-        assert not await page.locator('[data-research-collapse]').is_visible()
+        fold = page.locator('#workspace-chat-fold')
+        assert await page.locator('.research-chat-heading #workspace-chat-fold').is_visible()
+        await fold.click()
+        assert await fold.get_attribute('aria-expanded') == 'false'
+        assert not await page.locator('#agent-chat-conversations').is_visible()
+        assert await page.locator('.conversation-rail #workspace-chat-fold').is_visible()
+        await fold.press('Enter')
+        assert await fold.get_attribute('aria-expanded') == 'true'
+        assert await page.locator('#agent-chat-conversations').is_visible()
         panel_toggle = page.locator('.conversation-rail #btn-agent-chat')
         assert await panel_toggle.is_visible()
         resize = page.locator('#agent-chat-panel .main-chat-resize')
@@ -224,20 +232,24 @@ async def smoke(url):
         await page.screenshot(path=str(screenshots / 'tree-node-hover-glow.png'), animations='disabled')
         await page.mouse.move(800, 80)
         assert await first_entry.evaluate('el => el.getBoundingClientRect().height') >= 92
-        toggle_before = await panel_toggle.bounding_box()
+        # The rail toggle lists knowledge threads without leaving the active tool.
+        kb_thread = chats.create('demo', title='Спецификации', kind='knowledge')
+        await page.locator('#btn-knowledge').click()
+        knowledge = page.locator('#knowledge-modal')
+        assert await knowledge.is_visible()
         await panel_toggle.focus()
         await page.keyboard.press('Enter')
-        assert not await page.locator('.research-chat-search input').is_visible()
-        assert await panel_toggle.get_attribute('aria-expanded') == 'false'
-        assert await selected_dot.evaluate('el => getComputedStyle(el).backgroundImage') == selected_fill
-        assert await other_dot.evaluate('el => getComputedStyle(el).backgroundImage') == 'none'
-        assert await panel_toggle.bounding_box() == toggle_before
-        assert await panel_toggle.evaluate('el => el === document.activeElement')
-        await page.keyboard.press('Enter')
+        await page.locator(f'[data-conversation="{kb_thread["id"]}"]').wait_for()
+        assert not await page.locator('#workspace').evaluate("el => el.classList.contains('is-chat-open')")
+        assert not await first_entry.is_visible()
+        assert await panel_toggle.is_visible()
         assert await panel_toggle.get_attribute('aria-expanded') == 'true'
-        assert await selected_dot.evaluate('el => getComputedStyle(el).backgroundImage') == selected_fill
-        assert 'linear-gradient' in await other_dot.evaluate('el => getComputedStyle(el).backgroundImage')
-        assert await panel_toggle.bounding_box() == toggle_before
+        assert await knowledge.is_visible()
+        await panel_toggle.click()
+        await page.wait_for_selector('#workspace.is-chat-list-hidden:not(.is-chat-open)')
+        assert await panel_toggle.get_attribute('aria-expanded') == 'false'
+        assert await knowledge.is_visible()
+        await knowledge.locator(':scope > .modal-panel > .modal-close').click()
         # General lists unassigned chats, creates them without a tree and is searchable everywhere.
         await general_button.click()
         assert await page.locator('.research-chat-heading h2').inner_text() == 'Общие чаты'

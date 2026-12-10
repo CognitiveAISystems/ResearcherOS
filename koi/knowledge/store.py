@@ -57,10 +57,11 @@ def _doc_meta(path: Path) -> tuple[str, str]:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return title, summary
-    heading_index = 0
-    for heading_index, line in enumerate(lines):
+    heading_index = -1
+    for index, line in enumerate(lines):
         if line.startswith("# "):
             title = line[2:].strip()
+            heading_index = index
             break
     for line in lines[heading_index + 1 :]:
         stripped = line.strip()

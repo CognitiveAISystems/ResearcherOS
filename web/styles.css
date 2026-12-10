@@ -17156,42 +17156,12 @@ button.kb-doc {
   .report-block-placeholder { transition: none; }
 }
 
-.paper-edit-panel, .paper-edit-summary {
+.paper-edit-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; flex-shrink: 0;
   padding: .65rem 1rem;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   font-size: .85rem;
-}
-.paper-edit-panel summary { cursor: pointer; }
-.paper-edit-panel form { display: grid; gap: .5rem; margin-top: .65rem; }
-.paper-edit-panel textarea { width: 100%; box-sizing: border-box; resize: vertical; }
-.paper-edit-actions, .paper-edit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.paper-edit-hint { color: var(--muted); margin: 0; }
-.paper-edit-task { padding: .6rem 0; border-top: 1px solid var(--border); }
-.paper-edit-task p { margin: .35rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.paper-edit-task button + button { margin-left: .5rem; }
-#paper-edit-tasks { max-height: 16rem; overflow: auto; }
-.paper-edit-panel, .paper-edit-summary { flex-shrink: 0; }
-.paper-edit-panel[open] { max-height: 22rem; overflow: auto; }
-.paper-edit-panel :is(textarea, select) {
-  padding: .45rem .6rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-input);
-  color: var(--text);
-  font: inherit;
-}
-.paper-edit-panel :is(textarea, select, summary):focus-visible {
-  outline: 2px solid var(--purple);
-  outline-offset: 2px;
-}
-
-.paper-edit-panel .btn:disabled {
-  background: var(--surface-muted-btn);
-  color: var(--muted);
-  box-shadow: none;
-  opacity: 1;
-  cursor: not-allowed;
 }
 
 /* Quiet chat sidebar; the existing send arrow and its accent stay unchanged. */
@@ -17260,7 +17230,7 @@ button.kb-doc {
 .report-interview .agent-chat-thread time,
 .agent-chat-panel .agent-chat-thread time { font-size: 12px; line-height: 1.5; }
 
-#card-report-modal > .modal-panel > .modal-close {
+:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close {
   top: 2px;
   right: 2px;
   width: 40px;
@@ -17272,12 +17242,12 @@ button.kb-doc {
   color: var(--muted);
   font: 16px/1 system-ui, sans-serif;
 }
-#card-report-modal > .modal-panel > .modal-close:hover {
+:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close:hover {
   color: var(--text);
   background: transparent;
   box-shadow: none;
 }
-#card-report-modal > .modal-panel > .modal-close:focus-visible {
+:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close:focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: -6px;
 }
@@ -17817,22 +17787,22 @@ button.kb-doc {
 .unified-workspace :is(#kanban-modal, #card-report-modal) { inset: var(--workspace-header-bottom, 76px) 0 0 var(--workspace-chat-edge, 344px); padding: 14px; overflow: clip; }
 .unified-workspace :is(#kanban-modal, #card-report-modal) > .modal-backdrop { backdrop-filter: none; background: var(--surface-muted-btn); }
 .unified-workspace :is(#kanban-modal, #card-report-modal) > .modal-panel { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border-radius: 18px; }
-.unified-workspace #card-report-modal .modal-panel--report { padding: 36px 24px 24px; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .modal-panel--report { padding: 36px 24px 24px; }
 .unified-workspace #card-report-modal :is(#report-interview, #report-agent-fab, #report-agent-open) { display: none !important; }
-.unified-workspace #card-report-modal .report-document { padding-inline: 0; }
-.unified-workspace #card-report-modal .report-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 23%); gap: 20px; overflow: hidden; }
-.unified-workspace #card-report-modal .report-document { grid-column: 1; overflow: auto; }
-.unified-workspace #card-report-modal .report-toc { grid-column: 2; margin: 0; font-size: 14px; border-inline-start: 1px solid var(--border); padding-inline-start: 12px; }
-.unified-workspace #card-report-modal .report-workspace:has(.report-toc[hidden]) { grid-template-columns: minmax(0, 1fr); }
-.unified-workspace #card-report-card-title { font-size: clamp(24px, 2vw, 36px); }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-document { padding-inline: 0; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 23%); gap: 20px; overflow: hidden; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-document { grid-column: 1; overflow: auto; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-toc { grid-column: 2; margin: 0; font-size: 14px; border-inline-start: 1px solid var(--border); padding-inline-start: 12px; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-workspace:has(.report-toc[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.unified-workspace :is(#card-report-card-title, #knowledge-document-page .inline-edit-title) { font-size: clamp(24px, 2vw, 36px); }
 .unified-workspace .conversation-entry { font-size: 14px; }
 .unified-workspace .conversation-content :is(.agent-chat-input, .agent-chat-q, .agent-chat-reply) { font-size: 14px; line-height: 1.5; }
 .conversation-context-filter { display: block; width: 100%; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1.5; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .conversation-context-filter[hidden] { display: none; }
 .conversation-context-filter:focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 @media (max-width: 1100px) {
- .unified-workspace #card-report-modal .report-workspace { display: flex; flex-direction: column; overflow: auto; }
- .unified-workspace #card-report-modal .report-toc { flex: none; border: 0; padding: 0; }
+ .unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-workspace { display: flex; flex-direction: column; overflow: auto; }
+ .unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-toc { flex: none; border: 0; padding: 0; }
 }
 @media (max-width: 900px) {
  .unified-workspace.has-work-context #agent-chat-panel { position: fixed; inset: 55vh 0 0; width: 100%; height: 45vh; z-index: 1001; }
@@ -17840,7 +17810,7 @@ button.kb-doc {
  .unified-workspace :is(#kanban-modal, #card-report-modal) { inset: var(--workspace-header-bottom, 76px) 0 45vh; padding: 8px; }
 }
 
-.unified-workspace #card-report-modal .modal-panel--report .report-document { padding-inline: 0; }
+.unified-workspace :is(#card-report-modal, #knowledge-document-page) .modal-panel--report .report-document { padding-inline: 0; }
 @media (max-width: 900px) {
  .unified-workspace.has-work-context .workspace.is-chat-list-hidden .conversation-layout { grid-template-rows: minmax(0, 1fr); }
  .unified-workspace.has-work-context .workspace.is-chat-list-hidden .conversation-content { grid-row: 1; }
@@ -18150,8 +18120,8 @@ button.kb-doc {
 [data-app-variant="quick"] .conversation-rail :is(#btn-agent-chat, .research-quick-compose)::after { bottom: -4px; }
 [data-app-variant="quick"] .conversation-rail .research-quick-create-tree::before { top: -4px; }
 
-[data-app-variant="quick"] .workspace.compact-chat:not(.is-chat-open) .conversation-rail #btn-agent-chat { display: grid; flex-basis: 44px; width: 44px; height: 44px; }
-[data-app-variant="quick"] :is(.research-manage, #btn-theme, .research-global-compose, [data-research-collapse]) { display: none; }
+[data-app-variant="quick"] .workspace.compact-chat .conversation-rail #btn-agent-chat { display: grid; flex-basis: 44px; width: 44px; height: 44px; }
+[data-app-variant="quick"] :is(.research-manage, #btn-theme, .research-global-compose) { display: none; }
 [data-app-variant="quick"] .workspace.compact-chat:not(.is-managing-trees) .research-tree-actions { display: none; }
 [data-app-variant="quick"] .workspace.unified-navigation.compact-chat .agent-chat-panel .conversation-sidebar { background: var(--bg-elevated); }
 [data-app-variant="quick"] .research-chat-browser { position: relative; isolation: isolate; }

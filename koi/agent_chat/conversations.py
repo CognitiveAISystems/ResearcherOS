@@ -61,6 +61,7 @@ def list_conversations(project_id=None, board_id=None, card_id=None):
         stored = _load()
         rows = {r["id"]: {**r, "pending": False, "agent_active": False,
                           "last_message_preview": "", "last_message_role": "user"} for r in stored}
+        explicit_paths = {r["id"] for r in stored if "knowledge_paths" in r}
         answer_times = {}
         preview_times = {}
         for item in sorted(queue._load(), key=lambda i: i["enqueued_at"]):
@@ -70,6 +71,15 @@ def list_conversations(project_id=None, board_id=None, card_id=None):
                     "board_id": item.get("board_id"), "card_id": item.get("card_id"),
                     "title": item["question"][:80], "created_at": item["enqueued_at"],
                     "backend": item.get("cli_agent")}
+            # Earlier knowledge turns carried their context in a message suffix.
+            marker = "\n\nКонтекст: база знаний проекта (knowledge/ и research.json)."
+            if marker in item["question"] and not rows[cid].get("board_id") and rows[cid].get("kind") in (None, "knowledge"):
+                rows[cid]["kind"] = "knowledge"
+                if cid not in explicit_paths:
+                    paths = rows[cid].setdefault("knowledge_paths", [])
+                    for line in item["question"].rsplit(marker, 1)[1].splitlines():
+                        if line.startswith("Файл: ") and line[6:] not in paths:
+                            paths.append(line[6:])
             timestamp = item.get("answered_at") or item["enqueued_at"]
             if timestamp >= preview_times.get(cid, ""):
                 preview_times[cid] = timestamp
@@ -111,17 +121,37 @@ def find(cid):
 
 
 def create(project_id=None, board_id=None, card_id=None, title="Новый чат", backend=None,
-           *, program_id=None, focus_project_id=None):
+           *, program_id=None, focus_project_id=None, kind=None, document_path=None, paper_slug=None):
     with LOCK:
         rows = _load()
         row = {"id": "chat-" + uuid4().hex, "project_id": project_id,
                "board_id": board_id, "card_id": card_id, "title": title[:80],
                "backend": backend, "created_at": datetime.now(timezone.utc).isoformat(), "read_through": ""}
+        if kind:
+            row["kind"] = kind
+        if kind == "knowledge":
+            row["knowledge_paths"] = [document_path] if document_path else []
+        if kind == "paper":
+            row["paper_slug"] = paper_slug
         if program_id:
             row.update(program_id=program_id, focus_project_id=focus_project_id)
         rows.append(row)
         _save(rows)
         return row
+
+
+def move_document_chats(project_id, old_path, new_path):
+    with LOCK:
+        affected = {row["id"]: [new_path if path == old_path else path
+                                for path in row["knowledge_paths"] if path != old_path or new_path]
+                    for row in list_conversations(project_id)
+                    if old_path in row.get("knowledge_paths", [])}
+        if affected:
+            rows = _load()
+            for row in rows:
+                if row["id"] in affected:
+                    row.update(kind="knowledge", knowledge_paths=affected[row["id"]])
+            _save(rows)
 
 
 def update(cid, **fields):

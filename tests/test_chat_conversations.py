@@ -682,3 +682,39 @@ def test_runner_releases_activity_on_answer_and_error(state, monkeypatch, failed
     assert runner.process_item(item['id'])
     assert not chats.find(chat['id'])['agent_active']
     assert queue.find_item(item['id']).get('processing_pid') is None
+
+
+def test_paper_chat_scope_survives_reload_and_selects_the_manuscript(state, monkeypatch):
+    from api.routers import agents
+    from api.schemas import AgentChatBody, ConversationCreateBody
+    from koi.agent_chat.cli import build_context
+
+    root = state / "paper"
+    for slug in ("arxiv", "iclr"):
+        slot = root / slug
+        slot.mkdir(parents=True)
+        (slot / "main.tex").write_text(f"% {slug}")
+    monkeypatch.setattr("koi.paper.catalog.paper_dir", lambda _: root)
+    monkeypatch.setattr("koi.adapters.glossary.context", lambda _: {})
+    monkeypatch.setattr(agents, "_check_scope", lambda *args: None)
+    monkeypatch.setattr(chats, "ensure_git_chats", lambda _: None)
+    monkeypatch.setattr(agents, "is_cursor_inbox_agent_mode", lambda: False)
+    monkeypatch.setattr(agents, "get_agent_chat_mode", lambda: "local")
+    def create(project, slug):
+        return agents.create_conversation(ConversationCreateBody(project_id=project, kind="paper", paper_slug=slug))["item"]
+
+    selected = create("demo", "arxiv")
+    create("demo", "iclr")
+    create("other", "arxiv")
+    chats.create("demo")
+    visible = agents.get_conversations(project_id="demo", kind="paper", paper_slug="arxiv")["items"]
+    assert [row["id"] for row in visible] == [selected["id"]]
+    with pytest.raises(HTTPException) as exc:
+        create("demo", "missing")
+    assert exc.value.status_code == 404
+    response = agents.post_agent_chat(AgentChatBody(project_id="demo", conversation_id=selected["id"],
+                                                    question="Какой исходник открыт?"), BackgroundTasks())
+    context = build_context(response["item"]["id"])
+    assert context["paper"]["slug"] == "arxiv"
+    assert context["paper"]["source_excerpt"] == "% arxiv"
+    assert context["user_question"] == "Какой исходник открыт?"

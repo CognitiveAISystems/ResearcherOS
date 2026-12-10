@@ -73,12 +73,13 @@ export class ReportEditor {
     if (toc) {
       this.tocMedia = window.matchMedia('(min-width: 1101px)');
       const resize = () => { toc.open = this.tocMedia.matches; };
+      this.tocResize = resize;
       this.tocMedia.addEventListener('change', resize);
       resize();
     }
     this.blocks = [];
     host.addEventListener("contextmenu", e => {
-      if (this.readOnly) return;
+      if (this.readOnly || (!this.onAgent && !this.onGlossary)) return;
       const selected = this.selection();
       if (!selected) return;
       e.preventDefault();
@@ -94,10 +95,15 @@ export class ReportEditor {
       }
     });
     host.addEventListener("mouseup", e => {
-      if (this.readOnly) return;
+      if (this.readOnly || (!this.onAgent && !this.onGlossary)) return;
       const selected = this.selection();
       if (selected) this.agentMenu(selected, e.clientX, e.clientY + 12);
     });
+  }
+  dispose() {
+    this.tocMedia?.removeEventListener("change", this.tocResize);
+    this.closeBlockMenu?.();
+    this.closeTableMenu?.();
   }
   selection() {
     const input = this.host.querySelector("textarea:focus");
@@ -111,7 +117,7 @@ export class ReportEditor {
     menu.setAttribute("aria-label", "Действия с выделенным текстом");
     menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 340))}px`;
     menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 120))}px`;
-    const actions = [["Сформулировать постановку с агентом", this.onAgent]];
+    const actions = this.onAgent ? [["Сформулировать постановку с агентом", this.onAgent]] : [];
     if (this.onGlossary) actions.push(["В словарь…", this.onGlossary]);
     for (const [label, action] of actions) {
       const button = document.createElement("button");
@@ -126,6 +132,11 @@ export class ReportEditor {
   }
 
   setValue(source) { this.blocks = reportBlocks(source); this.paint(); }
+  startParagraph() {
+    if (this.readOnly || this.blocks.length) return;
+    this.blocks.push({ raw: "", type: "paragraph" });
+    this.paint(0);
+  }
   getValue() { return this.blocks.map(b => b.raw).join(""); }
   changed() { this.onChange(this.getValue()); this.updateToc(); }
   updateToc() {
@@ -511,7 +522,7 @@ export class ReportEditor {
       commit(); resize();
       if (!event.isComposing && /^\/[^\n]*$/.test(input.value)) openMenu(input.value.slice(1));
       else this.closeBlockMenu?.();
-      if (/(?:^|\s)[\\/]agent$/.test(input.value)) {
+      if (this.onAgent && /(?:^|\s)[\\/]agent$/.test(input.value)) {
         input.value = input.value.replace(/[\\/]agent$/, ""); commit();
         this.onAgent("");
       }
@@ -554,7 +565,7 @@ export class ReportEditor {
       this.blocks.splice(index + 1, 0, { raw: after, type: "paragraph" });
       this.changed(); this.paint(index + 1);
     };
-    input.onpaste = e => this.onPaste(e, input, () => { commit(); resize(); });
+    input.onpaste = e => this.onPaste?.(e, input, () => { commit(); resize(); });
     const plus = document.createElement("button");
     plus.type = "button";
     plus.className = "report-block-plus";

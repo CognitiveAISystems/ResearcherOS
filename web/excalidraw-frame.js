@@ -10,18 +10,10 @@
     ]);
 
     let editor;
-    let version;
-    let savedVersion;
-    let dirty = false;
+    let version = 0;
+    let signature;
 
-    function updateDirty(force = false) {
-      const next = version !== savedVersion;
-      if (!force && dirty === next) return;
-      dirty = next;
-      send("canvas-dirty", { dirty });
-    }
-
-    window.addEventListener("message", ({ source, data }) => {
+    window.addEventListener("message", ({ source, data, ports }) => {
       if (source !== window.parent) return;
       if (data?.type === "canvas-init" && !editor) {
         createRoot(document.getElementById("editor")).render(createElement(Excalidraw, {
@@ -29,26 +21,21 @@
           langCode: "ru-RU",
           theme: data.theme === "light" ? "light" : "dark",
           excalidrawAPI: (api) => { editor = api; },
-          onChange: (elements, appState) => {
+          onChange: (elements, appState, files) => {
             if (appState.isLoading) return;
-            version = JSON.stringify([appState.viewBackgroundColor, elements.map((element) => [
+            const next = JSON.stringify([appState.viewBackgroundColor, Object.keys(files), elements.map((element) => [
               element.id, element.version, element.versionNonce,
             ])]);
-            if (savedVersion === undefined) {
-              savedVersion = version;
-              send("canvas-ready");
-            }
-            updateDirty();
+            if (signature === undefined) send("canvas-ready");
+            else if (signature !== next) send("canvas-changed", { version: ++version });
+            signature = next;
           },
         }));
-      } else if (data?.type === "canvas-save" && editor) {
-        send("canvas-snapshot", {
-          scene: serializeAsJSON(editor.getSceneElements(), editor.getAppState(), editor.getFiles(), "local"),
-          version,
-        });
-      } else if (data?.type === "canvas-saved") {
-        savedVersion = data.version;
-        updateDirty(true);
+      } else if (data?.type === "canvas-save" && editor && ports[0]) {
+        const scene = data.savedVersion === version ? null
+          : serializeAsJSON(editor.getSceneElements(), editor.getAppState(), editor.getFiles(), "local");
+        ports[0].postMessage({ scene, version });
+        ports[0].close();
       }
     });
     send("canvas-load");

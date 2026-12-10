@@ -60,12 +60,28 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   outline-offset: 2px;
 }
 
+/* Keep tool content below the shared path while the map floats its controls above the grid. */
+.workspace:has(> .workspace-path:not([hidden])) {
+  --workspace-path-space: 46px;
+}
+@media (pointer: coarse) {
+  .workspace:has(> .workspace-path:not([hidden])) { --workspace-path-space: 48px; }
+}
+.workspace:has(> .workspace-path:not([hidden])):has(> #knowledge-modal:not(.hidden), > #literature-workspace:not([hidden]), > .project-canvas[open])::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto var(--workspace-tool-start, var(--shell-rail-width));
+  height: var(--workspace-path-space);
+  background: var(--shell-surface);
+  z-index: 20;
+  pointer-events: none;
+}
 /* The header and navigation rail frame each project tool. */
 .unified-navigation > :is(#paper-modal, #knowledge-modal, #literature-workspace, .project-canvas) {
   position: absolute;
-  inset: 0 0 0 var(--shell-rail-width);
+  inset: var(--workspace-path-space, 0px) 0 0 var(--shell-rail-width);
   width: calc(100% - var(--shell-rail-width));
-  height: 100%;
+  height: calc(100% - var(--workspace-path-space, 0px));
   box-sizing: border-box;
   padding: 0;
   border: 0;
@@ -85,6 +101,23 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   box-shadow: none;
 }
 
+.embedded-literature .rw-library-header-tools {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.embedded-literature .rw-library-add-menu { order: 1; flex-basis: 100%; }
+.embedded-literature #btn-rw-settings {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.embedded-literature #btn-rw-settings .settings-icon { width: 20px; height: 20px; }
 .embedded-literature body.rw-body .rw-page { padding: 0; }
 .embedded-literature #rw-workspace:not(.is-split):not(.is-history) {
   grid-template-columns: clamp(17rem, 27vw, 29rem) minmax(0, 1fr);
@@ -124,3 +157,22 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   border-bottom: 1px solid var(--shell-border);
 }
 .project-canvas__loader { width: 3rem; height: 2rem; object-fit: contain; }
+
+/* The knowledge reader and the project conversation share the workspace. */
+.has-paper-chat .workspace > #paper-modal,
+.has-knowledge-chat .workspace > #knowledge-modal {
+  inset-inline-start: var(--workspace-chat-edge);
+  width: auto;
+}
+:is(.has-paper-chat, .has-knowledge-chat) .workspace.compact-chat #agent-chat-scope:not([hidden]) {
+  display: block;
+  margin: 0;
+  padding: 5px 16px;
+  color: var(--shell-text);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .has-paper-chat .workspace.is-chat-open > #paper-modal,
+  .has-knowledge-chat .workspace.is-chat-open > #knowledge-modal { visibility: hidden; }
+}

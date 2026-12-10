@@ -119,9 +119,7 @@ export class LabNavigation {
       } else {
         this.focusTree(target.dataset.projectId);
       }
-    } else if (target.dataset.crumb === "home") this.actions.fitWorld();
-    else if (target.dataset.crumb === "program") this.actions.fitProgram();
-    else if (target.dataset.crumb === "tree") this.focusTree(this.lastSnapshot.projectId);
+    } else if (target.dataset.crumb) this.goToLevel(target.dataset.crumb);
     else if (target.dataset.zoom) this.actions.zoom(Number(target.dataset.zoom));
     else if (target.hasAttribute("data-map-toggle")) {
       this.map.hidden = !this.map.hidden;
@@ -133,6 +131,12 @@ export class LabNavigation {
         (this.plane.querySelector('[aria-current="location"]') || this.plane.querySelector("button"))?.focus({ preventScroll: true });
       }
     }
+  }
+
+  goToLevel(level) {
+    if (level === "home") this.actions.fitWorld();
+    else if (level === "program") this.actions.fitProgram();
+    else if (level === "tree" && this.lastSnapshot) this.focusTree(this.lastSnapshot.projectId);
   }
 
   goCell(id, horizontal) {

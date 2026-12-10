@@ -78,7 +78,7 @@ def _check_scope(project_id, board_id=None, card_id=None):
 
 
 @router.get("/agent-conversations")
-def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None):
+def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper"] | None = None, document_path: str | None = None, paper_slug: str | None = None):
     if (board_id or card_id) and not project_id:
         raise HTTPException(400, "Project required")
     if project_id:
@@ -88,7 +88,10 @@ def get_conversations(project_id: str | None = None, board_id: str | None = None
         conversations.ensure_git_chats(m.project_id for m in list_mounts()
                                        if not project_id or m.project_id == project_id)
     return {"items": [row for row in conversations.list_conversations(project_id, board_id, card_id)
-                      if row.get("kind") not in ("literature", "morphology", "morphology_explain")]}
+                      if (kind is None or row.get("kind") == kind)
+                      and (document_path is None or document_path in row.get("knowledge_paths", []))
+                      and (paper_slug is None or row.get("paper_slug") == paper_slug)
+                      and row.get("kind") not in ("literature", "morphology", "morphology_explain")]}
 
 
 @router.get("/projects/{project_id}/skills")
@@ -101,6 +104,16 @@ def get_project_skills(project_id: str, level: Literal["card", "method", "tree"]
 @router.post("/agent-conversations")
 def create_conversation(body: ConversationCreateBody):
     _check_scope(body.project_id, body.board_id, body.card_id)
+    if body.document_path and body.kind != "knowledge":
+        raise HTTPException(400, "Привязка документа доступна в базе знаний.")
+    if body.kind and (not body.project_id or body.board_id or body.card_id or body.program_id):
+        raise HTTPException(400, "Для этого чата требуется отдельный проект.")
+    if bool(body.paper_slug) != (body.kind == "paper"):
+        raise HTTPException(400, "Для чата статьи требуется идентификатор статьи.")
+    if body.kind == "paper":
+        from koi.paper.catalog import get_paper_slot_dir
+        if get_paper_slot_dir(body.project_id, body.paper_slug) is None:
+            raise HTTPException(404, "Статья не найдена в этом дереве.")
     if body.program_id:
         from koi.agent_chat.context_routing import catalog, for_program
         ids = {p["project_id"] for p in for_program(catalog(), body.program_id)}
@@ -111,7 +124,7 @@ def create_conversation(body: ConversationCreateBody):
     if body.backend and not any(r["id"] == body.backend and r["available"] for r in cli_agents()):
         raise HTTPException(400, "Агент недоступен")
     return {"item": conversations.create(body.project_id, body.board_id, body.card_id, body.title, body.backend,
-                                        program_id=body.program_id, focus_project_id=body.focus_project_id)}
+                                        program_id=body.program_id, focus_project_id=body.focus_project_id, kind=body.kind, document_path=body.document_path, paper_slug=body.paper_slug)}
 
 
 def _conversation(cid):
@@ -192,6 +205,8 @@ def mark_conversation_read(cid: str, body: ConversationReadBody):
 @_locked
 def move_conversation(cid: str, body: ConversationScopeBody):
     row = _conversation(cid)
+    if row.get("kind") == "paper":
+        raise HTTPException(409, "Чат привязан к статье этого дерева.")
     if row.get("kind") == "git_sync":
         raise HTTPException(409, "Чат изменений связан с Git этого дерева и не переносится.")
     _check_scope(body.project_id, body.board_id, body.card_id)
@@ -402,6 +417,7 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             **{k: getattr(body, k) for k in ("codex_profile", "codex_effort") if cli_agent == "codex" and getattr(body, k, None)},
             **({"attachments": files} if files else {}),
             **({"conversation_id": cid} if cid else {}),
+            **({"paper_slug": conversation["paper_slug"]} if (conversation or {}).get("kind") == "paper" else {}),
             **({"git_snapshot": getattr(body, "git_snapshot", None), "git_selection": getattr(body, "git_selection", None)} if git_chat else {}),
         )
     except Error as e:

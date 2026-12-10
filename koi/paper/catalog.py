@@ -17,6 +17,7 @@ Layout::
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,6 +76,28 @@ def dir_has_paper_artifacts(path: Path) -> bool:
     if (path / TEX_NAME).is_file() or (path / META_NAME).is_file():
         return True
     return find_pdf(path) is not None
+
+
+MANUSCRIPT_TEXT = {".tex", ".bib", ".sty", ".cls"}
+MANUSCRIPT_EXTENSIONS = MANUSCRIPT_TEXT | {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def manuscript_tree(slot_dir: Path) -> dict[str, list[str]]:
+    """List author-facing files, excluding build products and other paper slots."""
+    folders = []
+    files = []
+    for parent, dirs, names in os.walk(slot_dir):
+        folder = Path(parent)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".")
+                         and not (folder / name).is_symlink()
+                         and not dir_has_paper_artifacts(folder / name))
+        folders.extend((folder / name).relative_to(slot_dir).as_posix() for name in dirs)
+        for name in names:
+            path = folder / name
+            if (not name.startswith(".") and path.suffix.lower() in MANUSCRIPT_EXTENSIONS
+                    and not path.is_symlink() and path.is_file()):
+                files.append(path.relative_to(slot_dir).as_posix())
+    return {"files": sorted(files), "folders": sorted(folders)}
 
 
 def _is_running(status: dict) -> bool:

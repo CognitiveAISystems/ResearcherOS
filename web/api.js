@@ -90,10 +90,11 @@ async function api(path, options = {}) {
 
 export const KoiApi = {
   getCanvas: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/canvas`),
-  saveCanvas: (projectId, revision, scene) =>
+  saveCanvas: (projectId, revision, scene, signal) =>
     api(`/projects/${encodeURIComponent(projectId)}/canvas`, {
       method: "PUT",
       body: JSON.stringify({ revision, scene }),
+      signal,
     }),
   getGlossary: projectId => api(`/glossary${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
   saveGlossary: (projectId, text, revision) => api(`/glossary${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, { method: "PUT", body: JSON.stringify({ text, revision }) }),
@@ -417,6 +418,10 @@ export const KoiApi = {
     return `${apiBase()}/projects/${projectId}/boards/${boardId}/cards/${cardId}/report/assets/${name}`;
   },
   listProjectPapers: (projectId) => api(`/projects/${projectId}/papers`),
+  createPaperDraft: (projectId, title, requestId) =>
+    api(`/projects/${encodeURIComponent(projectId)}/papers`, {
+      method: "POST", body: JSON.stringify({ title, request_id: requestId }),
+    }),
   generatePaper: (projectId, slug = "default") =>
     api(`/projects/${projectId}/paper?slug=${encodeURIComponent(slug)}`, { method: "POST" }),
   getPaperStatus: (projectId, slug = "default") =>
@@ -431,6 +436,14 @@ export const KoiApi = {
         at ? `?at=${encodeURIComponent(at)}` : ""
       }`
     ),
+  getPaperFiles: (projectId, slug) =>
+    api(`/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/files`),
+  addPaperItem: (projectId, slug, form) =>
+    api(`/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/files`, {
+      method: "POST", headers: {}, body: form,
+    }),
+  paperFileUrl: (projectId, slug, path) =>
+    `${apiBase()}/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/file?path=${encodeURIComponent(path)}`,
   getPaperVersions: (projectId, slug = "default") =>
     api(`/projects/${projectId}/papers/${encodeURIComponent(slug)}/versions`),
   pullPaperVersions: (projectId, slug = "default") =>
@@ -574,6 +587,20 @@ export const KoiApi = {
       method: "DELETE",
     }),
   getKnowledge: (projectId) => apiText(`/projects/${projectId}/knowledge`),
+  createBlankKnowledgeDocument: id =>
+    api(`/projects/${encodeURIComponent(id)}/knowledge/documents/blank`, { method: "POST" }),
+  deleteKnowledgeDocument: (id, filename) =>
+    api(`/projects/${encodeURIComponent(id)}/knowledge/documents/${encodeURIComponent(filename)}`, { method: "DELETE" }),
+  saveKnowledgeDocument: (id, filename, edit) =>
+    api(`/projects/${encodeURIComponent(id)}/knowledge/documents/${encodeURIComponent(filename)}`, {
+      method: "PUT", body: JSON.stringify(edit),
+    }),
+  uploadKnowledgeDocument: (projectId, form) =>
+    api(`/projects/${encodeURIComponent(projectId)}/knowledge/documents`, {
+      method: "POST",
+      headers: {},
+      body: form,
+    }),
   getKnowledgeSummary: (projectId) => api(`/projects/${projectId}/knowledge/summary`),
   getKnowledgeLog: (projectId) => apiText(`/projects/${projectId}/knowledge/log`),
   getKnowledgeFile: (projectId, path) =>

@@ -1,17 +1,29 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from datetime import datetime, timezone
 from pathlib import Path
+import errno
+import os
+import re
+import shutil
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from uuid import UUID
 
 from api.deps import parse_project
+from koi.adapters.paths import paper_dir
 from koi.paper.catalog import (
     DEFAULT_PAPER_SLUG,
     get_paper_slot_dir,
     list_project_papers,
+    manuscript_tree,
+    paper_entry,
+    write_paper_meta,
+    MANUSCRIPT_EXTENSIONS,
+    MANUSCRIPT_TEXT,
     normalize_paper_slug,
     find_pdf,
     update_paper_progress,
@@ -22,6 +34,7 @@ from koi.paper.generator import (
     PDF_NAME,
     TEX_NAME,
     compile_paper_slot,
+    draft_tex,
     generate_paper,
     paper_status,
 )
@@ -45,6 +58,11 @@ from koi.paper.comments import (
 )
 
 router = APIRouter(tags=["paper"])
+
+
+class PaperDraftBody(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    request_id: UUID
 
 
 class PaperGenerateBody(BaseModel):
@@ -110,6 +128,32 @@ def get_project_papers(project_id: str) -> dict:
     parse_project(project_id)
     papers = list_project_papers(project_id)
     return {"papers": papers, "default_slug": DEFAULT_PAPER_SLUG}
+
+
+@router.post("/projects/{project_id}/papers", status_code=201)
+def create_paper_draft(project_id: str, body: PaperDraftBody) -> dict:
+    parse_project(project_id)
+    title = " ".join(body.title.split())
+    if not title or any(not ch.isprintable() for ch in title):
+        raise HTTPException(400, "Введите название статьи.")
+    slug = f"draft-{body.request_id.hex}"
+    root = paper_dir(project_id)
+    root.mkdir(parents=True, exist_ok=True)
+    slot = root / slug
+    if not slot.exists():
+        # Publish both files together so readers never see a partial draft.
+        with TemporaryDirectory(dir=root, prefix=".new-paper-") as tmp:
+            staging = Path(tmp)
+            (staging / TEX_NAME).write_text(draft_tex(title), encoding="utf-8")
+            write_paper_meta(staging, {"title": title})
+            try:
+                staging.rename(slot)
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+    if slot.is_symlink() or not (slot / TEX_NAME).is_file():
+        raise HTTPException(409, "Папка статьи уже занята.")
+    return paper_entry(project_id, slug, slot)
 
 
 @router.post("/projects/{project_id}/paper")
@@ -372,6 +416,77 @@ def _require_paper_slot(project_id: str, slug: str) -> tuple[str, Path]:
     if slot_dir is None:
         raise HTTPException(404, f"Статья «{normalized}» не найдена")
     return normalized, slot_dir
+
+
+def _manuscript_slot(project_id: str, slug: str) -> Path:
+    parse_project(project_id)
+    try:
+        normalized = normalize_paper_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(400, "Некорректное имя статьи.") from exc
+    root = paper_dir(project_id)
+    slot = get_paper_slot_dir(project_id, normalized)
+    if slot is None:
+        if normalized != DEFAULT_PAPER_SLUG:
+            raise HTTPException(404, "Статья не найдена.")
+        slot = root
+    if root.is_symlink() or slot.is_symlink():
+        raise HTTPException(400, "Папка статьи является ссылкой.")
+    return slot
+
+
+@router.get("/projects/{project_id}/papers/{slug}/files")
+def get_manuscript_files(project_id: str, slug: str) -> dict:
+    return manuscript_tree(_manuscript_slot(project_id, slug))
+
+
+@router.post("/projects/{project_id}/papers/{slug}/files", status_code=201)
+def add_manuscript_item(
+    project_id: str, slug: str, name: str = Form(...), folder: str = Form(""),
+    file: UploadFile | None = File(None),
+):
+    slot = _manuscript_slot(project_id, slug)
+    if (not name.strip() or name.startswith(".") or name.endswith((" ", "."))
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+            or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", name.split(".")[0].rstrip(), re.I)):
+        raise HTTPException(400, "Введите допустимое имя без пути.")
+    if folder and folder not in manuscript_tree(slot)["folders"]:
+        raise HTTPException(404, "Папка назначения недоступна.")
+    if file is None and name.casefold() in {"main.tex", "main.pdf", "paper.pdf", "paper.json", "status.json"}:
+        raise HTTPException(400, "Это имя зарезервировано для файла статьи.")
+    if file is not None:
+        if Path(name).suffix.lower() not in MANUSCRIPT_EXTENSIONS:
+            raise HTTPException(400, "Этот формат файла не поддерживается.")
+        if folder and name.casefold() == TEX_NAME:
+            raise HTTPException(400, "Поместите main.tex в корень статьи.")
+    slot.mkdir(parents=True, exist_ok=True)
+    target = slot / folder / name
+    try:
+        if file is None:
+            target.mkdir()
+        else:
+            temp = NamedTemporaryFile(dir=target.parent, prefix=".upload-", delete=False)
+            try:
+                with temp:
+                    shutil.copyfileobj(file.file, temp)
+                os.link(temp.name, target)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
+    except FileExistsError as exc:
+        raise HTTPException(409, f"«{name}» уже существует в этой папке.") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Папка назначения недоступна.") from exc
+    return {"path": target.relative_to(slot).as_posix()}
+
+
+@router.get("/projects/{project_id}/papers/{slug}/file")
+def get_manuscript_file(project_id: str, slug: str, path: str) -> FileResponse:
+    slot = _manuscript_slot(project_id, slug)
+    if path not in manuscript_tree(slot)["files"]:
+        raise HTTPException(404, "Файл статьи не найден")
+    file = slot / path
+    media = "text/plain" if file.suffix.lower() in MANUSCRIPT_TEXT else None
+    return FileResponse(file, media_type=media, headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/projects/{project_id}/papers/{slug}/comments")

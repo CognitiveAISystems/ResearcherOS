@@ -71,8 +71,18 @@ def _sdk_prompt(item_id: str) -> str:
     files = attachment_context(item)
     attached = ("\n\nПользователь приложил файлы к сообщению. Используй их как данные для задачи. "
                 "Список имён и локальных путей: " + json.dumps(files, ensure_ascii=False)) if files else ""
+    knowledge_guidance = ""
+    if "\n\nКонтекст: база знаний проекта (knowledge/ и research.json)." in item.get("question", ""):
+        knowledge_guidance = (
+            "\nПользователь работает в базе знаний выбранного проекта. По запросу на создание "
+            "документа запиши каждый документ отдельным .md непосредственно в knowledge/ "
+            "смонтированного koi-structure этого проекта. Проверь сохранённые файлы. "
+            "По запросу на изменение выводов работай с исследовательскими выводами проекта. "
+            "В ответе кратко перечисли названия обычным текстом. Локальные пути и ссылки "
+            "на файлы, карточки и отчёты добавляй только по явной просьбе пользователя.\n"
+        )
     return (prompt(item.get("project_id")) + "\n\n" + POLICY + "\n"
-            + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id))
+            + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id) + knowledge_guidance)
 
 
 def _base_sdk_prompt(item_id: str) -> str:
@@ -136,6 +146,11 @@ def _base_sdk_prompt(item_id: str) -> str:
             f"Conversation: {json.dumps([{'user': m['question'], 'assistant': m.get('answer')} for m in conversations.messages(conversation['id'])], ensure_ascii=False)}"
         )
     ctx = build_context(item_id)
+    if ctx.get("paper"):
+        return ("Обсуди с пользователем выбранную статью. Опирайся на её исходник и историю "
+                "этого диалога. При необходимости прочитай связанные файлы статьи по указанным путям. "
+                "Если статья недоступна, сообщи об этом. Редактируй только по просьбе пользователя.\n"
+                + json.dumps(ctx, ensure_ascii=False))
     arbor_request = ctx.get("user_question", "").strip().split(maxsplit=1)[0:1] == ["/koi-arbor-autoresearch"]
     if arbor_request and ctx.get("project_id"):
         from koi.agent_chat.research import coordinator_prompt

@@ -9,15 +9,22 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_paper_edit_panel_browser(tmp_path):
+def test_beta_paper_editor_uses_article_chat():
     html = (ROOT / "web/index.html").read_text()
+    assert 'id="paper-edit-panel"' not in html
+    assert 'id="paper-tex-input"' in html
+    assert 'data-paper-chat="quote"' in html
+
+
+def test_light_paper_edit_panel_browser(tmp_path):
+    html = (ROOT / "web/variants/light/index.html").read_text()
     start = html.index('<details id="paper-edit-panel"')
     stop = html.index('<div id="paper-tex-scroll"', start)
-    app_source = (ROOT / "web/app.js").read_text()
+    app_source = (ROOT / "web/variants/light/app.js").read_text()
     anchor = app_source[app_source.index('function paperProposalAnchorHtml('):app_source.index('function bindPaperCommentMarginEvents(')]
     diff = app_source[app_source.index('function paperProposalDiffHtml('):app_source.index('function paperProposalAnchorHtml(')]
     harness = f'''<!doctype html><html data-theme="dark"><head>
-      <link rel="stylesheet" href="/web/styles.css"><style>#proposal-fixture {{position:relative;margin-top:1rem}} #proposal-fixture .paper-proposal-anchor {{position:relative}}</style></head><body>
+      <link rel="stylesheet" href="/web/variants/light/styles.css"><style>#proposal-fixture {{position:relative;margin-top:1rem}} #proposal-fixture .paper-proposal-anchor {{position:relative}}</style></head><body>
       <main style="max-width:900px;margin:24px auto"><h1>Правки статьи</h1>{html[start:stop]}
       <div id="proposal-fixture"></div></main><script type="module">
       import {{ createPaperEditPanel }} from '/web/paper-edit-tasks.js';

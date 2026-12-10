@@ -4,7 +4,6 @@ const navIcon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${{
   plus: '<path d="M12 3v18M3 12h18"/>',
   compose: '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
   left: '<path d="m14 6-6 6 6 6"/>',
-  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   tree: '<rect x="9" y="2" width="6" height="5" rx="1.5"/><rect x="2" y="17" width="6" height="5" rx="1.5"/><rect x="16" y="17" width="6" height="5" rx="1.5"/><path d="M12 7v5M5 17v-5h14v5"/>',
   chat: '<path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>',
   all: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -24,6 +23,7 @@ export class ResearchChatNavigation {
     this.host.innerHTML = `<header class="research-chat-heading"><h2></h2><button type="button" class="conversation-icon-button" data-research-collapse aria-label="Свернуть панель" title="Свернуть панель">${navIcon("left")}</button></header>
       <div class="research-chat-search-row"><label class="research-chat-search"><span class="sr-only">Поиск по чатам</span>${navIcon("search")}<input type="search" placeholder="Поиск по чатам" aria-label="Поиск по чатам"></label><button type="button" class="btn research-create" data-research-create aria-label="Новый чат" title="Новый чат">${navIcon("compose")}</button></div>
       <div class="research-chat-entries"></div>`;
+    const foldButton = this.host.querySelector('[data-research-collapse]');
     this.searchInput = this.host.querySelector("input");
     sidebar.prepend(this.host);
     this.programs = document.createElement('nav');
@@ -47,7 +47,8 @@ export class ResearchChatNavigation {
     this.createButton = this.host.querySelector('[data-research-create]');
     if (this.quick) {
       this.host.querySelector('h2').tabIndex = 0;
-      this.host.querySelector('[data-research-collapse]').innerHTML = navIcon('panel');
+      foldButton.setAttribute('aria-controls', 'agent-chat-conversations agent-chat-content');
+      foldButton.id = "workspace-chat-fold";
       const add = this.addButton = document.createElement('button');
       add.type = 'button'; add.className = 'btn research-chat-add'; add.hidden = true;
       add.dataset.researchAddChat = '';
@@ -74,10 +75,7 @@ export class ResearchChatNavigation {
       old.replaceWith(form);
     }
     this.createButton.onclick = () => void this.create();
-    this.host.querySelector('[data-research-collapse]').onclick = () => {
-      collapse();
-      if (this.quick) rail.querySelector('#btn-agent-chat')?.focus();
-    };
+    foldButton.onclick = collapse;
     this.searchInput.oninput = event => { this.query = event.target.value; this.renderEntries(); };
     this.host.querySelector('.research-chat-entries').addEventListener('scroll', () => this.scheduleIndicators(), {passive: true});
     new ResizeObserver(() => this.scheduleIndicators()).observe(this.host);
@@ -174,7 +172,7 @@ export class ResearchChatNavigation {
     this.rail.querySelectorAll('.research-global-compose, .research-manage').forEach(button => button.disabled = Boolean(scope));
     document.querySelectorAll('#btn-new-project, #projects-archive-bar button').forEach(button => button.disabled = Boolean(scope));
     const create = this.createButton;
-    create.title = scope?.card_id ? 'Новый чат карточки' : scope ? 'Новый чат метода' : 'Новый чат';
+    create.title = scope?.kind === 'paper' ? 'Новый чат статьи' : scope?.card_id ? 'Новый чат карточки' : scope?.board_id ? 'Новый чат метода' : scope ? 'Новый чат проекта' : 'Новый чат';
     create.setAttribute('aria-label', create.title);
     const active = this.activeTree();
     const readingChat = this.sidebar.closest('.workspace').classList.contains('is-chat-open');
@@ -192,7 +190,7 @@ export class ResearchChatNavigation {
     if (this.quick && !this.tree && !['global', 'all'].includes(this.groupId)) this.tree = group?.trees[0] || null;
     if (this.quick && this.tree && !scope) this.quickTreeId = this.tree.id;
     if (this.quick) {
-      create.title = scope?.card_id ? 'Новый чат карточки' : scope ? 'Новый чат метода' : !['global', 'all'].includes(this.groupId) ? 'Новый чат программы' : 'Новый общий чат';
+      create.title = scope?.kind === 'paper' ? 'Новый чат статьи' : scope?.card_id ? 'Новый чат карточки' : scope?.board_id ? 'Новый чат метода' : scope ? 'Новый чат проекта' : !['global', 'all'].includes(this.groupId) ? 'Новый чат программы' : 'Новый общий чат';
       this.addButton.setAttribute('aria-label', create.title);
       create.title = 'Новый общий чат';
       create.setAttribute('aria-label', create.title);
@@ -224,6 +222,8 @@ export class ResearchChatNavigation {
       if (key) [...this.programs.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === key)?.focus({preventScroll: true});
     }
     const heading = (scope && controller.contextTitle) || group?.title || 'Чаты';
+    this.host.querySelector('.research-chat-heading').classList.toggle('shows-path-program',
+      !scope && !['all', 'global'].includes(group?.id) && Boolean(group?.trees.some(tree => tree.id === active)));
     this.host.querySelector('h2').textContent = heading;
     this.host.querySelector('h2').title = heading;
     if (this.quick) this.paintQuickIndicators();

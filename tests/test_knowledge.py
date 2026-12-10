@@ -132,12 +132,22 @@ def test_summary_contract_includes_docs_insights_and_reports(
         "insights": 1,
         "docs": 1,
         "reports": 1,
+        "pages": 0,
     }
     assert summary["docs"][0]["path"] == "knowledge/hypotheses.md"
     assert summary["docs"][0]["generated"] is True
     assert summary["hypotheses"][0]["insights"][0]["report"] == (
         "reports/cause/card-1.run.md"
     )
+
+
+def test_dashboard_includes_findings_outside_hypothesis(knowledge_project: Project) -> None:
+    method = next(node for node in knowledge_project.nodes if node.id == "method-1")
+    method.parent_id = "problem-1"
+    summary = knowledge.knowledge_summary(knowledge_project)
+    assert summary["stats"]["insights"] == 1
+    assert [item["id"] for item in summary["findings"]] == ["rq-1"]
+    assert summary["findings"][0]["report"] == "reports/cause/card-1.run.md"
 
 
 def test_write_is_idempotent_and_logs_verdict_changes(
@@ -162,3 +172,28 @@ def test_write_is_idempotent_and_logs_verdict_changes(
 
 def test_service_import_remains_compatible() -> None:
     assert importlib.import_module("koi.services.knowledge") is knowledge
+
+
+def test_blank_document_create_edit_and_rename(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from api.routers import knowledge as routes
+
+    monkeypatch.setattr(routes, "get_project", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes, "koi_root", lambda _: tmp_path)
+    first = routes.create_blank_document("demo")["path"]
+    second = routes.create_blank_document("demo")["path"]
+    assert first != second
+    assert (tmp_path / first).read_bytes() == b""
+    source = Path(first).name
+    edit = routes.DocumentEdit(name="Наблюдения.md", content="Первый абзац", previous_content="")
+    renamed = routes.save_document("demo", source, edit)["path"]
+    assert not (tmp_path / first).exists()
+    assert (tmp_path / renamed).read_text(encoding="utf-8") == edit.content
+    for name, previous in [(Path(second).name, edit.content), (edit.name, ""), ("hypotheses.md", edit.content)]:
+        with pytest.raises(HTTPException) as error:
+            routes.save_document("demo", edit.name, routes.DocumentEdit(
+                name=name, content="Другой текст", previous_content=previous,
+            ))
+        assert error.value.status_code == 409
+    assert (tmp_path / second).read_bytes() == b""
+    assert (tmp_path / renamed).read_text(encoding="utf-8") == edit.content

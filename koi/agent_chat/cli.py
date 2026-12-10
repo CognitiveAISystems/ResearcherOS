@@ -139,6 +139,29 @@ def build_context(item_id: str) -> dict:
             "card_link_instructions": CARD_LINK_INSTRUCTIONS,
         }
 
+    if item.get("paper_slug"):
+        from koi.agent_chat.conversations import messages
+        from koi.paper.catalog import get_paper_slot_dir, read_paper_meta, find_pdf
+        slug = item["paper_slug"]
+        slot = get_paper_slot_dir(item["project_id"], slug)
+        paper = {"slug": slug, "available": slot is not None}
+        if slot is not None:
+            tex = slot / "main.tex"
+            pdf = find_pdf(slot)
+            paper.update(title=read_paper_meta(slot).get("title") or slug, directory=str(slot),
+                         main_tex=str(tex) if tex.is_file() else None, pdf=str(pdf) if pdf else None)
+            if tex.is_file():
+                with tex.open(encoding="utf-8", errors="replace") as stream:
+                    paper["source_excerpt"] = stream.read(32000)
+        return {
+            "queue_id": item_id, "project_id": item["project_id"], "paper": paper,
+            "user_question": item["question"], "purpose": item.get("purpose", "agent"),
+            "history": [{"user": turn["question"], "assistant": turn.get("answer")}
+                        for turn in reversed(messages(item["conversation_id"])[:20])
+                        if turn["enqueued_at"] < item["enqueued_at"]],
+            "attachments": attachments, "glossary": vocabulary,
+        }
+
     project = load_project(item["project_id"], sync_reports=False)
     if project is None:
         raise SystemExit(f"Project not found: {item['project_id']}")

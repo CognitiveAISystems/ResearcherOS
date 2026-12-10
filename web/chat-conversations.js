@@ -178,7 +178,7 @@ export class ChatConversations {
       if (this.main && this.contextScope) { event.preventDefault(); return; }
       const entry = event.target.closest("[data-conversation]");
       const row = this.rows.find(r => r.id === entry?.dataset.conversation);
-      if (!row || row.pending || row.kind === "git_sync") { event.preventDefault(); return; }
+      if (!row || row.pending || ["git_sync", "paper"].includes(row.kind)) { event.preventDefault(); return; }
       this.dragging = true;
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("application/x-researcheros-chat", row.id);
@@ -321,6 +321,10 @@ export class ChatConversations {
 
   acceptsScope(scope) {
     const context = this.main && this.contextScope;
+    if (context?.paper_slug && scope?.paper_slug !== context.paper_slug) return false;
+    if (context?.document_path && scope?.document_path !== context.document_path && !scope?.knowledge_paths?.includes(context.document_path)) return false;
+    if (context?.kind && scope?.kind !== context.kind) return false;
+    if (context?.project_id && !context.board_id && (scope?.board_id || scope?.card_id || scope?.kind === "git_sync")) return false;
     return !context || ['project_id', 'board_id', 'card_id'].every(key => !context[key] || scope?.[key] === context[key]);
   }
 
@@ -359,10 +363,11 @@ export class ChatConversations {
   }
 
   async ensure() {
-    if (this.row && !this.acceptsScope(this.row)) throw new Error('Этот чат не относится к открытой карточке или методу.');
+    if (this.row && !this.acceptsScope(this.row)) throw new Error('Этот чат относится к другому контексту.');
     if (!this.row) {
+      const epoch = this.epoch;
       const data = await this.api.createConversation(this.creationScope());
-      if (!this.acceptsScope(data.item)) throw new Error('Контекст изменился. Повторите отправку в открытой карточке.');
+      if (epoch !== this.epoch || !this.acceptsScope(data.item)) throw new Error('Контекст изменился. Повторите отправку в выбранном чате.');
       this.row = data.item;
       this.epoch++;
     }
@@ -674,7 +679,7 @@ export class ChatConversations {
     create.dataset.newChat = ""; create.dataset.focusKey = "new";
     create.append(icon("compose"), this.main && !this.currentProjectOnly ? "Новый общий чат" : "Новый чат");
     this.sidebar.append(create);
-    if (this.row && this.row.kind !== "git_sync") {
+    if (this.row && !["git_sync", "paper"].includes(this.row.kind)) {
       const move = document.createElement("button");
       move.type = "button"; move.className = "btn conversation-create conversation-move-accessible";
       move.dataset.moveChat = ""; move.dataset.focusKey = "move";
@@ -818,7 +823,7 @@ export class ChatConversations {
     const button = document.createElement("button");
     button.type = "button"; button.className = "conversation-entry";
     button.dataset.conversation = row.id; button.dataset.focusKey = row.id;
-    button.draggable = !row.pending && row.kind !== "git_sync";
+    button.draggable = !row.pending && !["git_sync", "paper"].includes(row.kind);
     button.setAttribute("aria-pressed", String(row.id === this.row?.id));
     button.classList.toggle('has-unread', Boolean(row.unread));
     button.classList.toggle('has-activity', Boolean(row.agent_active));

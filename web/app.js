@@ -1,3 +1,6 @@
+import { mountKnowledgeEditor } from "./knowledge-editor.js";
+import { mountKnowledgeDashboard } from "./knowledge-dashboard.js";
+import { uploadKnowledgeDocument } from "./knowledge-upload.js";
 import { bindModelSettings, codexOptions } from "./chat-model-settings.js";
 import { layoutDraftTree } from "./lab-draft-layout.js";
 import { organizer, commitCanvas } from "./lab-organizer.js";
@@ -8,7 +11,10 @@ import { renderMessageCard, ChatConversations } from "./chat-conversations.js";
 import { ResearchChatNavigation } from "./research-chat-navigation.js";
 import { initAppVariant, usesChatNavigation, preserveVariantDrafts, restoreVariantDrafts } from "./app-variant.js";
 import { attachReportChatResize, attachMainChatResize } from "./report-chat-resize.js";
-import { createPaperEditPanel } from "./paper-edit-tasks.js";
+import { createPaperPreview } from "./paper-pdf-preview.js";
+import { bindPaperSelectionActions, formatPaperReferences, paperSourceReference, parsePaperRange } from "./paper-selection.js";
+import { bindPaperResizers } from "./paper-resize.js";
+import { createPaperFiles } from "./paper-files.js";
 import { attachSkillMenu, reportChatCommand } from "./chat-skills.js";
 import { confirmResearchScope, isResearchStart } from "./research-scope.js";
 import { ReportEditor, EMPTY_REPORT, applySetup, setupWouldShrink } from "./report-editor.js";
@@ -2186,7 +2192,7 @@ function openCanvasHistory(projectId = null, nodeId = null) {
       document.querySelector(".canvas-history-trigger")?.setAttribute("aria-expanded", String(panel.matches(":popover-open")));
     });
   }
-  const anchor = document.querySelector(".header-history")?.getBoundingClientRect();
+  const anchor = document.querySelector(".header-history:not([hidden])")?.getBoundingClientRect();
   if (anchor) {
     panel.style.inset = `${anchor.bottom + 7}px auto auto ${Math.max(8, Math.min(anchor.left, innerWidth - 287))}px`;
   }
@@ -2624,8 +2630,8 @@ function mountCanvasOrganizer(root) {
     </div>`);
   const topbar = document.querySelector(".topbar-row");
   if (topbar) {
-    topbar.insertAdjacentHTML("beforeend", `
-      <div class="header-history">
+    topbar.querySelector(".topbar-start").insertAdjacentHTML("afterend", `
+      <div class="header-history" hidden>
         <div class="ux-tools" role="toolbar" aria-label="История изменений">
           <button type="button" data-tree-history="undo" title="Отменить (Ctrl/⌘+Z)" aria-label="Отменить" disabled><span class="liquid-icon liquid-icon--Undo" aria-hidden="true"></span></button>
           <button type="button" data-tree-history="redo" title="Повторить (Ctrl/⌘+Shift+Z)" aria-label="Повторить" disabled><span class="liquid-icon liquid-icon--Redo" aria-hidden="true"></span></button>
@@ -2645,14 +2651,6 @@ function mountCanvasOrganizer(root) {
       event.preventDefault();
       if (!event.repeat) void replayTreeAction(redo);
     });
-    const alignHistory = () => {
-      const left = root.getBoundingClientRect().left - topbar.getBoundingClientRect().left;
-      topbar.style.setProperty("--history-anchor", `${Math.max(116, left)}px`);
-    };
-    const resize = new ResizeObserver(alignHistory);
-    resize.observe(root);
-    resize.observe(topbar);
-    alignHistory();
     topbar.querySelector(".canvas-history-trigger").onclick = () => {
       const panel = document.getElementById("canvas-history");
       if (panel?.matches(":popover-open")) panel.hidePopover();
@@ -2985,8 +2983,13 @@ function recordProjectAttention(id) {
   activateAttentionProject(id);
 }
 
+function isTreeWorkspaceActive() {
+  const current = document.querySelector(".workspace-dock__item[aria-current='page']");
+  return !current || current.getAttribute("href") === "#mindmap-viewport";
+}
+
 function updateProjectAttention() {
-  if (document.hidden || !state.lab || document.body.classList.contains("modal-open") ||
+  if (document.hidden || !state.lab || !isTreeWorkspaceActive() || document.body.classList.contains("modal-open") ||
       labCamera?.viewport.classList.contains("is-panning") || labCamera?._anim) {
     projectAttention.reset();
     return;
@@ -3052,7 +3055,7 @@ function finishLabPan({ context, rawY, startY, pointerType, velocityY, lastMotio
 }
 
 function updateLabZoomMode() {
-  if (organizer.view || !labWorldLayoutFull?.placements.length) return;
+  if (!isTreeWorkspaceActive() || organizer.view || !labWorldLayoutFull?.placements.length) return;
   const view = labCamera.viewportWorldRect();
   const contains = b => b.left >= view.x && b.right <= view.x + view.width &&
     b.top >= view.y && b.bottom <= view.y + view.height;
@@ -3655,6 +3658,11 @@ function updateViewChrome() {
   updateCanvasHint();
   const mode = getViewMode();
   document.body.dataset.viewMode = mode;
+  const current = {chief: "home", teamlead: "program", researcher: "tree"}[mode];
+  for (const crumb of document.querySelectorAll("#tree-context [data-path-level]")) {
+    if (crumb.dataset.pathLevel === current) crumb.setAttribute("aria-current", "location");
+    else crumb.removeAttribute("aria-current");
+  }
   const modeSelect = document.getElementById("view-mode-select");
   if (modeSelect) modeSelect.value = mode;
   document.querySelectorAll("[data-view-mode]").forEach((btn) => {
@@ -3906,7 +3914,7 @@ function showModal(id) {
   document.getElementById(id).classList.remove("hidden");
   document.body.classList.add("modal-open");
   if (rqBellPanelOpen) setRqBellPanelOpen(false);
-  if (["kanban-modal", "card-report-modal"].includes(id)) void syncWorkspaceChatContext();
+  if (["kanban-modal", "card-report-modal", "paper-modal"].includes(id)) void syncWorkspaceChatContext();
 }
 
 function hideModal(id) {
@@ -3919,10 +3927,22 @@ function hideModal(id) {
     if (frame) frame.src = "about:blank";
   }
   document.getElementById(id).classList.add("hidden");
+  if (id === "knowledge-modal" && new URLSearchParams(location.search).has("knowledge")) {
+    const url = new URL(location.href);
+    url.searchParams.delete("path");
+    url.searchParams.delete("knowledge");
+    url.searchParams.delete("discuss");
+    history.replaceState(history.state, "", url);
+  }
+  if (id === "knowledge-modal" && knowledgeChatContext) {
+    knowledgeChatContext = null;
+    document.body.classList.remove("has-knowledge-chat");
+    void syncWorkspaceChatContext();
+  }
   if (id === "kanban-modal") for (const popup of document.querySelectorAll('.kanban-header-popover:popover-open')) popup.hidePopover();
   if (id === "node-modal") resetNodeModal();
   if (id === "method-questions-modal") resetMethodQuestionsEditMode();
-  if (["kanban-modal", "card-report-modal"].includes(id)) void syncWorkspaceChatContext();
+  if (["kanban-modal", "card-report-modal", "paper-modal"].includes(id)) void syncWorkspaceChatContext();
   if (!document.querySelector(".modal:not(.hidden)")) {
     document.body.classList.remove("modal-open");
   }
@@ -8497,6 +8517,7 @@ async function loadProjectList(activeId) {
   if (!grouped) {
     const flat = await KoiApi.listProjects();
     const synthetic = { groups: [], ungrouped: flat };
+    populateTreeContext(synthetic, currentId);
     renderProjectsArchiveBar(synthetic);
     if (ul) {
       let html = renderProgramGroup(
@@ -8513,6 +8534,7 @@ async function loadProjectList(activeId) {
     return flat;
   }
 
+  populateTreeContext(grouped, currentId);
   renderProjectsArchiveBar(grouped);
 
   if (titleEl && grouped.laboratory?.title) {
@@ -8557,7 +8579,45 @@ async function loadProjectList(activeId) {
   return list;
 }
 
+function populateTreeContext(grouped, currentId) {
+  if (!researchChatNavigation?.quick) return;
+  const select = document.getElementById("tree-context-select");
+  const hidden = hiddenCompositeMemberIds(grouped);
+  const groups = [];
+  for (const group of sidebarGroups(grouped)) {
+    const options = document.createElement("optgroup");
+    options.label = group.title || (grouped.groups?.length ? "Без программы" : "Проекты");
+    for (const tree of programLayoutItems(group, hidden)) {
+      if (isTreeArchived(tree.id)) continue;
+      const number = options.childElementCount + 1;
+      const option = new Option(`Дерево ${number} — ${tree.title}`, tree.id);
+      option.dataset.number = number;
+      options.append(option);
+    }
+    if (options.childElementCount) groups.push(options);
+  }
+  select.replaceChildren(...groups);
+  syncTreeContext(currentId);
+}
+
+function syncTreeContext(id) {
+  const select = document.getElementById("tree-context-select");
+  const path = document.getElementById("tree-context");
+  select.value = id || "";
+  const option = select.selectedOptions[0];
+  path.hidden = !select.options.length;
+  const program = path.querySelector(".tree-context__program");
+  program.textContent = program.title = option?.parentElement.label || "";
+  const tree = path.querySelector(".tree-context__name");
+  tree.textContent = option ? `дерево ${option.dataset.number}` : "";
+  tree.title = option?.textContent || "";
+  for (const element of [program, tree, ...path.querySelectorAll(".tree-context__trail > span")]) {
+    element.hidden = !option;
+  }
+}
+
 function setActiveProjectInList(id) {
+  syncTreeContext(id);
   const canvasButton = document.getElementById("btn-project-canvas");
   if (canvasButton) canvasButton.disabled = !id;
   document.querySelectorAll(".lab-project-frame, .lab-tree-edges, .lab-project-nodes").forEach((el) => {
@@ -9189,7 +9249,32 @@ function agentChatTypingHtml() {
     '<span>Агент отвечает…</span></div>';
 }
 
+let knowledgeChatContext = null;
+
+async function openKnowledgeChat({list = false, projectId = knowledgeState.projectId || state.project?.id, path = knowledgeState.docPath, question = ""} = {}) {
+  if (!projectId || isCompositeVirtualId(projectId) || !mainConversations) return;
+  knowledgeChatContext = {projectId, path, question, trigger: document.activeElement};
+  const context = knowledgeChatContext;
+  document.body.classList.add("has-knowledge-chat");
+  await syncWorkspaceChatContext();
+  if (knowledgeChatContext !== context) return;
+  if (list) {
+    document.getElementById("workspace").classList.remove("is-chat-list-hidden", "is-managing-trees");
+    if (rqBellPanelOpen) setRqBellPanelOpen(false);
+  }
+  toggleAgentChatPanel(!list);
+  updateAgentChatScope();
+}
+
 function agentChatContext() {
+  const paperScope = mainConversations?.contextScope || mainConversations?.row;
+  if (paperScope?.kind === "paper") {
+    return {method_id: null, node_id: null, label: mainConversations.contextTitle || "Чат статьи"};
+  }
+  if (knowledgeChatContext && agentChatProjectId() === knowledgeChatContext.projectId) {
+    const {path, question} = knowledgeChatContext;
+    return {method_id: null, node_id: null, label: question || path || "База знаний проекта"};
+  }
   const conversation = mainConversations?.row;
   const projectId = conversation?.project_id || mainConversations?.contextScope?.project_id;
   const boardId = conversation?.board_id || mainConversations?.contextScope?.board_id;
@@ -9429,6 +9514,13 @@ function bindGitPanel(log, row) {
   }
 }
 
+const knowledgeChatMarker = "\n\nКонтекст: база знаний проекта (knowledge/ и research.json).";
+
+function knowledgeReplyText(answer) {
+  // Older agents returned Markdown links to local project files.
+  return (answer || "").replace(/\[([^\]\n]+)\]\((?:\/|file:\/\/|sandbox:\/|[A-Za-z]:[\\/]|(?:knowledge|reports)\/)[^\n]*?\.md\)/gi, "$1");
+}
+
 function renderAgentChatLog({ scrollToBottom = false } = {}) {
   const log = document.getElementById("agent-chat-log");
   if (!log) return;
@@ -9440,7 +9532,9 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
   const items = [...agentChatItems].reverse().filter(item =>
     !gitChat || item.purpose !== "git_notice" || item.git_notice_version >= 5);
   if (!items.length && !gitChat) {
-    log.innerHTML = '<div class="agent-chat-empty"><p>Обсудите проект или дайте агенту задачу.</p></div>';
+    const hint = (mainConversations?.row || mainConversations?.contextScope)?.kind === "paper"
+      ? "Задайте вопрос по статье или попросите агента помочь с текстом." : "Обсудите проект или дайте агенту задачу.";
+    log.innerHTML = `<div class="agent-chat-empty"><p>${hint}</p></div>`;
     return;
   }
   const previousPending = new Set([...log.querySelectorAll(".is-pending")].map(el => el.dataset.id));
@@ -9454,16 +9548,18 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       const answering = item.streaming || item.acp_active || item.live;
       const isWarning = item.answer_kind === "warning";
       const pendingLabel = agentChatPendingLabel(item);
+      const knowledgeTurn = item.question?.includes(knowledgeChatMarker);
+      const reply = knowledgeTurn ? knowledgeReplyText(item.answer) : item.answer;
       let answerHtml;
       if (item.streaming) {
-        answerHtml = `<div class="agent-chat-reply reply">${formatAgentChatReply(item.answer)}</div>`;
+        answerHtml = `<div class="agent-chat-reply reply">${formatAgentChatReply(reply)}</div>`;
       } else if (isProcessing && answering) {
         answerHtml = agentChatTypingHtml();
       } else if (pending) {
         answerHtml =
           `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(pendingLabel)}</div>`;
       } else {
-        const answer = gitChat ? (item.answer || "").replace(/(?:^|\n)Изменённые файлы:[\s\S]*/, "").trim() : item.answer;
+        const answer = gitChat ? (item.answer || "").replace(/(?:^|\n)Изменённые файлы:[\s\S]*/, "").trim() : reply;
         answerHtml = `<div class="agent-chat-reply${isWarning ? " agent-chat-reply--warning" : ""}">${formatAgentChatReply(answer || "")}</div>`;
         const push = Array.isArray(item.git_selection);
         if (gitChat && item.purpose === "git_chat" && (push || item.question.startsWith("Объединить "))) {
@@ -9480,14 +9576,14 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       return (
         `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}">` +
         (item.purpose === "git_notice" ? "" : `<div class="agent-chat-q-row">` +
-        `<p class="agent-chat-q me2">${escapeHtml(item.question)}</p>` +
+        `<p class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : escapeHtml(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</p>` +
         agentChatDeliveryHtml(item) +
         `</div>`) +
         (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${item.attachments.map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
         answerHtml +
         (pending && item.streaming ? agentChatTypingHtml() : "") +
         agentChatContextSuggestionsHtml(item) +
-        agentChatCardLinkHtml(item, mainConversations?.row) +
+        (knowledgeTurn ? "" : agentChatCardLinkHtml(item, mainConversations?.row)) +
         `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>` +
         `</article>`
       );
@@ -9513,6 +9609,7 @@ async function refreshAgentChat({ scrollToBottom = false } = {}) {
     const data = await mainConversations.refresh();
     if (!data) return;
     agentChatItems = withLiveAnswer(data);
+    void refreshKnowledgeAfterChat(data);
     syncConversationAgent(mainConversations, "agent-chat");
     renderAgentChatLog({ scrollToBottom });
     if (!document.getElementById("agent-chat-activity")?.classList.contains("hidden")) {
@@ -9607,26 +9704,75 @@ function updateAgentChatScope() {
   }
 }
 
+let foldedChat = null;
+
+function workspaceChatVisible(workspace) {
+  if (isPaperModalOpen() && !activePaperEntry()) return false;
+  if (!document.getElementById("knowledge-modal").classList.contains("hidden") && !knowledgeChatContext) return false;
+  return workspace.classList.contains("is-chat-open") || !workspace.classList.contains("is-chat-list-hidden");
+}
+
+function syncChatChevron() {
+  const button = document.getElementById("workspace-chat-fold");
+  if (!button) return;
+  const workspace = document.getElementById("workspace");
+  const panel = document.getElementById("agent-chat-panel");
+  const visible = workspaceChatVisible(workspace);
+  let target = ".research-chat-heading";
+  if (!visible) target = ".conversation-rail";
+  else if (workspace.classList.contains("is-chat-open")) target = ".agent-chat-header";
+  else if (workspace.classList.contains("is-managing-trees")) target = ".unified-navigation-heading";
+  const header = panel.querySelector(target);
+  if (button.parentElement !== header) {
+    const focused = document.activeElement === button;
+    if (visible) header.append(button);
+    else header.prepend(button);
+    if (focused) button.focus({preventScroll: true});
+  }
+  button.disabled = isPaperModalOpen() && !activePaperEntry();
+  button.title = visible ? "Свернуть чат" : "Развернуть чат";
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-expanded", String(visible));
+}
+
 function syncWorkspaceSidebarToggle() {
+  syncChatChevron();
   const trigger = document.getElementById("btn-agent-chat");
-  if (!usesChatNavigation()) {
-    const open = document.getElementById("workspace")?.classList.contains("is-chat-open");
-    const label = open ? "Закрыть чат" : "Открыть чат";
-    trigger?.setAttribute("aria-expanded", String(open));
-    trigger?.setAttribute("aria-label", label);
-    if (trigger) trigger.title = label;
+  const workspace = document.getElementById("workspace");
+  const knowledge = usesChatNavigation() && !document.getElementById("knowledge-modal").classList.contains("hidden");
+  const reading = workspace.classList.contains("is-chat-open");
+  const paper = usesChatNavigation() && isPaperModalOpen();
+  if (paper && trigger) {
+    const visible = reading || !workspace.classList.contains("is-chat-list-hidden");
+    const label = visible ? "Скрыть чаты статьи" : "Показать чаты статьи";
+    trigger.disabled = !activePaperEntry();
+    trigger.setAttribute("aria-expanded", String(visible && !trigger.disabled));
+    trigger.setAttribute("aria-label", label);
+    trigger.title = label;
     return;
   }
-  const open = !document.getElementById("workspace")?.classList.contains("is-chat-list-hidden");
-  const label = open ? "Свернуть боковую панель" : "Развернуть боковую панель";
+  if (trigger) trigger.disabled = false;
+  const open = knowledge ? Boolean(knowledgeChatContext && !reading && !workspace.classList.contains("is-chat-list-hidden")) : reading;
+  const label = knowledge ? (open ? "Скрыть диалоги базы знаний" : "Показать диалоги базы знаний") : (open ? "Скрыть чат" : "Открыть чат");
   trigger?.setAttribute("aria-expanded", String(open));
   trigger?.setAttribute("aria-label", label);
   if (trigger) trigger.title = label;
 }
 
 function toggleWorkspaceSidebar() {
-  document.getElementById("workspace").classList.toggle("is-chat-list-hidden");
-  syncWorkspaceSidebarToggle();
+  const workspace = document.getElementById("workspace");
+  const visible = workspaceChatVisible(workspace);
+  const project = state.project?.id;
+  const scope = mainConversations?.contextScope;
+  const conversationId = mainConversations?.row?.id;
+  if (!visible && !document.getElementById("knowledge-modal").classList.contains("hidden") && !knowledgeChatContext) {
+    void openKnowledgeChat({list: true});
+    return;
+  }
+  const resume = !visible && foldedChat && foldedChat.project === project && foldedChat.scope === scope && foldedChat.conversationId === conversationId;
+  foldedChat = visible && workspace.classList.contains("is-chat-open") ? {project, scope, conversationId} : null;
+  workspace.classList.toggle("is-chat-list-hidden", visible);
+  toggleAgentChatPanel(Boolean(resume));
   scheduleMindmapRender();
 }
 
@@ -10069,6 +10215,7 @@ async function submitAgentQuestion(e) {
     return;
   }
   const { method_id, node_id } = agentChatContext();
+  const knowledge = knowledgeChatContext?.projectId === projectId ? knowledgeChatContext : null;
   mainConversations.sending = true;
   mainConversations.syncSendButton();
   setAgentChatFormStatus("Отправляем вопрос…");
@@ -10091,10 +10238,14 @@ async function submitAgentQuestion(e) {
       board_id: conversation.board_id,
       card_id: conversation.card_id,
       git_snapshot: conversation.git_snapshot,
-      question: command.question,
+      question: knowledge ? command.question + "\n\n" + [
+        "Контекст: база знаний проекта (knowledge/ и research.json).",
+        knowledge.path && `Файл: ${knowledge.path}`,
+        knowledge.question && `Исследовательский вопрос: ${knowledge.question}`,
+      ].filter(Boolean).join("\n") : command.question,
       research_scope: researchScope || undefined,
       purpose: conversation.card_id ? command.purpose : command.purpose === "question" ? "question" : "agent",
-      report_markdown: conversation.card_id === state.reportCardId ? document.getElementById("card-report-editor").value : undefined,
+      report_markdown: conversation.card_id && conversation.card_id === state.reportCardId ? document.getElementById("card-report-editor").value : undefined,
       method_id: method_id || undefined,
       node_id: node_id || undefined,
       cli_agent: chatCliAgent(),
@@ -10894,9 +11045,84 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   const knowledgeButton = document.getElementById("btn-knowledge");
 
   const canvasButton = document.getElementById("btn-project-canvas");
-  function updateSelection() {
-    const active = workspace.querySelector(".project-canvas[open]") ? canvasButton : !literature.hidden ? related : !paper.classList.contains("hidden") ? paperButton
+  const treeModes = workspace.querySelector(".view-control--canvas");
+  function activeTool() {
+    return workspace.querySelector(".project-canvas[open]") ? canvasButton : !literature.hidden ? related : !paper.classList.contains("hidden") ? paperButton
       : !knowledge.classList.contains("hidden") ? knowledgeButton : treeLink;
+  }
+  async function changeTree(target) {
+    const tool = activeTool();
+    const wasKnowledgeChat = tool === knowledgeButton && Boolean(knowledgeChatContext);
+    if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
+    if (state.reportDirty && !await saveCardReport()) return;
+    if (paperState.texDirty && !await savePaperTex()) return;
+    const canvas = workspace.querySelector(".project-canvas[open]");
+    if (canvas && !await canvas.leaveCanvas()) return;
+    if (activeKnowledgeEditor) detachKnowledgeEditor();
+    if (tool === paperButton) stopPaperPollingAll();
+    if (!document.getElementById("card-report-modal").classList.contains("hidden")) closeCardReport();
+    if (!document.getElementById("kanban-modal").classList.contains("hidden")) hideModal("kanban-modal");
+    toggleAgentChatPanel(false);
+    researchChatNavigation.followActive = true;
+    researchChatNavigation.keepAllPrograms = false;
+    await focusLabProject(target, {animate: tool === treeLink, fitTree: true});
+    const url = new URL(location.href);
+    url.searchParams.set("project", target);
+    for (const key of ["board", "card", "paper", "paper_comment", "paper_range", "paper_rev", "path", "discuss"]) url.searchParams.delete(key);
+    if (tool === knowledgeButton) url.searchParams.set("knowledge", "1");
+    history.replaceState(history.state, "", url);
+
+    if (tool === knowledgeButton) {
+      await openKnowledgeModal();
+      if (wasKnowledgeChat && activeTool() === knowledgeButton) await openKnowledgeChat({list: true});
+    } else if (tool === related) {
+      if (isCompositeView() && !state.literatureBranchId) setLiteratureBranchId(primaryMemberProjectId());
+      openLiterature();
+    } else if (tool === paperButton) {
+      openPaperModal();
+    } else if (tool === canvasButton) {
+      await openActiveProjectCanvas();
+    }
+  }
+
+  const select = document.getElementById("tree-context-select");
+  const path = select.closest("nav");
+  path.addEventListener("click", async event => {
+    const level = event.target.closest("[data-path-level]")?.dataset.pathLevel;
+    if (!level) return;
+    if (activeTool() !== treeLink) {
+      if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
+      const canvas = workspace.querySelector(".project-canvas[open]");
+      if (canvas && !await canvas.leaveCanvas()) return;
+      treeLink.click();
+      if (activeTool() !== treeLink) return;
+    }
+    labNavigation?.goToLevel(level);
+  });
+  select.addEventListener("change", async () => {
+    const target = select.value;
+    syncTreeContext(state.project?.id);
+    if (!target || target === state.project?.id || select.disabled) return;
+    select.disabled = true;
+    try {
+      await changeTree(target);
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      select.disabled = false;
+      syncTreeContext(state.project?.id);
+    }
+  });
+
+  function updateSelection() {
+    const active = activeTool();
+    if ((active === related || active === canvasButton) && active.getAttribute("aria-current") !== "page" &&
+        document.documentElement.dataset.appVariant === "quick" && innerWidth <= 700) {
+      workspace.classList.add("is-chat-list-hidden");
+      toggleAgentChatPanel(false);
+    }
+    treeModes.hidden = active !== treeLink;
+    syncChatChevron();
     for (const button of [treeLink, related, paperButton, knowledgeButton, canvasButton]) {
       if (button === active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -10910,12 +11136,13 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   function leaveTool(event) {
     const canvas = workspace.querySelector(".project-canvas[open]");
     if (canvas) {
-      canvas.querySelector("[data-close]").click();
-      if (canvas.open) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        return;
-      }
+      const control = event.target.closest("button, a");
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void canvas.leaveCanvas().then(closed => {
+        if (closed && control?.isConnected) control.click();
+      });
+      return;
     }
     if (!paper.classList.contains("hidden")) {
       paper.querySelector(".modal-close").click();
@@ -10940,15 +11167,34 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     leaveTool(event);
     if (event.defaultPrevented || button !== related) return;
     event.preventDefault();
+    openLiterature();
+  }, true);
+  function openLiterature() {
     const url = new URL(related.href);
     url.searchParams.set("embedded", "1");
     if (literature.src !== url.href) literature.src = url.href;
     literature.hidden = false;
     updateSelection();
-  }, true);
-  for (const section of document.querySelectorAll(".conversation-rail, .view-control--canvas")) {
+  }
+  for (const section of document.querySelectorAll(".conversation-rail")) {
     section.addEventListener("click", event => {
-      if (event.target.closest("button, a")) leaveTool(event);
+      const control = event.target.closest("button, a");
+      if (!control || control.matches("#btn-agent-chat, [data-research-collapse]")) return;
+      if (!paper.classList.contains("hidden") && control.matches('.program-folder:not([data-program-id="global"]), .research-program:not([data-program-id="global"]):not([data-program-id="all"])')) {
+        event.stopPropagation();
+        if (activePaperEntry()) {
+          workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
+          toggleAgentChatPanel(false);
+        }
+        return;
+      }
+      if (!knowledge.classList.contains("hidden") && control.matches('.program-folder:not([data-program-id="global"])')) {
+        // Keep the current knowledge scope instead of invoking the folder's tree navigation.
+        event.stopPropagation();
+        void openKnowledgeChat({list: true});
+        return;
+      }
+      leaveTool(event);
     }, true);
   }
 }
@@ -10971,7 +11217,7 @@ function initUnifiedNavigation() {
   layout.prepend(layout.querySelector(".conversation-rail"), sidebar);
   const toolbar = document.querySelector(".topbar-row > .toolbar");
   const chatToggle = document.getElementById("btn-agent-chat");
-  chatToggle.setAttribute("aria-controls", "agent-chat-conversations");
+  chatToggle.setAttribute("aria-controls", "agent-chat-panel");
   chatToggle.classList.remove("btn-chat-toggle");
   chatToggle.classList.add("conversation-icon-button");
   layout.querySelector(".conversation-nav-toggle").remove();
@@ -10992,7 +11238,8 @@ function initUnifiedNavigation() {
   document.getElementById("mindmap-viewport").tabIndex = -1;
   dock.prepend(treeLink);
   mountResearchWorkspace(workspace, dock, treeLink);
-  toolbar.before(document.querySelector(".view-control--canvas"), dock);
+  dock.setAttribute("aria-label", "Рабочие области");
+  toolbar.before(dock);
   document.getElementById("agent-chat-panel").classList.remove("hidden");
   syncWorkspaceSidebarToggle(true);
   sidebar.setAttribute("aria-label", "Навигация по исследованиям");
@@ -11037,8 +11284,13 @@ function initUnifiedNavigation() {
       const trees = [...new Map(programs.flatMap(group => group.trees).map(tree => [tree.id, tree])).values()];
       return [...programs, {id: "all", title: "Все чаты", icon: "all", trees}, {id: "global", title: "Общие чаты", icon: "chat", trees: []}];
     },
-    chooseTree: id => {
+    chooseTree: async id => {
       if (id === "global") return;
+      if (activeKnowledgeEditor && !document.getElementById("knowledge-modal").classList.contains("hidden")) {
+        if (!await activeKnowledgeEditor.flush()) return;
+        detachKnowledgeEditor();
+        hideModal("knowledge-modal");
+      }
       if (state.lab?.projectsById?.[id]) return focusLabProject(id, {animate: true, fitTree: researchChatNavigation.quick});
       if (isCompositeVirtualId(id)) return switchComposite(id.slice("composite:".length));
       return switchProject(id);
@@ -11048,6 +11300,8 @@ function initUnifiedNavigation() {
         await closeReportModal();
         if (!document.getElementById("card-report-modal").classList.contains("hidden")) return false;
       }
+      if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return false;
+      if (knowledgeChatContext || activeKnowledgeEditor) hideModal("knowledge-modal");
       hideModal("kanban-modal");
       await syncWorkspaceChatContext();
     }, openList, collapse: toggleWorkspaceSidebar
@@ -11081,6 +11335,12 @@ function initUnifiedNavigation() {
     document.body.style.setProperty("--workspace-chat-edge", `${rect.width ? rect.right : 0}px`);
     document.body.style.setProperty("--workspace-header-bottom", `${document.querySelector(".topbar").getBoundingClientRect().bottom}px`);
   };
+  const path = document.getElementById("tree-context");
+  new ResizeObserver(() => {
+    workspace.style.setProperty("--tree-path-width", `${path.getBoundingClientRect().width}px`);
+  }).observe(path);
+  new MutationObserver(syncChatChevron).observe(workspace, {attributes: true, attributeFilter: ["class"]});
+  syncChatChevron();
   new ResizeObserver(positionWorkspace).observe(document.getElementById("agent-chat-panel"));
   new ResizeObserver(positionWorkspace).observe(document.querySelector(".topbar"));
   window.addEventListener("resize", () => {
@@ -11133,7 +11393,15 @@ async function syncWorkspaceChatContext() {
   if (isHubMode() || !usesChatNavigation() || !mainConversations) return;
   const visible = id => !document.getElementById(id).classList.contains("hidden");
   let scope = null, title = "";
-  if (visible("card-report-modal") && state.reportCardId) {
+  const paper = visible("paper-modal") && activePaperEntry();
+  if (paper) {
+    scope = {project_id: paper.project_id, kind: "paper", paper_slug: paper.slug};
+    title = [paperTabLabel(paper), paperTabContext(paper)].filter(Boolean).join(" · ");
+  } else if (visible("knowledge-modal") && knowledgeChatContext) {
+    scope = {project_id: knowledgeChatContext.projectId, kind: "knowledge"};
+    if (activeKnowledgeEditor && knowledgeState.docPath) scope.document_path = knowledgeState.docPath;
+    title = scope.document_path?.split("/").at(-1) || "Знания проекта";
+  } else if (visible("card-report-modal") && state.reportCardId) {
     scope = {project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId};
     title = document.getElementById("card-report-card-title").textContent;
   } else if (visible("kanban-modal")) {
@@ -11141,7 +11409,8 @@ async function syncWorkspaceChatContext() {
     const board = node && getBoardForNode(state.project, node);
     if (board) { scope = {project_id: boardWriteProjectId(board), board_id: board.id}; title = node.title; }
   }
-  document.body.classList.toggle("has-work-context", Boolean(scope));
+  document.body.classList.toggle("has-paper-chat", Boolean(paper));
+  document.body.classList.toggle("has-work-context", Boolean(scope) && !knowledgeChatContext && !paper);
   mainConversations.contextTitle = title;
   const entering = !mainConversations.contextScope && scope;
   const leaving = mainConversations.contextScope && !scope;
@@ -11152,11 +11421,16 @@ async function syncWorkspaceChatContext() {
   }
   if (leaving) workspace.classList.toggle("is-chat-list-hidden", workspace.dataset.contextPreviousListHidden === "true");
   if (scope) mainConversations.collapsedProjects.delete(scope.project_id);
+  const switchingPaper = paper && mainConversations.contextScope?.kind === "paper";
+  const keepFolded = switchingPaper && !workspace.classList.contains("is-chat-open") && workspace.classList.contains("is-chat-list-hidden");
   const changed = mainConversations.setContext(scope);
   if (scope && changed) {
-    workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
+    foldedChat = null;
+    workspace.classList.toggle("is-chat-list-hidden", Boolean(keepFolded || (paper && !switchingPaper && innerWidth <= 700)));
+    workspace.classList.remove("is-managing-trees");
     toggleAgentChatPanel(false);
   } else if (leaving) toggleAgentChatPanel(workspace.dataset.contextPreviousChatOpen === "true");
+  syncWorkspaceSidebarToggle();
   if (changed) { renderUnifiedNavigation(); agentChatItems = []; renderAgentChatLog(); await refreshAgentChat(); }
   else renderUnifiedNavigation();
 }
@@ -11323,13 +11597,34 @@ function initAgentChat() {
   document.getElementById("btn-chat-collapse")?.addEventListener("click", () => {
     document.getElementById("workspace").classList.remove("is-chat-list-hidden");
     toggleAgentChatPanel(false);
+    if (knowledgeChatContext) {
+      const trigger = knowledgeChatContext.trigger;
+      (trigger?.isConnected ? trigger : document.querySelector("#knowledge-modal .modal-close"))?.focus();
+      return;
+    }
     const selected = document.querySelector('#agent-chat-conversations [aria-pressed="true"]');
     (selected?.offsetParent ? selected : document.querySelector('.research-program[aria-pressed="true"]') || document.getElementById('btn-agent-chat'))?.focus();
   });
   document.getElementById("btn-agent-chat")?.addEventListener("click", () => {
-    if (usesChatNavigation()) toggleWorkspaceSidebar();
-    else toggleAgentChatPanel();
-    void refreshAppSettings();
+    const workspace = document.getElementById("workspace");
+    const open = workspace.classList.contains("is-chat-open");
+    if (usesChatNavigation() && isPaperModalOpen()) {
+      if (!activePaperEntry()) return;
+      toggleWorkspaceSidebar();
+      return;
+    }
+    if (usesChatNavigation() && !document.getElementById("knowledge-modal").classList.contains("hidden")) {
+      const showingList = knowledgeChatContext && !open && !workspace.classList.contains("is-chat-list-hidden");
+      if (showingList) {
+        workspace.classList.add("is-chat-list-hidden");
+        syncWorkspaceSidebarToggle();
+      } else {
+        void openKnowledgeChat({list: true});
+      }
+      return;
+    }
+    if (usesChatNavigation()) workspace.classList.add("is-chat-list-hidden");
+    toggleAgentChatPanel(!open);
   });
   document.getElementById("agent-chat-form")?.addEventListener("submit", (e) => {
     void submitAgentQuestion(e);
@@ -11418,7 +11713,7 @@ function initTheme() {
 
 /* ------------------------- База знаний проекта ------------------------- */
 
-const knowledgeState = { tab: "index", docPath: null };
+const knowledgeState = { tab: "index", docPath: null, projectId: null, request: 0 };
 
 /** Относительная ссылка из markdown → путь от корня проекта (с обработкой «..»). */
 function resolveKbPath(fromDoc, href) {
@@ -11434,12 +11729,6 @@ function resolveKbPath(fromDoc, href) {
 
 function updateKnowledgeChrome() {
   const isLog = knowledgeState.tab === "log";
-  const tabIndex = document.getElementById("knowledge-tab-index");
-  const tabLog = document.getElementById("knowledge-tab-log");
-  tabIndex?.classList.toggle("is-active", !isLog);
-  tabIndex?.setAttribute("aria-selected", String(!isLog));
-  tabLog?.classList.toggle("is-active", isLog);
-  tabLog?.setAttribute("aria-selected", String(isLog));
   const crumb = document.getElementById("knowledge-breadcrumb");
   if (crumb) {
     crumb.hidden = isLog || !knowledgeState.docPath;
@@ -11447,7 +11736,7 @@ function updateKnowledgeChrome() {
     if (cur) cur.textContent = knowledgeState.docPath || "";
   }
   const title = document.getElementById("knowledge-modal-title");
-  if (title && state.project) title.textContent = state.project.title;
+  if (title && state.project) title.textContent = state.lab?.projectsById?.[knowledgeState.projectId]?.title || state.project.title;
 }
 
 /** Перехват ссылок в контейнере: внутренние .md открываем в этой же модалке. */
@@ -11458,13 +11747,21 @@ function hookKnowledgeLinks(container) {
       a.setAttribute("target", "_blank");
       return;
     }
-    const resolved = resolveKbPath(knowledgeState.docPath, href);
+    const resolved = a.dataset.knowledgePath || resolveKbPath(knowledgeState.docPath, href);
     if (!resolved.endsWith(".md")) {
       a.removeAttribute("href");
       return;
     }
+    if (!isHubMode()) {
+      a.href = knowledgeDocumentUrl(knowledgeState.projectId, resolved);
+    }
     a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
+      if (!isHubMode()) {
+        openKnowledgeDocumentPage(knowledgeState.projectId, resolved);
+        return;
+      }
       knowledgeState.tab = "index";
       knowledgeState.docPath = resolved;
       void loadKnowledgeTab();
@@ -11482,7 +11779,7 @@ function renderKnowledgeMarkdown(md) {
     docPath && state.project
       ? (markdownPath) =>
           KoiApi.knowledgeAssetUrl(
-            state.project.id,
+            knowledgeState.projectId,
             resolveKbPath(docPath, markdownPath)
           )
       : undefined;
@@ -11491,183 +11788,180 @@ function renderKnowledgeMarkdown(md) {
   body.scrollTop = 0;
 }
 
-const KB_VERDICTS = {
-  supported: { mark: "✔", word: "подтверждена", cls: "supported" },
-  refuted: { mark: "✗", word: "опровергнута", cls: "refuted" },
-  open: { mark: "…", word: "открыта", cls: "open" },
-};
+let activeKnowledgeEditor = null;
 
-function kbInsightHtml(ins) {
-  const imp = Math.max(1, Math.min(5, ins.importance || 3));
-  const dots = "●".repeat(imp) + "○".repeat(5 - imp);
-  const cert =
-    ins.certainty === "definite"
-      ? '<span class="kb-cert kb-cert--definite" title="certainty: definite">точно</span>'
-      : '<span class="kb-cert kb-cert--tentative" title="certainty: tentative">предварительно</span>';
-  const report = ins.report
-    ? `<a href="${escapeHtml(ins.report)}" class="kb-link">отчёт</a>`
-    : "";
-  return `
-    <li class="kb-insight">
-      <div class="kb-insight-q">${escapeHtml(ins.question)}</div>
-      <div class="kb-insight-a">${escapeHtml(ins.narrative || ins.answer || "—")}</div>
-      <div class="kb-insight-meta">
-        <span class="kb-dots" title="Важность ${imp}/5">${dots}</span>
-        ${cert}
-        ${ins.card_id ? `<code title="Карточка эксперимента">${escapeHtml(ins.card_id)}</code>` : ""}
-        ${report}
-      </div>
-    </li>`;
+function knowledgeDocumentUrl(projectId, path) {
+  const url = new URL(location.href);
+  url.searchParams.set("project", projectId);
+  url.searchParams.set("knowledge", "1");
+  url.searchParams.delete("card");
+  url.searchParams.delete("discuss");
+  if (path) url.searchParams.set("path", path);
+  else url.searchParams.delete("path");
+  return url;
 }
 
-/** Вкладка «База» — структурированный дашборд из /knowledge/summary. */
-function renderKnowledgeDashboard(s) {
+function syncKnowledgeDocumentChats() {
+  if (!usesChatNavigation() || isHubMode() || document.getElementById("knowledge-modal").classList.contains("hidden")) return;
+  const workspace = document.getElementById("workspace");
+  const wasHidden = workspace.classList.contains("is-chat-list-hidden") && !workspace.classList.contains("is-chat-open");
+  knowledgeChatContext = {projectId: knowledgeState.projectId, path: knowledgeState.docPath, question: "", trigger: document.activeElement};
+  document.body.classList.add("has-knowledge-chat");
+  void syncWorkspaceChatContext();
+  if (wasHidden) {
+    workspace.classList.add("is-chat-list-hidden");
+    syncWorkspaceSidebarToggle();
+  }
+}
+
+function detachKnowledgeEditor() {
+  activeKnowledgeEditor?.dispose();
+  activeKnowledgeEditor = null;
+  const page = document.getElementById("knowledge-document-page");
+  page.hidden = true;
+  page.parentElement.querySelector(":scope > .modal-panel").inert = false;
+}
+
+async function openKnowledgeDocumentPage(projectId, path, push = true) {
+  const fromDocument = Boolean(activeKnowledgeEditor);
+  if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
+  detachKnowledgeEditor();
+  ++knowledgeState.request;
+  knowledgeState.projectId = projectId;
+  knowledgeState.docPath = path;
+  showModal("knowledge-modal");
+  const host = document.getElementById("knowledge-document-page");
+  host.hidden = false;
+  host.parentElement.querySelector(":scope > .modal-panel").inert = true;
+  if (push) {
+    if (!fromDocument) history.replaceState(history.state, "", knowledgeDocumentUrl(projectId, null));
+    history.pushState(null, "", knowledgeDocumentUrl(projectId, path));
+  }
+  activeKnowledgeEditor = mountKnowledgeEditor(host, projectId, path, {
+    documentUrl: next => knowledgeDocumentUrl(projectId, next),
+    openDocument: next => openKnowledgeDocumentPage(projectId, next),
+    renamed: next => {
+      knowledgeState.docPath = next;
+      syncKnowledgeDocumentChats();
+      if (!document.getElementById("knowledge-modal").classList.contains("hidden")) {
+        history.replaceState(history.state, "", knowledgeDocumentUrl(projectId, next));
+      }
+    },
+    close: () => {
+      const lastPath = knowledgeState.docPath;
+      detachKnowledgeEditor();
+      knowledgeState.docPath = null;
+      syncKnowledgeDocumentChats();
+      history.replaceState(history.state, "", knowledgeDocumentUrl(projectId, null));
+      void loadKnowledgeTab().then(() => {
+        document.querySelector(`#knowledge-body [data-knowledge-path="${CSS.escape(lastPath)}"]`)?.focus();
+      });
+    },
+  });
+  syncKnowledgeDocumentChats();
+}
+
+window.addEventListener("popstate", async () => {
+  const params = new URLSearchParams(location.search);
+  if (params.get("knowledge") === "1" && params.has("path")) {
+    await openKnowledgeDocumentPage(params.get("project"), params.get("path"), false);
+  } else if (activeKnowledgeEditor) {
+    if (!await activeKnowledgeEditor.flush()) return;
+    detachKnowledgeEditor();
+    knowledgeState.docPath = null;
+    if (params.get("knowledge") === "1") { syncKnowledgeDocumentChats(); void loadKnowledgeTab(); }
+    else hideModal("knowledge-modal");
+  }
+});
+
+let knowledgeChatRefreshPending = false;
+let knowledgeChatRevision = "";
+
+async function refreshKnowledgeAfterChat(data) {
+  const {projectId, request} = knowledgeState;
+  const modal = document.getElementById("knowledge-modal");
+  const visible = () => modal && !modal.classList.contains("hidden") && !activeKnowledgeEditor &&
+    !modal.querySelector("dialog[open]") && modal.querySelector(".knowledge-overview");
+  if (!visible() || knowledgeChatRefreshPending) return;
+  const revisions = (mainConversations.rows || [])
+    .filter(row => row.project_id === projectId && row.latest_answer_at)
+    .map(row => row.id + ":" + row.latest_answer_at);
+  if (data.conversation?.project_id === projectId) {
+    for (const item of data.items || []) {
+      if (item.status === "answered" && item.question?.includes(knowledgeChatMarker))
+        revisions.push(item.id + ":" + item.answered_at);
+    }
+  }
+  if (!revisions.length) return;
+  const revision = projectId + "|" + revisions.sort().join("|");
+  if (revision === knowledgeChatRevision) return;
+  knowledgeChatRefreshPending = true;
+  try {
+    const summary = await KoiApi.getKnowledgeSummary(projectId);
+    if (request !== knowledgeState.request || !visible()) return;
+    renderKnowledgeDashboard(summary);
+    knowledgeChatRevision = revision;
+  } catch {
+    // The normal conversation poll retries while this revision is pending.
+  } finally {
+    knowledgeChatRefreshPending = false;
+  }
+}
+
+function renderKnowledgeDashboard(summary) {
   const body = document.getElementById("knowledge-body");
   if (!body) return;
-  const st = s.stats || {};
-  const seg = (n, cls) =>
-    n
-      ? `<span class="kb-progress-seg kb-progress-seg--${cls}" style="flex:${n}"></span>`
-      : "";
-  const chips = `
-    <div class="kb-chips">
-      <span class="kb-chip kb-chip--supported" title="Подтверждённые гипотезы">✔ подтверждено: ${st.supported ?? 0}</span>
-      <span class="kb-chip kb-chip--refuted" title="Опровергнутые гипотезы">✗ опровергнуто: ${st.refuted ?? 0}</span>
-      <span class="kb-chip kb-chip--open" title="Открытые гипотезы">… открыто: ${st.open ?? 0}</span>
-      <span class="kb-chip" title="Инсайтов в research.json">инсайтов: ${st.insights ?? 0}</span>
-      <span class="kb-chip" title="Документов в knowledge/">документов: ${st.docs ?? 0}</span>
-      <span class="kb-chip" title="Отчётов по карточкам экспериментов">отчётов: ${st.reports ?? 0}</span>
-      <span class="kb-chip" title="Мастер-отчёты в pages/">pages: ${st.pages ?? 0}</span>
-    </div>
-    <div class="kb-progress" title="Гипотезы: ${st.supported ?? 0} ✔ · ${st.refuted ?? 0} ✗ · ${st.open ?? 0} открыто">
-      ${seg(st.supported, "supported")}${seg(st.refuted, "refuted")}${seg(st.open, "open")}
-    </div>`;
-  const problem = s.problem
-    ? `<p class="kb-problem"><strong>${escapeHtml(s.problem.title)}.</strong> ${escapeHtml(s.problem.summary || "")}</p>`
-    : "";
-  const hyps = (s.hypotheses || [])
-    .map((h) => {
-      const v = KB_VERDICTS[h.verdict] || KB_VERDICTS.open;
-      const insights = h.insights.length
-        ? `<details class="kb-hyp-insights"${h.verdict === "open" ? " open" : ""}>
-             <summary>инсайты (${h.insights.length})</summary>
-             <ul>${h.insights.map(kbInsightHtml).join("")}</ul>
-           </details>`
-        : '<p class="kb-hyp-none">Инсайтов пока нет — эксперимент не закрыт.</p>';
-      return `
-        <article class="kb-hyp kb-hyp--${v.cls}">
-          <header class="kb-hyp-head">
-            <span class="kb-verdict-pill kb-verdict-pill--${v.cls}">${v.mark} ${v.word}</span>
-            <h4>${escapeHtml(h.title)}</h4>
-          </header>
-          ${h.description ? `<p class="kb-hyp-desc">${escapeHtml(h.description)}</p>` : ""}
-          ${insights}
-        </article>`;
-    })
-    .join("");
-  const docs = (s.docs || [])
-    .map(
-      (d) => `
-      <a href="${escapeHtml(d.path)}" class="kb-doc">
-        <span class="kb-doc-title">${escapeHtml(d.title)}${d.generated ? ' <span class="kb-doc-auto">автоген</span>' : ""}</span>
-        ${d.summary ? `<span class="kb-doc-summary">${escapeHtml(d.summary)}</span>` : ""}
-      </a>`
-    )
-    .join("");
-  const pages = (s.pages || [])
-    .map(
-      (p) => `
-      <button type="button" class="kb-doc kb-page" data-page-id="${escapeHtml(p.id || "")}" data-page-title="${escapeHtml(p.title || "")}">
-        <span class="kb-doc-title">${escapeHtml(p.title || p.slug || "page")} <span class="kb-doc-auto">page</span></span>
-        ${p.slug ? `<span class="kb-doc-summary">pages/${escapeHtml(p.slug)}/</span>` : ""}
-      </button>`
-    )
-    .join("");
-  const log = (s.log_recent || [])
-    .slice(0, 3)
-    .map(
-      (sec) => `
-      <div class="kb-log-sec">
-        <div class="kb-log-stamp">${escapeHtml(sec.stamp)}</div>
-        ${renderMarkdown(sec.entries.map((e) => `- ${e}`).join("\n"), { collapsibleSections: false })}
-      </div>`
-    )
-    .join("");
-  body.innerHTML = `
-    <div class="kb-dash">
-      ${chips}
-      ${problem}
-      <h3 class="kb-h">Гипотезы</h3>
-      <div class="kb-hyps">${hyps || '<p class="md-empty">Гипотез пока нет.</p>'}</div>
-      <h3 class="kb-h">Документы знаний</h3>
-      <div class="kb-docs">${docs || '<p class="md-empty">Документов пока нет — положите .md в <code>knowledge/</code>.</p>'}</div>
-      <h3 class="kb-h">Мастер-отчёты (pages)</h3>
-      <div class="kb-docs">${pages || '<p class="md-empty">Нет pages — создайте HTML в <code>pages/</code> или через узел дерева.</p>'}</div>
-      <h3 class="kb-h">Последние пополнения <button type="button" class="btn kb-log-all" id="kb-open-log">весь журнал</button></h3>
-      <div class="kb-log">${log || '<p class="md-empty">Журнал пуст.</p>'}</div>
-    </div>`;
-  hookKnowledgeLinks(body);
-  body.querySelectorAll(".kb-page[data-page-id]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const pageId = btn.getAttribute("data-page-id");
-      if (!pageId || !state.project) return;
-      openMasterPageView(
-        state.project.id,
-        pageId,
-        btn.getAttribute("data-page-title") || ""
-      );
-    });
+  const projectId = summary.project_id;
+  mountKnowledgeDashboard(body, summary, {
+    upload: file => uploadKnowledgeDocument(projectId, file),
+    createBlank: () => KoiApi.createBlankKnowledgeDocument(projectId),
+    deleteDocument: isHubMode() ? null : name => KoiApi.deleteKnowledgeDocument(projectId, name),
+    openDocument: path => openKnowledgeDocumentPage(projectId, path),
+    discuss: options => openKnowledgeChat({ ...options, projectId }),
+    openPage: page => openMasterPageView(projectId, page.id, page.title),
+    hookLinks: hookKnowledgeLinks,
   });
-  document.getElementById("kb-open-log")?.addEventListener("click", () => {
-    knowledgeState.tab = "log";
-    void loadKnowledgeTab();
-  });
-  body.scrollTop = 0;
 }
 
 async function loadKnowledgeTab() {
-  if (!state.project) return;
+  const { projectId, docPath, tab } = knowledgeState;
+  if (!projectId) return;
+  const request = ++knowledgeState.request;
   updateKnowledgeChrome();
   const body = document.getElementById("knowledge-body");
   if (body) body.innerHTML = '<p class="md-empty">Загрузка…</p>';
   try {
-    if (knowledgeState.tab === "log") {
-      renderKnowledgeMarkdown(await KoiApi.getKnowledgeLog(state.project.id));
-    } else if (knowledgeState.docPath) {
-      renderKnowledgeMarkdown(
-        await KoiApi.getKnowledgeFile(state.project.id, knowledgeState.docPath)
-      );
+    if (tab === "log" || docPath) {
+      const md = tab === "log"
+        ? await KoiApi.getKnowledgeLog(projectId)
+        : await KoiApi.getKnowledgeFile(projectId, docPath);
+      if (request === knowledgeState.request) renderKnowledgeMarkdown(md);
     } else {
-      renderKnowledgeDashboard(await KoiApi.getKnowledgeSummary(state.project.id));
+      const summary = await KoiApi.getKnowledgeSummary(projectId);
+      if (request === knowledgeState.request) renderKnowledgeDashboard(summary);
     }
   } catch (err) {
-    if (body) body.innerHTML = `<p class="md-empty">Не удалось загрузить базу знаний: ${escapeHtml(err.message)}</p>`;
+    if (body && request === knowledgeState.request) body.innerHTML = `<p class="md-empty">Не удалось загрузить базу знаний: ${escapeHtml(err.message)}</p>`;
   }
 }
 
-function openKnowledgeModal() {
-  if (!state.project) return;
+window.addEventListener("pageshow", event => {
+  if (!activeKnowledgeEditor && event.persisted && knowledgeState.projectId && !document.getElementById("knowledge-modal").classList.contains("hidden")) void loadKnowledgeTab();
+});
+
+async function openKnowledgeModal() {
+  if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) {
+    showModal("knowledge-modal");
+    return;
+  }
+  detachKnowledgeEditor();
+  knowledgeState.projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+  if (!knowledgeState.projectId) return;
   knowledgeState.tab = "index";
   knowledgeState.docPath = null;
   showModal("knowledge-modal");
-  void loadKnowledgeTab();
+  await loadKnowledgeTab();
 }
-
-const paperEdits = createPaperEditPanel({
-  api: KoiApi,
-  save: () => savePaperTex({ quiet: true }),
-  onReview: async (projectId, slug) => {
-    const entry = activePaperEntry();
-    if (!entry || entry.project_id !== projectId || entry.slug !== slug) return;
-    await ensurePaperCollab(projectId, slug);
-    const event = await KoiApi.getPaperCollabProposal(projectId, slug);
-    if (activePaperEntry()?.project_id !== projectId || activePaperEntry()?.slug !== slug) return;
-    paperState.collabProposal = event?.proposal || null;
-    if (paperState.collabProposal) setPaperCommentsOpen(true);
-    renderPaperCollabProposal();
-    updatePaperSaveUi();
-  },
-});
 
 const PAPER_TOAST_MS = 3200;
 
@@ -11760,15 +12054,21 @@ function markPaperCopyButton(btn, copied = true) {
 
 /* --------------------- Статья по проекту (NeurIPS PDF) --------------------- */
 
+const paperPreview = createPaperPreview();
+const paperFiles = createPaperFiles(KoiApi, async () => {
+  if (await loadProjectPapers() === false || !isPaperModalOpen()) return;
+  renderPaperTabs();
+  await refreshPaperStatus();
+});
+
 const paperState = {
+  listRequest: 0,
   pollTimer: null,
   texPollTimer: null,
   versionsPollTimer: null,
   lastRemoteTexMtime: null,
   lastRemotePdfMtime: null,
   pendingRemoteTexMtime: null,
-  lastPdfStamp: null,
-  lastPdfKey: null,
   lastTexKey: null,
   activeKey: null,
   papers: [],
@@ -11785,6 +12085,7 @@ const paperState = {
   activeCommentId: null,
   composeOpen: false,
   pendingDeepLink: null,
+  workspaceRequest: 0,
   texDirty: false,
   texSaving: false,
   texCompiling: false,
@@ -11803,8 +12104,6 @@ const paperState = {
   paperSyncing: false,
   collabProposalResolving: false,
   gutterLineCount: 0,
-  progressSettingsOpen: false,
-  progressDeadlineTimer: null,
 };
 const PAPER_INBOX_CONFIGURED_KEY = "koi_paper_inbox_configured";
 const PAPER_TEX_POLL_MS = 3000;
@@ -11963,7 +12262,6 @@ async function resolvePaperProposalAll(accept) {
     const resolve = accept ? KoiApi.acceptPaperCollabProposal : KoiApi.rejectPaperCollabProposal;
     await resolve(entry.project_id, entry.slug, proposal.id);
     paperState.collabProposal = null;
-    await paperEdits.refresh();
   } catch (err) {
     showPaperToast(err.message || "Предложение изменилось", { variant: "error" });
   } finally {
@@ -12191,20 +12489,8 @@ function paperEls() {
     modal: document.getElementById("paper-modal"),
     title: document.getElementById("paper-modal-title"),
     tabs: document.getElementById("paper-tabs"),
-    progressWrap: document.getElementById("paper-progress-wrap"),
-    progressSummary: document.getElementById("paper-progress-summary"),
-    progressDeadlineBadge: document.getElementById("paper-progress-deadline-badge"),
-    progressSettings: document.getElementById("paper-progress-settings"),
-    progressSettingsToggle: document.getElementById("btn-paper-progress-settings"),
-    progressMain: document.getElementById("paper-progress-main"),
-    progressReferences: document.getElementById("paper-progress-references"),
-    progressAppendix: document.getElementById("paper-progress-appendix"),
-    progressDeadline: document.getElementById("paper-progress-deadline"),
-    progressSave: document.getElementById("btn-paper-progress-save"),
     generate: document.getElementById("btn-paper-generate"),
-    regenerate: document.getElementById("btn-paper-regenerate"),
     pdfLink: document.getElementById("paper-pdf-link"),
-    texLink: document.getElementById("paper-tex-link"),
     status: document.getElementById("paper-status"),
     empty: document.getElementById("paper-empty"),
     split: document.getElementById("paper-split"),
@@ -12233,304 +12519,156 @@ function paperEls() {
   };
 }
 
-function paperProgressHasConfig(progress = {}) {
-  return Boolean(
-    progress?.main_pages ||
-      progress?.references_pages ||
-      progress?.appendix_pages ||
-      progress?.deadline
-  );
-}
-
-function paperProgressTargetLabel(target) {
-  return target != null && target > 0 ? String(target) : "∞";
-}
-
-function paperProgressChipClass(current, target) {
-  if (target == null || target <= 0) return "is-unlimited";
-  if (current > target) return "is-over";
-  if (current >= target) return "is-complete";
-  if (current > 0) return "is-active";
-  return "is-empty";
-}
-
-function paperProgressFillPercent(current, target) {
-  if (target == null || target <= 0) {
-    return current > 0 ? 100 : 18;
-  }
-  if (target <= 0) return 0;
-  return Math.min(100, Math.round((current / target) * 100));
-}
-
-function paperProgressMetricHtml(label, current, target) {
-  const targetLabel = paperProgressTargetLabel(target);
-  const stateClass = paperProgressChipClass(current, target);
-  const fill = paperProgressFillPercent(current, target);
-  return `<span class="paper-progress-metric ${stateClass}" title="${escapeHtml(label)}">
-    <span class="paper-progress-metric__label">${escapeHtml(label)}</span>
-    <span class="paper-progress-metric__value">${current}/${escapeHtml(targetLabel)}</span>
-    <span class="paper-progress-metric__bar" aria-hidden="true"><span class="paper-progress-metric__fill" style="width:${fill}%"></span></span>
-  </span>`;
-}
-
-function paperTexByteLength() {
-  const text = paperState.texText ?? paperEls().texInput?.value ?? "";
-  return new TextEncoder().encode(String(text)).length;
-}
-
-function formatPaperKb(bytes) {
-  const kb = Number(bytes) / 1024;
-  if (!Number.isFinite(kb) || kb <= 0) return "0";
-  if (kb < 10) return kb.toFixed(1).replace(/\.0$/, "");
-  return String(Math.round(kb));
-}
-
-function paperRelayLimitMetricHtml() {
-  const bytes = paperTexByteLength();
-  const currentKb = formatPaperKb(bytes);
-  const stateClass = bytes > 0 ? "is-active" : "is-empty";
-  const title = `main.tex ${currentKb} КБ. Большие P2P-сообщения автоматически разбиваются на части; сохранение подтверждается по hash.`;
-  return `<span class="paper-progress-metric ${stateClass}" title="${escapeHtml(title)}">
-    <span class="paper-progress-metric__label">Синк</span>
-    <span class="paper-progress-metric__value">${escapeHtml(currentKb)} КБ</span>
-  </span>`;
-}
-
-function paperProgressDeadlineIconHtml() {
-  return `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 5.8v4.4l2.6 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-}
-
-function formatPaperDeadlineHours(hours, { compact = false } = {}) {
-  if (hours == null || Number.isNaN(hours)) return "";
-  const rounded = Math.max(0, Math.round(Math.abs(hours)));
-  if (hours >= 0) {
-    if (compact) {
-      if (rounded === 0) return "<1 ч";
-      if (rounded < 24) return `${rounded} ч`;
-      const days = Math.floor(rounded / 24);
-      const rest = rounded % 24;
-      return rest === 0 ? `${days} д` : `${days} д ${rest} ч`;
-    }
-    if (rounded === 0) return "до отправки меньше часа";
-    if (rounded === 1) return "до отправки 1 час";
-    if (rounded < 24) return `до отправки ${rounded} ч`;
-    const days = Math.floor(rounded / 24);
-    const rest = rounded % 24;
-    if (rest === 0) return `до отправки ${days} д`;
-    return `до отправки ${days} д ${rest} ч`;
-  }
-  if (compact) {
-    if (rounded === 0) return "просрочено";
-    if (rounded < 24) return `−${rounded} ч`;
-    return `−${Math.floor(rounded / 24)} д`;
-  }
-  if (rounded === 1) return "дедлайн прошёл 1 час назад";
-  if (rounded < 24) return `дедлайн прошёл ${rounded} ч назад`;
-  const days = Math.floor(rounded / 24);
-  return `дедлайн прошёл ${days} д назад`;
-}
-
-function computePaperDeadlineHoursLeft(deadline) {
-  if (!deadline) return null;
-  const parsed = Date.parse(deadline);
-  if (Number.isNaN(parsed)) return null;
-  return (parsed - Date.now()) / 3600000;
-}
-
-function isoToDatetimeLocalValue(iso) {
-  if (!iso) return "";
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return "";
-  const date = new Date(parsed);
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function datetimeLocalToIso(value) {
-  const text = String(value || "").trim();
-  if (!text) return null;
-  const parsed = Date.parse(text);
-  if (Number.isNaN(parsed)) return null;
-  return new Date(parsed).toISOString();
-}
-
-function parseOptionalPaperTargetInput(input) {
-  const text = String(input?.value ?? "").trim();
-  if (!text) return null;
-  const parsed = Number.parseInt(text, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function stopPaperProgressDeadlineTimer() {
-  if (paperState.progressDeadlineTimer) {
-    clearInterval(paperState.progressDeadlineTimer);
-    paperState.progressDeadlineTimer = null;
-  }
-}
-
-function startPaperProgressDeadlineTimer() {
-  stopPaperProgressDeadlineTimer();
-  paperState.progressDeadlineTimer = setInterval(() => {
-    renderPaperProgress(activePaperEntry());
-  }, 60000);
-}
-
-function renderPaperProgress(entry) {
-  const els = paperEls();
-  if (!els.progressWrap || !els.progressSummary) return;
-
-  if (!entry) {
-    els.progressWrap.classList.add("hidden");
-    els.progressDeadlineBadge?.classList.add("hidden");
-    stopPaperProgressDeadlineTimer();
-    return;
-  }
-
-  const progress = entry.progress || {};
-  const counts = entry.page_counts || null;
-  const hasConfig = paperProgressHasConfig(progress);
-  const hasCounts = Boolean(counts && counts.total > 0);
-
-  els.progressWrap.classList.remove("hidden");
-  const metrics = [paperRelayLimitMetricHtml()];
-
-  if (hasCounts || hasConfig || progress.main_pages != null) {
-    metrics.push(paperProgressMetricHtml("Главный", counts?.main ?? 0, progress.main_pages));
-  }
-
-  if (hasCounts || hasConfig || progress.references_pages != null) {
-    metrics.push(
-      paperProgressMetricHtml("Реф.", counts?.references ?? 0, progress.references_pages)
-    );
-  }
-
-  if (hasCounts || hasConfig || progress.appendix_pages != null) {
-    metrics.push(
-      paperProgressMetricHtml("Апп.", counts?.appendix ?? 0, progress.appendix_pages)
-    );
-  }
-
-  els.progressSummary.innerHTML = metrics.join("");
-
-  const hoursLeft =
-    entry.deadline_hours_left != null
-      ? entry.deadline_hours_left
-      : computePaperDeadlineHoursLeft(progress.deadline);
-  if (progress.deadline && els.progressDeadlineBadge) {
-    const deadlineText = formatPaperDeadlineHours(hoursLeft, { compact: true });
-    if (deadlineText) {
-      const urgent = hoursLeft != null && hoursLeft >= 0 && hoursLeft <= 24;
-      const overdue = hoursLeft != null && hoursLeft < 0;
-      els.progressDeadlineBadge.className = `paper-progress__deadline${
-        overdue ? " is-overdue" : urgent ? " is-urgent" : ""
-      }`;
-      els.progressDeadlineBadge.innerHTML = `${paperProgressDeadlineIconHtml()}<span>${escapeHtml(deadlineText)}</span>`;
-      els.progressDeadlineBadge.classList.remove("hidden");
-    } else {
-      els.progressDeadlineBadge.classList.add("hidden");
-    }
-  } else {
-    els.progressDeadlineBadge?.classList.add("hidden");
-  }
-
-  if (progress.deadline) startPaperProgressDeadlineTimer();
-  else stopPaperProgressDeadlineTimer();
-
-  if (els.progressSettingsToggle) {
-    els.progressSettingsToggle.setAttribute("aria-expanded", String(paperState.progressSettingsOpen));
-  }
-  els.progressSettings?.classList.toggle("hidden", !paperState.progressSettingsOpen);
-  els.progressWrap.classList.toggle("is-settings-open", paperState.progressSettingsOpen);
-}
-
-function fillPaperProgressForm(entry) {
-  const els = paperEls();
-  const progress = entry?.progress || {};
-  if (els.progressMain) els.progressMain.value = progress.main_pages ?? "";
-  if (els.progressReferences) els.progressReferences.value = progress.references_pages ?? "";
-  if (els.progressAppendix) els.progressAppendix.value = progress.appendix_pages ?? "";
-  if (els.progressDeadline) els.progressDeadline.value = isoToDatetimeLocalValue(progress.deadline);
-}
-
-async function savePaperProgress(event) {
-  event?.preventDefault();
-  const entry = activePaperEntry();
-  const els = paperEls();
-  if (!entry || !els.progressSave) return;
-
-  const payload = {
-    main_pages: parseOptionalPaperTargetInput(els.progressMain),
-    references_pages: parseOptionalPaperTargetInput(els.progressReferences),
-    appendix_pages: parseOptionalPaperTargetInput(els.progressAppendix),
-    deadline: datetimeLocalToIso(els.progressDeadline?.value),
-  };
-
-  els.progressSave.disabled = true;
-  try {
-    const res = await KoiApi.updatePaperProgress(entry.project_id, entry.slug, payload);
-    const idx = paperState.papers.findIndex((paper) => paperTabKey(paper) === paperTabKey(entry));
-    const progress = res?.progress || payload;
-    const updated = {
-      ...entry,
-      progress,
-      deadline_hours_left: computePaperDeadlineHoursLeft(progress.deadline),
-    };
-    if (idx >= 0) paperState.papers[idx] = { ...paperState.papers[idx], ...updated };
-    renderPaperProgress(updated);
-    paperState.progressSettingsOpen = false;
-    showPaperToast("Настройки прогресса сохранены");
-  } catch (err) {
-    showPaperToast(`Не удалось сохранить прогресс: ${err.message}`, "error");
-  } finally {
-    els.progressSave.disabled = false;
-  }
+function paperTabContext(paper) {
+  const sameTitle = paperState.papers.filter(item => paperTabLabel(item) === paperTabLabel(paper));
+  if (sameTitle.length < 2) return "";
+  const folder = paper.path && paper.path !== "." ? `paper/${paper.path}` : "paper/";
+  return sameTitle.some(item => item.project_id !== paper.project_id) ? `${paper.project_id} · ${folder}` : folder;
 }
 
 function renderPaperTabs() {
   const { tabs } = paperEls();
-  if (!tabs) return;
-  const papers = paperState.papers || [];
-  if (!papers.length) {
-    tabs.innerHTML = `<p class="card-live-empty card-live-empty--tabs">Нет статей — добавьте <code>paper/&lt;slug&gt;/</code> в member-проекте или сгенерируйте черновик</p>`;
+  const papers = paperState.papers;
+  const entry = activePaperEntry();
+  const scope = mainConversations?.contextScope;
+  if (isPaperModalOpen() && (entry?.slug !== scope?.paper_slug || entry?.project_id !== scope?.project_id)) {
+    void syncWorkspaceChatContext();
+  }
+  const panel = document.getElementById("paper-tab-panel");
+  const focusedKey = tabs.contains(document.activeElement) ? document.activeElement.dataset.paperKey : null;
+  tabs.hidden = !papers.length;
+  if (tabs.hidden) {
+    tabs.replaceChildren();
+    panel.removeAttribute("role");
+    panel.removeAttribute("aria-labelledby");
     return;
   }
-  tabs.innerHTML = papers
-    .map((paper) => {
-      const key = paperTabKey(paper);
-      const active = key === paperState.activeKey;
-      return `<button type="button" class="card-live-card-tab${active ? " is-active" : ""}${paper.pdf_exists ? "" : " paper-tab--no-pdf"}" data-paper-key="${escapeHtml(key)}" role="tab" aria-selected="${active}" title="${escapeHtml(paper.pdf_exists ? "" : "PDF не собран")}">
-        <span class="card-live-card-tab__dot" aria-hidden="true"></span>
-        <span class="card-live-card-tab__title">${escapeHtml(paperTabLabel(paper))}</span>
-      </button>`;
-    })
-    .join("");
-  tabs.querySelectorAll("[data-paper-key]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const key = btn.getAttribute("data-paper-key");
-      if (!key || key === paperState.activeKey) return;
-      if (paperState.texDirty && !window.confirm("Есть несохранённые изменения в main.tex. Переключить статью?")) {
-        return;
-      }
-      paperState.activeKey = key;
-      paperState.lastPdfStamp = null;
-      paperState.lastPdfKey = null;
-      paperState.lastTexKey = null;
-      paperState.lastRemoteTexMtime = null;
-      paperState.lastRemotePdfMtime = null;
-      paperState.pendingRemoteTexMtime = null;
-      paperState.texDirty = false;
-      paperState.activeCommentId = null;
-      resetPaperSelection();
-      if (paperEls().frame) paperEls().frame.src = "about:blank";
-      paperState.progressSettingsOpen = false;
-      renderPaperTabs();
-      renderPaperFromEntry(activePaperEntry());
-      void refreshPaperStatus({ quiet: true });
-    });
+  panel.setAttribute("role", "tabpanel");
+  tabs.replaceChildren(...papers.map((paper, index) => {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.id = `paper-article-tab-${index}`;
+    tab.dataset.paperKey = paperTabKey(paper);
+    const selected = tab.dataset.paperKey === paperState.activeKey;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(selected));
+    tab.setAttribute("aria-controls", panel.id);
+    tab.tabIndex = selected ? 0 : -1;
+    if (selected) panel.setAttribute("aria-labelledby", tab.id);
+    const title = document.createElement("span");
+    title.textContent = paperTabLabel(paper);
+    tab.append(title);
+    const context = paperTabContext(paper);
+    if (context) {
+      const folder = document.createElement("small");
+      folder.textContent = context.replace(/paper\/(.+)$/, "$1");
+      tab.append(folder);
+    }
+    tab.title = context ? `${title.textContent} · ${context}` : title.textContent;
+    return tab;
+  }));
+  if (focusedKey) Array.from(tabs.children).find(tab => tab.dataset.paperKey === focusedKey)?.focus({ preventScroll: true });
+}
+
+function activatePaperTab(key) {
+  paperState.activeKey = key;
+  paperState.lastTexKey = null;
+  paperState.lastRemoteTexMtime = null;
+  paperState.lastRemotePdfMtime = null;
+  paperState.pendingRemoteTexMtime = null;
+  paperState.texDirty = false;
+  paperState.activeCommentId = null;
+  resetPaperSelection();
+  paperPreview.clear();
+  renderPaperTabs();
+  renderPaperFromEntry(activePaperEntry());
+  void refreshPaperStatus({ quiet: true });
+}
+
+function bindPaperTabs() {
+  const { tabs } = paperEls();
+  tabs.addEventListener("click", event => {
+    const key = event.target.closest("button")?.dataset.paperKey;
+    if (!key || key === paperState.activeKey) return;
+    if (paperState.texDirty && !window.confirm("Есть несохранённые изменения в main.tex. Переключить статью?")) {
+      tabs.querySelector('[aria-selected="true"]')?.focus();
+      return;
+    }
+    activatePaperTab(key);
+  });
+  tabs.addEventListener("keydown", event => {
+    const tab = event.target.closest('[role="tab"]');
+    if (!tab) return;
+    let next;
+    switch (event.key) {
+      case "ArrowLeft": next = tab.previousElementSibling || tabs.lastElementChild; break;
+      case "ArrowRight": next = tab.nextElementSibling || tabs.firstElementChild; break;
+      case "Home": next = tabs.firstElementChild; break;
+      case "End": next = tabs.lastElementChild; break;
+      default: return;
+    }
+    event.preventDefault();
+    next.focus();
+  });
+}
+
+function bindNewPaperTab() {
+  const dialog = document.getElementById("paper-new-dialog");
+  const form = document.getElementById("paper-new-form");
+  const { draftTitle, project } = form.elements;
+  const status = document.getElementById("paper-new-status");
+  const cancel = document.getElementById("paper-new-cancel");
+  const submit = form.querySelector("[type=submit]");
+  let requestId;
+  document.getElementById("paper-new-tab").addEventListener("click", () => {
+    const ids = paperScopeProjectIds();
+    if (!ids.length) return;
+    form.reset();
+    status.textContent = "";
+    requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    project.replaceChildren(...ids.map(id => new Option(state.lab?.projectsById?.[id]?.title || id, id)));
+    project.value = activePaperEntry()?.project_id || ids[0];
+    project.closest("label").hidden = ids.length === 1;
+    dialog.showModal();
+    draftTitle.focus();
+  });
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
+  dialog.addEventListener("keydown", event => {
+    if (event.key === "Escape") event.stopPropagation();
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const title = draftTitle.value.trim();
+    if (!title) {
+      status.textContent = "Введите название статьи.";
+      draftTitle.focus();
+      return;
+    }
+    if (paperState.texDirty && !window.confirm("Есть несохранённые изменения в main.tex. Открыть новую статью?")) return;
+    const projectId = project.value;
+    const scope = paperState.listRequest;
+    for (const control of form.elements) control.disabled = true;
+    status.textContent = "Создание статьи…";
+    try {
+      const entry = await KoiApi.createPaperDraft(projectId, title, requestId);
+      dialog.close();
+      if (scope !== paperState.listRequest || !isPaperModalOpen()) return;
+      const paper = { ...entry, project_id: projectId };
+      paperState.papers.push(paper);
+      activatePaperTab(paperTabKey(paper));
+      document.querySelector('#paper-tabs [aria-selected="true"]')?.focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      for (const control of form.elements) control.disabled = false;
+    }
   });
 }
 
 async function loadProjectPapers() {
+  const request = ++paperState.listRequest;
   const projectIds = paperScopeProjectIds();
   if (!projectIds.length) {
     paperState.papers = [];
@@ -12538,6 +12676,7 @@ async function loadProjectPapers() {
     return;
   }
   const payloads = await Promise.all(projectIds.map((id) => KoiApi.listProjectPapers(id)));
+  if (request !== paperState.listRequest || !isPaperModalOpen()) return false;
   const merged = [];
   projectIds.forEach((projectId, index) => {
     for (const paper of payloads[index]?.papers || []) {
@@ -12555,29 +12694,31 @@ async function loadProjectPapers() {
   }
 }
 
-function renderPaperFromEntry(entry) {
-  if (!entry) return;
-  fillPaperProgressForm(entry);
-  renderPaperProgress(entry);
-  renderPaperState({ ...entry, slug: entry.slug });
+function showEmptyPaper() {
+  const els = paperEls();
+  els.title.textContent = state.project?.title || "Статья";
+  els.empty.textContent = "В этом дереве пока нет статьи.";
+  const projectId = paperScopeProjectIds()[0];
+  void paperFiles.show(projectId ? { project_id: projectId, slug: "default", tex_exists: false } : null, state.project?.title);
+  paperState.paperVersions = [];
+  paperState.paperVersionsDirty = false;
+  paperState.viewedSha = null;
+  renderPaperVersions();
+  els.status.textContent = "";
+  els.generate.classList.remove("hidden");
+  els.generate.disabled = false;
+  els.pdfLink.classList.add("hidden");
+  els.pdfLink.removeAttribute("href");
+  setPaperViewerVisible({ empty: true });
 }
 
-function bindPaperFrameLoad() {
-  const { frame } = paperEls();
-  if (!frame || frame.dataset.paperLoadBound === "1") return;
-  frame.dataset.paperLoadBound = "1";
-  frame.addEventListener("load", () => {
-    if (!frame.src || frame.src === "about:blank") return;
-    hidePaperLoader();
-    frame.classList.remove("hidden");
-    paperEls().pdfMissing?.classList.add("hidden");
-  });
-  frame.addEventListener("error", () => {
-    hidePaperLoader();
-    const { status, pdfMissing } = paperEls();
-    if (status) status.textContent = "Не удалось загрузить PDF в просмотрщике — откройте ссылку «Открыть PDF».";
-    pdfMissing?.classList.remove("hidden");
-  });
+function renderPaperFromEntry(entry) {
+  if (!entry) {
+    showEmptyPaper();
+    return;
+  }
+  void paperFiles.show(entry, state.project?.title);
+  renderPaperState({ ...entry, slug: entry.slug });
 }
 
 function stopPaperPolling() {
@@ -12616,7 +12757,7 @@ function isPaperModalOpen() {
 }
 
 function isPaperWorkspaceVisible() {
-  return isPaperModalOpen() && !paperEls().split?.classList.contains("hidden");
+  return isPaperModalOpen() && paperEls().panel?.classList.contains("is-workspace");
 }
 
 function showPaperTexExternalChangeBanner(show = true) {
@@ -12670,6 +12811,7 @@ async function pollPaperDiskChanges() {
 
   try {
     const st = await KoiApi.getPaperStatus(entry.project_id, entry.slug);
+    if (!isActivePaper(entry.project_id, entry.slug)) return;
     await pollPaperPdfChanges(entry, st);
     if (!paperState.texCompiling) {
       await pollPaperTexChanges(entry, st);
@@ -12692,7 +12834,6 @@ async function pollPaperPdfChanges(entry, st) {
   if (remoteMtime === paperState.lastRemotePdfMtime) return;
 
   paperState.lastRemotePdfMtime = remoteMtime;
-  paperState.lastPdfStamp = null;
   showPaperPdf(entry.project_id, entry.slug, remoteMtime);
   const idx = paperState.papers.findIndex((paper) => paperTabKey(paper) === paperTabKey(entry));
   if (idx >= 0) {
@@ -12702,7 +12843,6 @@ async function pollPaperPdfChanges(entry, st) {
       pdf_mtime: remoteMtime,
       page_counts: st?.page_counts ?? paperState.papers[idx].page_counts,
     };
-    renderPaperProgress(paperState.papers[idx]);
     renderPaperTabs();
   }
 }
@@ -12728,6 +12868,7 @@ async function pollPaperTexChanges(entry, st) {
     return;
   }
 
+  if (!isActivePaper(entry.project_id, entry.slug)) return;
   if (remoteText === paperState.texText) {
     paperState.lastRemoteTexMtime = remoteMtime;
     paperState.pendingRemoteTexMtime = null;
@@ -12747,6 +12888,8 @@ async function pollPaperTexChanges(entry, st) {
 }
 
 function stopPaperPollingAll() {
+  ++paperState.listRequest;
+  paperPreview.clear();
   stopPaperPolling();
   stopPaperTexPolling();
   void stopPaperCollab();
@@ -12758,6 +12901,10 @@ function showPaperLoader(step = "Генерация статьи…") {
 
 function hidePaperLoader() {
   hideKoiLoader("paper-loader");
+}
+
+function isActivePaper(projectId, slug) {
+  return isPaperModalOpen() && activePaperEntry()?.project_id === projectId && paperState.activeKey === paperViewerKey(projectId, slug);
 }
 
 function paperViewerKey(projectId, slug) {
@@ -12842,6 +12989,8 @@ function commentFirstMessage(comment) {
 
 function paperCommentUrl(projectId, slug, commentId) {
   const url = new URL(window.location.href);
+  url.searchParams.delete("paper_range");
+  url.searchParams.delete("paper_rev");
   url.searchParams.set("project", projectId);
   url.searchParams.set("paper", slug);
   url.searchParams.set("paper_comment", commentId);
@@ -12874,10 +13023,9 @@ function setPaperPaneFlag(flag, open) {
   const split = paperEls().split;
   if (!split) return;
   split.classList.toggle(flag, open);
-  const btn = document.getElementById(
-    flag === "is-git-open" ? "btn-paper-git" : "btn-paper-comments"
-  );
-  btn?.setAttribute("aria-pressed", open ? "true" : "false");
+  const btn = split.querySelector(`[data-paper-pane="${flag}"]`);
+  btn.setAttribute("aria-pressed", String(open));
+  if (flag === "is-pdf-open") btn.title = open ? "Скрыть PDF" : "Показать PDF";
 }
 
 function togglePaperPane(flag) {
@@ -12892,8 +13040,13 @@ function setPaperCommentsOpen(open) {
 
 function setPaperViewerVisible({ split = false, empty = false } = {}) {
   const els = paperEls();
-  els.empty?.classList.toggle("hidden", !empty);
-  els.split?.classList.toggle("hidden", !split);
+  els.split?.classList.toggle("hidden", !split && !empty);
+  els.split?.classList.toggle("is-empty", empty);
+  els.split?.classList.toggle("has-source", split && Boolean(activePaperEntry()?.tex_exists));
+  if (empty) {
+    els.versionPush.disabled = true;
+    els.texCompile.disabled = true;
+  }
   els.panel?.classList.toggle("is-workspace", split);
   if (split && isPaperModalOpen()) startPaperTexPolling();
   else stopPaperTexPolling();
@@ -13160,8 +13313,11 @@ function renderPaperVersions() {
 
 async function loadPaperVersions(projectId, slug) {
   try {
-    applyPaperVersionsPayload(await KoiApi.getPaperVersions(projectId, slug));
+    const versions = await KoiApi.getPaperVersions(projectId, slug);
+    if (!isActivePaper(projectId, slug)) return;
+    applyPaperVersionsPayload(versions);
   } catch {
+    if (!isActivePaper(projectId, slug)) return;
     paperState.paperVersions = [];
     paperState.paperVersionsDirty = false;
     paperState.paperVersionsBehind = 0;
@@ -13231,12 +13387,15 @@ async function showPaperVersion(sha) {
   const entry = activePaperEntry();
   if (!entry) return;
   if (!sha || sha === "current") {
+    if (entry.tex_exists) void paperFiles.select("main.tex");
     if (!paperState.viewedSha) return;
     await restoreLivePaperTex(entry);
     return;
   }
   try {
     const text = await KoiApi.getPaperTex(entry.project_id, entry.slug, sha);
+    if (!isActivePaper(entry.project_id, entry.slug)) return;
+    void paperFiles.select("main.tex");
     if (!paperState.viewedSha) {
       paperState.liveTexBeforeView =
         paperCollab.currentText() || paperEls().texInput?.value || paperState.texText || "";
@@ -13257,7 +13416,7 @@ function updatePaperEditorLock() {
   const locked = Boolean(paperState.viewedSha || paperState.collabProposal);
   if (els.texInput) els.texInput.readOnly = locked;
   if (els.texSave) els.texSave.disabled = locked || !paperState.texDirty || paperState.texSaving;
-  if (els.texCompile) els.texCompile.disabled = locked || paperState.texSaving || paperState.texCompiling;
+  if (els.texCompile) els.texCompile.disabled = !activePaperEntry()?.tex_exists || locked || paperState.texSaving || paperState.texCompiling;
   if (els.texSelection && paperState.viewedSha) {
     els.texSelection.textContent = "Снимок из git — только просмотр";
   }
@@ -13270,12 +13429,6 @@ function syncTexFromInput(event) {
   paperState.texLines = ta.value.split("\n");
   paperState.texDirty = true;
   updatePaperSaveUi();
-  if (!paperState._relayMetricTimer) {
-    paperState._relayMetricTimer = setTimeout(() => {
-      paperState._relayMetricTimer = null;
-      renderPaperProgress(activePaperEntry());
-    }, 300);
-  }
   if (!paperState.collabApplying && paperCollab.isActive()) {
     paperEls().texCollab?.classList.remove("is-conflict");
     paperCollab.queueInput(ta, event);
@@ -13322,7 +13475,6 @@ function setTexEditorContent(text, { markClean = true } = {}) {
   if (els.texInput && els.texInput.value !== text) els.texInput.value = text;
   if (markClean) paperState.texDirty = false;
   updatePaperSaveUi();
-  renderPaperProgress(activePaperEntry());
   syncPaperTexEditorHeight();
   void renderPaperTexEditor();
 }
@@ -13475,6 +13627,37 @@ function layoutPaperCommentAnchors() {
     ta.style.height = `${needed}px`;
     margin.style.minHeight = `${needed}px`;
   }
+}
+
+function addPaperSelectionToChat(selection, action) {
+  const entry = activePaperEntry();
+  const scope = mainConversations?.contextScope;
+  if (!entry || scope?.project_id !== entry.project_id || scope.paper_slug !== entry.slug) return;
+  const reference = paperSourceReference(entry, selection, paperState.viewedSha);
+  const text = action === "quote"
+    ? reference + "\n" + selection.selectedText.split("\n").map(line => "> " + line).join("\n")
+    : reference;
+  const input = document.getElementById("agent-chat-input");
+  input.value += (input.value ? "\n\n" : "") + text + "\n";
+  mainConversations.rememberDraft();
+  toggleAgentChatPanel(true);
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.dispatchEvent(new Event("input", {bubbles: true}));
+}
+
+async function revealPaperRange(range, revision) {
+  const entry = activePaperEntry();
+  if (!entry || !range) return;
+  await showPaperVersion(revision || "current");
+  if (!isActivePaper(entry.project_id, entry.slug) || (paperState.viewedSha || null) !== revision) return;
+  const {lineStart, charStart, lineEnd, charEnd} = range;
+  const lines = paperEls().texInput.value.split("\n");
+  if (charStart > (lines[lineStart - 1]?.length ?? -1) || charEnd > (lines[lineEnd - 1]?.length ?? -1)) {
+    showPaperToast("Текст изменился. Диапазон ссылки больше недоступен.");
+    return;
+  }
+  selectPaperLines(lineStart, lineEnd, {charStart, charEnd});
+  scrollPaperToLine(lineStart);
 }
 
 function bindPaperTexEditor() {
@@ -13636,7 +13819,6 @@ async function compilePaperPdf() {
       }, 4000);
     }
     const pdfMtime = res?.pdf_mtime || Date.now();
-    paperState.lastPdfStamp = null;
     paperState.lastRemotePdfMtime = pdfMtime;
     showPaperPdf(entry.project_id, entry.slug, pdfMtime);
     const idx = paperState.papers.findIndex((paper) => paperTabKey(paper) === paperTabKey(entry));
@@ -13647,7 +13829,6 @@ async function compilePaperPdf() {
         pdf_mtime: pdfMtime,
         page_counts: res?.page_counts ?? paperState.papers[idx].page_counts,
       };
-      renderPaperProgress(paperState.papers[idx]);
     }
     renderPaperTabs();
     showPaperToast(`PDF собран (${res?.engine || "ok"})`);
@@ -13995,7 +14176,8 @@ async function applyRemotePaperComments(payload) {
         comments: incoming,
         deleted_ids: deletedIds,
       });
-      paperState.comments = Array.isArray(data?.comments) ? data.comments : incoming;
+      if (!isActivePaper(projectId, slug)) return;
+    paperState.comments = Array.isArray(data?.comments) ? data.comments : incoming;
     } else {
       paperState.comments = incoming;
     }
@@ -14012,6 +14194,7 @@ async function loadPaperComments(projectId, slug) {
     const data = await KoiApi.getPaperComments(projectId, slug);
     paperState.comments = Array.isArray(data?.comments) ? data.comments : [];
   } catch {
+    if (!isActivePaper(projectId, slug)) return;
     paperState.comments = [];
   }
   await renderPaperCommentMargin();
@@ -14031,6 +14214,7 @@ async function loadPaperTex(projectId, slug, { force = false } = {}) {
     return;
   }
   const text = await KoiApi.getPaperTex(projectId, slug);
+  if (!isActivePaper(projectId, slug)) return;
   paperState.lastTexKey = key;
   setTexEditorContent(text, { markClean: true });
   await syncPaperTexRemoteMtime(projectId, slug);
@@ -14038,21 +14222,24 @@ async function loadPaperTex(projectId, slug, { force = false } = {}) {
 }
 
 async function loadPaperWorkspace(projectId, slug, { pdfExists = false, pdfStamp = "" } = {}) {
+  const request = ++paperState.workspaceRequest;
   const els = paperEls();
   let texLoaded = false;
   try {
     await loadPaperTex(projectId, slug);
     texLoaded = true;
   } catch {
+    if (request !== paperState.workspaceRequest || !isActivePaper(projectId, slug)) return;
     paperState.texText = "";
     paperState.texLines = [];
   }
+  if (request !== paperState.workspaceRequest || !isActivePaper(projectId, slug)) return;
   await loadPaperComments(projectId, slug);
+  if (request !== paperState.workspaceRequest || !isActivePaper(projectId, slug)) return;
   paperState.viewedSha = null;
   void loadPaperVersions(projectId, slug);
   if (texLoaded) {
     void ensurePaperCollab(projectId, slug);
-    paperEdits.open(projectId, slug);
   }
 
   if (pdfExists) {
@@ -14062,8 +14249,7 @@ async function loadPaperWorkspace(projectId, slug, { pdfExists = false, pdfStamp
     els.pdfMissing?.classList.add("hidden");
   } else {
     paperState.lastRemotePdfMtime = null;
-    paperState.lastPdfStamp = null;
-    if (els.frame) els.frame.src = "about:blank";
+    paperPreview.clear();
     els.frame?.classList.add("hidden");
     els.pdfMissing?.classList.toggle("hidden", false);
   }
@@ -14074,7 +14260,10 @@ async function loadPaperWorkspace(projectId, slug, { pdfExists = false, pdfStamp
     setPaperViewerVisible({ split: false, empty: true });
   }
 
-  if (paperState.pendingDeepLink?.commentId) {
+  if (paperState.pendingDeepLink?.range && paperState.pendingDeepLink.slug === slug) {
+    const {range, revision} = paperState.pendingDeepLink;
+    void revealPaperRange(range, revision);
+  } else if (paperState.pendingDeepLink?.commentId) {
     focusPaperComment(paperState.pendingDeepLink.commentId);
   } else if (paperState.activeCommentId) {
     focusPaperComment(paperState.activeCommentId);
@@ -14280,13 +14469,16 @@ function capturePaperDeepLinkFromUrl() {
   const slug = params.get("paper");
   const commentId = params.get("paper_comment");
   if (!slug) return;
-  paperState.pendingDeepLink = { slug, commentId: commentId || null };
+  const revision = params.get("paper_rev");
+  paperState.pendingDeepLink = {slug, projectId: params.get("project"), commentId,
+    range: parsePaperRange(params.get("paper_range")), revision: /^[a-f0-9]{7,64}$/.test(revision || "") ? revision : null};
 }
 
 function maybeOpenPaperFromDeepLink() {
   if (!paperState.pendingDeepLink || !state.project) return;
-  const projectId = paperScopeProjectIds()[0];
-  if (!projectId) return;
+  const ids = paperScopeProjectIds();
+  const projectId = paperState.pendingDeepLink.projectId || ids[0];
+  if (!ids.includes(projectId)) return;
   const slug = paperState.pendingDeepLink.slug;
   paperState.activeKey = `${projectId}:${slug}`;
   openPaperModal();
@@ -14294,28 +14486,12 @@ function maybeOpenPaperFromDeepLink() {
 
 function showPaperPdf(projectId, slug, stamp) {
   const els = paperEls();
-  bindPaperFrameLoad();
   const url = `${KoiApi.paperPdfUrl(projectId, slug)}#view=FitH`;
-  const cacheKey = `${projectId}:${slug}:${stamp || ""}`;
-  const tabKey = paperTabKey({ project_id: projectId, slug });
-  if (paperState.lastPdfStamp === cacheKey && paperState.lastPdfKey === tabKey && els.frame?.src && els.frame.src !== "about:blank") {
-    els.frame.classList.remove("hidden");
-    els.pdfMissing?.classList.add("hidden");
-    els.pdfLink.href = url;
-    els.pdfLink.classList.remove("hidden");
-    els.texLink.href = KoiApi.paperTexUrl(projectId, slug);
-    els.texLink.classList.remove("hidden");
-    return;
-  }
-  showPaperLoader("Загрузка PDF…");
-  els.frame?.classList.add("hidden");
-  if (els.frame) els.frame.src = `${KoiApi.paperPdfUrl(projectId, slug)}?t=${encodeURIComponent(stamp || "")}#view=FitH`;
-  paperState.lastPdfStamp = cacheKey;
-  paperState.lastPdfKey = tabKey;
+  void paperPreview.open(`${KoiApi.paperPdfUrl(projectId, slug)}?t=${encodeURIComponent(stamp || "")}`);
+  els.frame.classList.remove("hidden");
+  els.pdfMissing.classList.add("hidden");
   els.pdfLink.href = url;
   els.pdfLink.classList.remove("hidden");
-  els.texLink.href = KoiApi.paperTexUrl(projectId, slug);
-  els.texLink.classList.remove("hidden");
 }
 
 function renderPaperState(st) {
@@ -14329,10 +14505,9 @@ function renderPaperState(st) {
   if (els.title) els.title.textContent = entry.title || state.project.title;
 
   const running = st.state === "running";
+  void paperFiles.show({ ...entry, ...st }, state.project?.title);
   els.generate.disabled = running;
-  els.regenerate.disabled = running;
   els.generate.classList.toggle("hidden", st.pdf_exists || running);
-  els.regenerate.classList.toggle("hidden", !(st.pdf_exists || running));
 
   if (running) {
     const step = isInboxAgentMode()
@@ -14341,10 +14516,6 @@ function renderPaperState(st) {
     showPaperLoader(step);
     setPaperViewerVisible({ split: false, empty: false });
     els.status.textContent = "";
-    if (st.tex_exists) {
-      els.texLink.href = KoiApi.paperTexUrl(projectId, slug);
-      els.texLink.classList.remove("hidden");
-    }
   } else {
     hidePaperLoader();
     if (st.pdf_exists || st.tex_exists) {
@@ -14355,7 +14526,6 @@ function renderPaperState(st) {
     } else {
       setPaperViewerVisible({ split: false, empty: true });
       els.pdfLink.classList.add("hidden");
-      els.texLink.classList.add("hidden");
     }
   }
 
@@ -14365,17 +14535,13 @@ function renderPaperState(st) {
     els.empty.textContent = "Статья не сгенерирована — попробуйте ещё раз.";
     setPaperViewerVisible({ split: false, empty: true });
   } else if (!running && st.state === "done" && st.pdf_exists) {
-    const when = st.finished_at ? ` · ${new Date(st.finished_at).toLocaleString()}` : "";
-    const how = st.mode === "agent" ? `агент (${st.backend || "LLM"})` : "автосборка из графа";
-    els.status.textContent = `Готово: ${how}${when}`;
+    els.status.textContent = "";
   } else if (!running) {
     els.status.textContent = "";
     if (st.tex_exists && !st.pdf_exists) {
       els.empty.textContent =
         entry.description ||
         "PDF не найден — откройте main.tex или положите paper.pdf в папку статьи.";
-      els.texLink.href = KoiApi.paperTexUrl(projectId, slug);
-      els.texLink.classList.remove("hidden");
     } else if (!st.pdf_exists && !st.tex_exists) {
       els.empty.textContent = entry.description || "Статья ещё не генерировалась.";
       setPaperViewerVisible({ split: false, empty: true });
@@ -14392,13 +14558,13 @@ async function refreshPaperStatus({ quiet = false } = {}) {
   }
   try {
     const st = await KoiApi.getPaperStatus(entry.project_id, entry.slug);
+    if (!isActivePaper(entry.project_id, entry.slug)) return;
     const idx = paperState.papers.findIndex((paper) => paperTabKey(paper) === paperTabKey(entry));
     if (idx >= 0) {
       paperState.papers[idx] = { ...paperState.papers[idx], ...st, project_id: entry.project_id };
     }
     renderPaperTabs();
     renderPaperState(st);
-    renderPaperProgress(paperState.papers.find((paper) => paperTabKey(paper) === paperTabKey(entry)) || entry);
     const modalOpen = !paperEls().modal?.classList.contains("hidden");
     if (st.state === "running" && modalOpen) {
       if (!paperState.pollTimer) {
@@ -14410,6 +14576,7 @@ async function refreshPaperStatus({ quiet = false } = {}) {
       stopPaperPolling();
     }
   } catch (err) {
+    if (!isActivePaper(entry.project_id, entry.slug)) return;
     stopPaperPolling();
     hidePaperLoader();
     const els = paperEls();
@@ -14424,7 +14591,6 @@ async function requestPaperGeneration() {
   const slug = entry?.slug || "default";
   const els = paperEls();
   els.generate.disabled = true;
-  els.regenerate.disabled = true;
   els.status.textContent = "";
   showPaperLoader("Запуск генерации…");
   setPaperViewerVisible({ split: false, empty: false });
@@ -14444,7 +14610,6 @@ async function requestPaperGeneration() {
     setPaperViewerVisible({ split: false, empty: true });
     els.status.textContent = `Не удалось запустить генерацию: ${err.message}`;
     els.generate.disabled = false;
-    els.regenerate.disabled = false;
     return;
   }
   void refreshPaperStatus();
@@ -14453,11 +14618,16 @@ async function requestPaperGeneration() {
 function openPaperModal() {
   if (!state.project) return;
   const els = paperEls();
-  bindPaperFrameLoad();
-  paperState.lastPdfStamp = null;
-  paperState.lastPdfKey = null;
+  setPaperPaneFlag("is-git-open", window.innerWidth > 720);
   paperState.lastRemotePdfMtime = null;
-  if (els.frame) els.frame.src = "about:blank";
+  paperPreview.clear();
+  paperState.papers = [];
+  paperState.lastTexKey = null;
+  renderPaperTabs();
+  showEmptyPaper();
+  setPaperViewerVisible({});
+  els.generate.disabled = true;
+  document.getElementById("paper-new-tab").disabled = true;
   showPaperLoader("Загрузка статей…");
   void refreshAppSettings().then(() => {
     if (isInboxAgentMode() && !isPaperInboxConfigured() && appSettings.paper_inbox_bootstrap_prompt) {
@@ -14466,39 +14636,74 @@ function openPaperModal() {
     updatePaperInboxNotice();
   });
   showModal("paper-modal");
-  void loadProjectPapers()
+  const loading = loadProjectPapers();
+  const request = paperState.listRequest;
+  return loading
     .then(() => {
+      if (request !== paperState.listRequest || !isPaperModalOpen()) return;
       hidePaperLoader();
+      document.getElementById("paper-new-tab").disabled = !paperScopeProjectIds().length;
       renderPaperTabs();
       renderPaperFromEntry(activePaperEntry());
       return refreshPaperStatus({ quiet: true });
     })
     .catch((err) => {
+      if (request !== paperState.listRequest || !isPaperModalOpen()) return;
       hidePaperLoader();
       const statusEl = paperEls().status;
       if (statusEl) statusEl.textContent = `Не удалось загрузить статьи: ${err.message}`;
     });
 }
 
+async function openActiveProjectCanvas() {
+  const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+  if (!projectId) {
+    setStatus("Выберите дерево, чтобы открыть холст");
+    return;
+  }
+  const title = state.lab?.projectsById?.[projectId]?.title || state.project?.title || projectId;
+  try {
+    const { openProjectCanvas } = await import("./project-canvas.js");
+    openProjectCanvas(projectId, title);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
 function initPaper() {
+  bindPaperTabs();
+  bindNewPaperTab();
+  bindPaperResizers(document.getElementById("paper-split"));
   capturePaperDeepLinkFromUrl();
   bindPaperTexEditor();
   document.getElementById("btn-paper")?.addEventListener("click", openPaperModal);
   document.getElementById("btn-paper-generate")?.addEventListener("click", () => {
     void requestPaperGeneration();
   });
-  document.getElementById("btn-paper-regenerate")?.addEventListener("click", () => {
-    void requestPaperGeneration();
+  bindPaperSelectionActions({
+    input: paperEls().texInput, mirror: paperEls().texMirror,
+    menu: document.getElementById("paper-selection-actions"),
+    getSelection: () => {
+      const entry = activePaperEntry();
+      if (!isPaperModalOpen() || !entry || paperState.collabProposal ||
+          (!paperState.viewedSha && paperState.lastTexKey !== paperTabKey(entry))) return null;
+      return parseTexareaSelection(paperEls().texInput);
+    },
+    chatAvailable: () => mainConversations?.contextScope?.kind === "paper",
+    onChat: addPaperSelectionToChat,
+    onComment: selection => { applyPaperTextSelection(selection); openPaperCommentCompose(); },
   });
-  document.getElementById("btn-paper-comment-add")?.addEventListener("click", () => {
-    openPaperCommentCompose();
+  document.getElementById("agent-chat-log")?.addEventListener("click", event => {
+    const link = event.target.closest("a[data-paper-source-link]");
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const params = new URL(link.href).searchParams;
+    if (!isActivePaper(params.get("project"), params.get("paper"))) return;
+    event.preventDefault();
+    void revealPaperRange(parsePaperRange(params.get("paper_range")), params.get("paper_rev"));
   });
-  document.getElementById("btn-paper-git")?.addEventListener("click", () => {
-    togglePaperPane("is-git-open");
-  });
-  document.getElementById("btn-paper-comments")?.addEventListener("click", () => {
-    togglePaperPane("is-comments-open");
-  });
+  for (const button of paperEls().split.querySelectorAll("[data-paper-pane]")) {
+    button.addEventListener("click", () => togglePaperPane(button.dataset.paperPane));
+  }
   document.getElementById("btn-paper-tex-save")?.addEventListener("click", () => {
     void savePaperTex();
   });
@@ -14544,26 +14749,11 @@ function initPaper() {
       if (ok && status) status.textContent = "Paper Inbox отмечен как настроенный.";
     });
   });
-  paperEls().progressSettingsToggle?.addEventListener("click", () => {
-    paperState.progressSettingsOpen = !paperState.progressSettingsOpen;
-    renderPaperProgress(activePaperEntry());
-  });
-  paperEls().progressSettings?.addEventListener("submit", (event) => {
-    void savePaperProgress(event);
-  });
+
 }
 
 function initKnowledge() {
   document.getElementById("btn-knowledge")?.addEventListener("click", openKnowledgeModal);
-  document.getElementById("knowledge-tab-index")?.addEventListener("click", () => {
-    knowledgeState.tab = "index";
-    knowledgeState.docPath = null;
-    void loadKnowledgeTab();
-  });
-  document.getElementById("knowledge-tab-log")?.addEventListener("click", () => {
-    knowledgeState.tab = "log";
-    void loadKnowledgeTab();
-  });
   document.getElementById("knowledge-back")?.addEventListener("click", () => {
     knowledgeState.docPath = null;
     void loadKnowledgeTab();
@@ -14596,20 +14786,7 @@ async function init() {
   if (!hubMode) void initWidgets({ api: KoiApi, skip: false });
   if (!hubMode) {
     initKnowledge();
-  document.getElementById("btn-project-canvas")?.addEventListener("click", async () => {
-    const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
-    if (!projectId) {
-      setStatus("Выберите дерево, чтобы открыть холст");
-      return;
-    }
-    const title = state.lab?.projectsById?.[projectId]?.title || state.project?.title || projectId;
-    try {
-      const { openProjectCanvas } = await import("./project-canvas.js");
-      openProjectCanvas(projectId, title);
-    } catch (error) {
-      setStatus(error.message, true);
-    }
-  });
+    document.getElementById("btn-project-canvas")?.addEventListener("click", openActiveProjectCanvas);
     initPaper();
   }
   initTheme();
@@ -14645,6 +14822,8 @@ async function init() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (e.defaultPrevented || document.getElementById("paper-add-dialog")?.open) return;
+      if (isPaperModalOpen() && e.target.closest?.("#agent-chat-panel")) return;
       if (document.getElementById("app-variant-dialog")?.open) return;
       if (document.getElementById("tag-settings-dialog")?.open) return;
       if (document.getElementById("glossary-dialog")?.open) return;
@@ -14666,6 +14845,10 @@ async function init() {
         }
         hideModal("paper-modal");
         stopPaperPollingAll();
+        return;
+      }
+      if (activeKnowledgeEditor && !document.getElementById("knowledge-modal").classList.contains("hidden")) {
+        document.getElementById("document-close").click();
         return;
       }
       hideModal("create-project-modal");
@@ -14806,6 +14989,11 @@ async function init() {
     void refreshAgentChat();
     maybeOpenPaperFromDeepLink();
     const cardParams = new URLSearchParams(location.search);
+    if (cardParams.get("knowledge") === "1") {
+      await openKnowledgeModal();
+      if (cardParams.has("path")) await openKnowledgeDocumentPage(requestedProjectId, cardParams.get("path"), false);
+      if (cardParams.has("discuss")) void openKnowledgeChat({projectId: requestedProjectId, path: cardParams.get("discuss")});
+    }
     if (cardParams.has("card")) await openChatCard(cardParams);
   } catch (err) {
     console.error("ResearcherOS init failed:", err);

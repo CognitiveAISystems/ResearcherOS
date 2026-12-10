@@ -1,7 +1,24 @@
 import { KoiApi } from "./api.js";
 
+function readSnapshot(frame, savedVersion) {
+  return new Promise((resolve, reject) => {
+    const { port1, port2 } = new MessageChannel();
+    const timeout = setTimeout(() => {
+      port1.close();
+      reject(new Error("Редактор не ответил."));
+    }, 5000);
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      port1.close();
+      resolve(data);
+    };
+    frame.contentWindow.postMessage({ type: "canvas-save", savedVersion }, "*", [port2]);
+  });
+}
+
 export function openProjectCanvas(projectId, title) {
   if (document.querySelector(".project-canvas")) return;
+  const workspace = document.querySelector("#workspace.unified-navigation");
   const dialog = document.createElement("dialog");
   dialog.className = "project-canvas";
   dialog.setAttribute("aria-labelledby", "project-canvas-title");
@@ -10,37 +27,111 @@ export function openProjectCanvas(projectId, title) {
       <h2 id="project-canvas-title"></h2>
       <img class="project-canvas__loader" src="./icons/onboarding-circle.svg" alt="" />
       <span role="status">Загрузка холста…</span>
-      <button type="button" class="btn btn-primary" data-save disabled>Сохранить</button>
-      <button type="button" class="btn" data-close>Закрыть</button>
     </header>
     <iframe title="Редактор Excalidraw" aria-label="Редактор Excalidraw" sandbox="allow-scripts allow-downloads"></iframe>
+    <dialog class="tag-settings-dialog tag-delete-confirm" aria-labelledby="canvas-leave-title" aria-describedby="canvas-leave-error">
+      <h2 id="canvas-leave-title">Сохранить изменения холста?</h2>
+      <p id="canvas-leave-error"></p>
+      <form method="dialog"><div class="tag-delete-actions">
+        <button type="submit" class="btn" value="discard">Не сохранять</button>
+        <button type="submit" class="btn btn-primary" value="save" autofocus>Сохранить</button>
+      </div></form>
+    </dialog>
   `;
   dialog.querySelector("h2").textContent = `Холст · ${title}`;
   const status = dialog.querySelector('[role="status"]');
   const loader = dialog.querySelector(".project-canvas__loader");
-  const save = dialog.querySelector("[data-save]");
-  const close = dialog.querySelector("[data-close]");
   const frame = dialog.querySelector("iframe");
+  const prompt = dialog.querySelector("dialog");
+  const listeners = new AbortController();
   let loaded = false;
-  let dirty = false;
-  let saving = false;
+  let ready = false;
   let revision;
-  let timeout;
+  let version = 0;
+  let savedVersion = 0;
+  let saveTimer;
+  let pending;
+  let failure = "";
+  let leaving = false;
 
-  const beforeUnload = (event) => {
+  function beforeUnload(event) {
+    if (version === savedVersion && !pending) return;
     event.preventDefault();
     event.returnValue = true;
-  };
-
-  function setDirty(value) {
-    dirty = value;
-    if (value) window.addEventListener("beforeunload", beforeUnload);
-    else window.removeEventListener("beforeunload", beforeUnload);
   }
 
-  function mayClose() {
-    return !saving && (!dirty || window.confirm("Закрыть холст без сохранения?"));
+  async function save() {
+    const snapshot = await readSnapshot(frame, savedVersion);
+    if (snapshot.scene !== null) {
+      status.textContent = "Сохранение…";
+      const result = await KoiApi.saveCanvas(projectId, revision, snapshot.scene, AbortSignal.timeout(15000));
+      revision = result.revision;
+      savedVersion = snapshot.version;
+      status.textContent = version > savedVersion ? "" : "Сохранено";
+    }
+    failure = "";
   }
+
+  function flush() {
+    clearTimeout(saveTimer);
+    if (!pending) {
+      pending = save().catch(error => {
+        failure = `Не удалось сохранить холст. ${error.message}`;
+        status.textContent = failure;
+      }).finally(() => {
+        pending = null;
+        if (!leaving && !failure && version > savedVersion) scheduleSave();
+      });
+    }
+    return pending;
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, 700);
+  }
+
+  async function saveBeforeLeaving() {
+    do {
+      await flush();
+    } while (!failure && version > savedVersion);
+  }
+
+  async function leaveCanvas() {
+    if (leaving) return false;
+    leaving = true;
+    frame.inert = true;
+    clearTimeout(saveTimer);
+    try {
+      if (pending) await pending;
+      // Check the frame even if its last change notification is still in transit.
+      if (ready && !failure) await saveBeforeLeaving();
+      if (failure) {
+        prompt.querySelector("p").textContent = failure;
+        prompt.returnValue = "";
+        const choice = new Promise(resolve => prompt.addEventListener("close",
+          () => resolve(prompt.returnValue), { once: true }));
+        prompt.showModal();
+        const action = await choice;
+        if (action === "save") {
+          await saveBeforeLeaving();
+          if (failure) return false;
+        } else if (action !== "discard") return false;
+      }
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      dialog.close();
+      await closed;
+      return true;
+    } finally {
+      frame.inert = false;
+      leaving = false;
+    }
+  }
+  dialog.leaveCanvas = leaveCanvas;
+
+  const loadTimer = setTimeout(() => {
+    status.textContent = "Редактор загружается дольше обычного";
+  }, 12000);
 
   const receive = async (event) => {
     if (event.source !== frame.contentWindow || event.origin !== "null") return;
@@ -52,72 +143,51 @@ export function openProjectCanvas(projectId, title) {
         revision = stored.revision;
         const scene = stored.scene === null ? null : JSON.parse(stored.scene);
         frame.contentWindow?.postMessage({
-          type: "canvas-init",
-          scene,
-          theme: document.documentElement.dataset.theme,
+          type: "canvas-init", scene, theme: document.documentElement.dataset.theme,
         }, "*");
       } catch (error) {
-        clearTimeout(timeout);
+        clearTimeout(loadTimer);
         loader.hidden = true;
         status.textContent = `Не удалось открыть холст. ${error.message}`;
       }
     } else if (message?.type === "canvas-ready" && revision !== undefined) {
-      clearTimeout(timeout);
+      clearTimeout(loadTimer);
+      ready = true;
       loader.hidden = true;
-      save.disabled = false;
       status.textContent = "";
-    } else if (message?.type === "canvas-dirty") {
-      setDirty(Boolean(message.dirty));
-      if (dirty && !saving) status.textContent = "Есть несохранённые изменения";
-    } else if (message?.type === "canvas-snapshot" && saving && typeof message.scene === "string") {
-      clearTimeout(timeout);
-      try {
-        const result = await KoiApi.saveCanvas(projectId, revision, message.scene);
-        revision = result.revision;
-        frame.contentWindow?.postMessage({ type: "canvas-saved", version: message.version }, "*");
-        status.textContent = "Сохранено";
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        saving = false;
-        save.disabled = false;
-      }
+    } else if (message?.type === "canvas-changed" && ready) {
+      version = message.version;
+      if (!pending && !failure) status.textContent = "";
+      if (!leaving) scheduleSave();
     } else if (message?.type === "canvas-error") {
-      clearTimeout(timeout);
+      clearTimeout(loadTimer);
       loader.hidden = true;
       status.textContent = "Не удалось загрузить редактор Excalidraw";
     }
   };
 
-  window.addEventListener("message", receive);
+  window.addEventListener("message", receive, { signal: listeners.signal });
+  window.addEventListener("beforeunload", beforeUnload, { signal: listeners.signal });
   dialog.addEventListener("cancel", (event) => {
-    if (!mayClose()) event.preventDefault();
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    void leaveCanvas();
   });
   dialog.addEventListener("close", () => {
-    clearTimeout(timeout);
-    window.removeEventListener("message", receive);
-    setDirty(false);
+    clearTimeout(loadTimer);
+    clearTimeout(saveTimer);
+    listeners.abort();
     dialog.remove();
   });
-  close.addEventListener("click", () => {
-    if (mayClose()) dialog.close();
-  });
-  save.addEventListener("click", () => {
-    saving = true;
-    save.disabled = true;
-    status.textContent = "Сохранение…";
-    frame.contentWindow.postMessage({ type: "canvas-save" }, "*");
-    timeout = setTimeout(() => {
-      saving = false;
-      save.disabled = false;
-      status.textContent = "Редактор не ответил. Попробуйте сохранить ещё раз.";
-    }, 5000);
-  });
+  if (!workspace) {
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "btn";
+    back.textContent = "Назад";
+    back.onclick = leaveCanvas;
+    dialog.querySelector("header").prepend(back);
+  }
   frame.src = "./excalidraw-frame.html";
-  timeout = setTimeout(() => {
-    status.textContent = "Редактор загружается дольше обычного";
-  }, 12000);
-  const workspace = document.querySelector("#workspace.unified-navigation");
   (workspace || document.body).append(dialog);
   if (workspace) dialog.show();
   else dialog.showModal();

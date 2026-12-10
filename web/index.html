@@ -30,10 +30,12 @@
   <link rel="stylesheet" href="styles.css?v=20261111-permission-card" />
   <link rel="stylesheet" href="research-tools.css" />
   <link rel="stylesheet" href="app-shell.css" />
+  <link rel="stylesheet" href="paper-workspace.css" />
   <link rel="stylesheet" href="desktop-onboarding.css" />
   <link rel="stylesheet" href="onboarding-interview.css" />
 <link rel="stylesheet" href="cli-install-dialog.css" />
   <script type="module" src="cli-install-start.js"></script>
+  <link rel="stylesheet" href="./knowledge-dashboard.css">
 </head>
 <body>
   <header class="topbar">
@@ -80,6 +82,18 @@
   </header>
 
   <div id="workspace" class="workspace">
+    <nav id="tree-context" class="workspace-path" aria-label="Путь к дереву" hidden>
+      <div class="tree-context__trail">
+        <button type="button" data-path-level="home" title="Все проекты" aria-label="Все проекты"><span class="liquid-icon liquid-icon--Home" aria-hidden="true"></span></button>
+        <span class="tree-context__home-divider" aria-hidden="true">/</span>
+        <button type="button" data-path-level="program" class="tree-context__program"></button>
+        <span class="tree-context__divider" aria-hidden="true">/</span>
+        <button type="button" data-path-level="tree" class="tree-context__name"></button>
+        <label class="tree-context__control" title="Выбрать дерево">
+          <select id="tree-context-select" aria-label="Выбрать дерево"></select>
+        </label>
+      </div>
+    </nav>
     <div class="projects-drawer">
       <aside id="projects-sidebar" class="projects-sidebar" aria-label="Проекты">
         <div class="projects-sidebar__inner">
@@ -188,7 +202,7 @@
     </main>
 
     <aside id="agent-chat-panel" class="agent-chat-panel hidden" aria-labelledby="agent-chat-title">
-<div class="conversation-layout"><div class="conversation-content">
+<div class="conversation-layout"><div id="agent-chat-content" class="conversation-content">
       <div class="agent-chat-header chat-head">
 
         <div class="agent-chat-heading">
@@ -629,62 +643,12 @@
     <div class="modal-backdrop" data-close="paper-modal"></div>
     <div class="modal-panel modal-panel--report paper-panel">
       <button type="button" class="modal-close" data-close="paper-modal" aria-label="Закрыть">×</button>
-      <p class="modal-type">Статья · NeurIPS preprint</p>
-      <h2 id="paper-modal-title" class="inline-edit-title">Статья</h2>
-      <div id="paper-tabs" class="card-live-card-tabs paper-tabs" role="tablist" aria-label="Статьи проекта"></div>
-      <div id="paper-progress-wrap" class="paper-progress hidden" aria-live="polite">
-        <div class="paper-progress__shell">
-          <div class="paper-progress__row">
-            <div id="paper-progress-summary" class="paper-progress__metrics"></div>
-            <div class="paper-progress__aside">
-              <div id="paper-progress-deadline-badge" class="paper-progress__deadline hidden"></div>
-              <button
-                type="button"
-                id="btn-paper-progress-settings"
-                class="paper-progress__toggle"
-                aria-expanded="false"
-                aria-controls="paper-progress-settings"
-                title="Цели и дедлайн"
-              >
-                <svg class="paper-progress__toggle-icon" viewBox="0 0 20 20" aria-hidden="true">
-                  <path d="M4 7.5 10 13.5 16 7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <form id="paper-progress-settings" class="paper-progress__settings hidden" aria-label="Настройки прогресса статьи">
-            <div class="paper-progress__settings-grid">
-              <label class="paper-progress-field" for="paper-progress-main">
-                <span class="paper-progress-field__label">Главный</span>
-                <input type="number" id="paper-progress-main" min="1" step="1" placeholder="∞" inputmode="numeric" aria-label="Главный текст, страниц">
-              </label>
-              <label class="paper-progress-field" for="paper-progress-references">
-                <span class="paper-progress-field__label">Референсы</span>
-                <input type="number" id="paper-progress-references" min="1" step="1" placeholder="∞" inputmode="numeric" aria-label="Референсы, страниц">
-              </label>
-              <label class="paper-progress-field" for="paper-progress-appendix">
-                <span class="paper-progress-field__label">Аппендикс</span>
-                <input type="number" id="paper-progress-appendix" min="1" step="1" placeholder="∞" inputmode="numeric" aria-label="Аппендикс, страниц">
-              </label>
-              <label class="paper-progress-field paper-progress-field--deadline" for="paper-progress-deadline">
-                <span class="paper-progress-field__label">Дедлайн</span>
-                <input type="datetime-local" id="paper-progress-deadline" aria-label="Дедлайн отправки">
-              </label>
-            </div>
-            <div class="paper-progress__settings-actions">
-              <span class="paper-progress__settings-hint">Пусто = без лимита</span>
-              <button type="submit" id="btn-paper-progress-save" class="btn btn-small btn-primary">Сохранить</button>
-            </div>
-          </form>
-        </div>
+      <h2 id="paper-modal-title" class="sr-only">Статья</h2>
+      <div class="paper-tab-bar">
+        <div id="paper-tabs" class="paper-tab-strip" role="tablist" aria-label="Статьи проекта" hidden></div>
+        <button id="paper-new-tab" type="button" aria-label="Новая статья" title="Новая статья" aria-haspopup="dialog" disabled><span aria-hidden="true">+</span></button>
       </div>
-      <div class="paper-toolbar">
-        <button type="button" id="btn-paper-generate" class="btn btn-primary">Сгенерировать статью</button>
-        <button type="button" id="btn-paper-regenerate" class="btn hidden">Перегенерировать</button>
-        <a id="paper-pdf-link" class="btn hidden" target="_blank" rel="noopener noreferrer">Открыть PDF</a>
-        <a id="paper-tex-link" class="btn hidden" target="_blank" rel="noopener noreferrer">main.tex</a>
-        <span id="paper-status" class="paper-status" role="status" aria-live="polite"></span>
-      </div>
+      <span id="paper-status" class="paper-status" role="status" aria-live="polite"></span>
       <div id="paper-inbox-message" class="rw-inbox-message rw-literature-inbox-setup hidden" role="region" aria-label="Настройка Paper Inbox">
         <p class="rw-inbox-message-label">Paper Inbox не настроен</p>
         <p class="rw-inbox-message-hint">Скопируйте bootstrap → чат <strong>ResearcherOS Paper Inbox</strong> в Cursor → настройте мониторинг лога (<code>tail -f</code> или loop) → «Inbox готов».</p>
@@ -695,57 +659,73 @@
         <p id="paper-inbox-message-status" class="agent-chat-inbox-copy-status" aria-live="polite"></p>
         <p id="paper-inbox-watcher-status" class="agent-chat-inbox-watcher-status" aria-live="polite"></p>
       </div>
-      <div class="paper-viewer">
+      <div class="paper-viewer" id="paper-tab-panel">
         <div id="paper-loader" class="koi-loader rw-loader paper-loader hidden" aria-live="polite" aria-busy="false">
           <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
           <p id="paper-loader-step" class="koi-loader__step">Генерация статьи…</p>
           <p class="koi-loader__hint" aria-hidden="true"></p>
         </div>
-        <p id="paper-empty" class="paper-empty">Статья ещё не генерировалась.</p>
-        <div id="paper-split" class="paper-split hidden">
+        <div id="paper-split" class="paper-split is-git-open is-pdf-open hidden">
           <aside id="paper-versions" class="paper-versions" aria-label="Версии статьи">
-            <header class="paper-versions__head">
-              <p class="paper-versions__title">Версии</p>
-            </header>
-            <div class="paper-versions__now">
-              <button type="button" id="paper-version-current" class="paper-version is-current is-active" data-paper-version="current" aria-pressed="true">
-                <span class="paper-version__rail" aria-hidden="true"><span class="paper-version__dot"></span></span>
-                <span class="paper-version__body">
-                  <span class="paper-version__name">Сейчас</span>
-                  <span class="paper-version__meta">черновик на экране</span>
-                </span>
-              </button>
-              <button type="button" id="btn-paper-version-push" class="paper-version-action paper-version-action--primary" title="Закоммитить правки статьи и отправить в git">
-                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                  <path fill="currentColor" d="M8 2.2 3.8 6.4l.9.9L7.4 4.6V13h1.2V4.6l2.7 2.7.9-.9L8 2.2zM3 13.8h10v1.2H3z"/>
-                </svg>
-                <span class="paper-version-action__label">Отправить</span>
-              </button>
-            </div>
-            <p class="paper-versions__label">Снимки в git</p>
-            <div id="paper-versions-list" class="paper-versions__list"></div>
+            <details id="paper-history" class="paper-history" open>
+              <summary>История Git</summary>
+              <div class="paper-versions__now">
+                <button type="button" id="paper-version-current" class="paper-version is-current is-active" data-paper-version="current" aria-pressed="true">
+                  <span class="paper-version__rail" aria-hidden="true"><span class="paper-version__dot"></span></span>
+                  <span class="paper-version__body">
+                    <span class="paper-version__name">Сейчас</span>
+                    <span class="paper-version__meta">черновик на экране</span>
+                  </span>
+                </button>
+                <button type="button" id="btn-paper-version-push" class="paper-version-action paper-version-action--primary" title="Закоммитить правки статьи и отправить в git">
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                    <path fill="currentColor" d="M8 2.2 3.8 6.4l.9.9L7.4 4.6V13h1.2V4.6l2.7 2.7.9-.9L8 2.2zM3 13.8h10v1.2H3z"/>
+                  </svg>
+                  <span class="paper-version-action__label">Отправить</span>
+                </button>
+              </div>
+              <p class="paper-versions__label">Снимки в Git</p>
+              <div id="paper-versions-list" class="paper-versions__list"></div>
+            </details>
+            <div class="paper-resizer" data-pane-size="history" role="separator" tabindex="0" aria-label="Размер истории Git" aria-controls="paper-history" aria-orientation="horizontal" title="Потяните границу. Двойной щелчок вернёт исходный размер."></div>
+            <section class="paper-files-section" aria-label="Файлы статьи">
+              <details class="paper-files" open>
+                <summary>Файлы статьи</summary>
+                <div id="paper-files-list"></div>
+              </details>
+              <button type="button" id="paper-add-item" aria-haspopup="dialog" aria-label="Добавить файл или папку" title="Добавить файл или папку"><span class="liquid-icon liquid-icon--Plus" aria-hidden="true"></span></button>
+            </section>
           </aside>
-          <section class="paper-pane paper-pane--tex" aria-label="LaTeX исходник">
+          <div class="paper-resizer" data-pane-size="sidebar" role="separator" tabindex="0" aria-label="Размер панели истории и файлов" aria-controls="paper-versions" aria-orientation="vertical" title="Потяните границу. Двойной щелчок вернёт исходный размер."></div>
+          <div class="paper-writing-panes">
+          <section id="paper-source-pane" class="paper-pane paper-pane--tex" aria-label="LaTeX исходник">
             <header class="paper-pane__head">
               <div class="paper-pane__toggles" role="group" aria-label="Панели редактора">
-                <button type="button" id="btn-paper-git" class="paper-pane-toggle" aria-pressed="false" aria-controls="paper-versions" title="Версии в git" aria-label="Версии в git">
+                <button type="button" id="btn-paper-git" data-paper-pane="is-git-open" class="paper-pane-toggle" aria-pressed="true" aria-controls="paper-versions" title="История и файлы статьи" aria-label="История и файлы статьи">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                     <rect x="3.25" y="4.75" width="17.5" height="14.5" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/>
                     <path d="M9 4.75v14.5" stroke="currentColor" stroke-width="1.7"/>
                     <rect x="5.1" y="7.1" width="2.35" height="9.8" rx="0.45" fill="currentColor"/>
                   </svg>
                 </button>
-                <button type="button" id="btn-paper-comments" class="paper-pane-toggle" aria-pressed="false" aria-controls="paper-comment-margin" title="Комментарии" aria-label="Комментарии">
+                <button type="button" id="btn-paper-comments" data-paper-pane="is-comments-open" class="paper-pane-toggle" aria-pressed="false" aria-controls="paper-comment-margin" title="Комментарии" aria-label="Комментарии">
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                     <path fill="currentColor" d="M5.2 5.1h13.6a2.1 2.1 0 0 1 2.1 2.1v6.7a2.1 2.1 0 0 1-2.1 2.1h-8.1L6.4 19.6v-3.6H5.2a2.1 2.1 0 0 1-2.1-2.1V7.2a2.1 2.1 0 0 1 2.1-2.1z"/>
                   </svg>
                   <span id="paper-comments-count" class="paper-comments-count is-zero">0</span>
                 </button>
+                <button type="button" data-paper-pane="is-pdf-open" class="paper-pane-toggle" aria-pressed="true" aria-controls="paper-preview-pane" aria-label="Предпросмотр PDF" title="Скрыть PDF">
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <rect x="3.25" y="4.75" width="17.5" height="14.5" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M15 4.75v14.5" stroke="currentColor" stroke-width="1.7"/>
+                    <rect x="16.55" y="7.1" width="2.35" height="9.8" rx=".45" fill="currentColor"/>
+                  </svg>
+                </button>
               </div>
-              <div class="paper-pane__title-group">
-                <span class="paper-pane__label">LaTeX</span>
-                <span class="paper-pane__file">main.tex</span>
-              </div>
+              <div id="paper-file-tabs" class="paper-file-tabs" role="group" aria-label="Открытые файлы"></div>
+              <span class="paper-file-mode">Просмотр</span>
+            </header>
+            <div class="paper-editor-tools">
               <span id="paper-tex-dirty" class="paper-tex-dirty hidden" aria-live="polite">не сохранено</span>
               <span id="paper-collab-status" class="paper-collab-status hidden" aria-live="polite"></span>
               <div id="paper-tex-external-change" class="paper-tex-external-change hidden" role="status">
@@ -754,30 +734,14 @@
                 <button type="button" id="btn-paper-tex-keep-local" class="paper-comment-btn">Оставить мою версию</button>
               </div>
               <button type="button" id="btn-paper-tex-save" class="btn btn-small" disabled title="Сохранить main.tex">Сохранить</button>
-              <button type="button" id="btn-paper-tex-compile" class="btn btn-small" title="Собрать PDF из main.tex">Собрать PDF</button>
               <span id="paper-tex-selection" class="paper-tex-selection">Выделите фрагмент текста</span>
-              <button type="button" id="btn-paper-comment-add" class="btn btn-primary btn-small paper-comment-cta" disabled>Комментировать</button>
-            </header>
-            <details id="paper-edit-panel" class="paper-edit-panel">
-              <summary>Попросить агента</summary>
-              <form id="paper-edit-form">
-                <label for="paper-edit-prompt">Что изменить в статье?</label>
-                <textarea id="paper-edit-prompt" rows="2" required maxlength="20000" placeholder="Например, сократить введение и уточнить вклад работы"></textarea>
-                <div class="paper-edit-actions">
-                  <label for="paper-edit-backend">Агент</label>
-                  <select id="paper-edit-backend">
-                    <option value="">Автоматически</option>
-                    <option value="cursor">Cursor</option>
-                    <option value="codex">Codex</option>
-                    <option value="claude">Claude</option>
-                  </select>
-                  <button type="submit" class="btn btn-primary btn-small">Предложить правки</button>
-                </div>
-                <p class="paper-edit-hint">Агент работает с копией. Статья изменится после принятия правок.</p>
-              </form>
-              <p id="paper-edit-status" role="status" aria-live="polite"></p>
-              <div id="paper-edit-tasks"></div>
-            </details>
+            </div>
+            <div class="paper-start">
+              <span class="paper-start-icon" aria-hidden="true"><span class="liquid-icon liquid-icon--Edit"></span></span>
+              <p id="paper-empty">В этом дереве пока нет статьи.</p>
+              <button type="button" id="btn-paper-generate" class="btn btn-primary">Сгенерировать статью</button>
+            </div>
+            <div id="paper-source-preview" role="region" tabindex="0" aria-label="Просмотр файла"></div>
             <div id="paper-proposal-summary" class="paper-edit-summary hidden" aria-live="polite">
               <span id="paper-proposal-title"></span>
               <button type="button" id="paper-proposal-accept-all" class="btn btn-primary btn-small">Принять всё</button>
@@ -789,6 +753,11 @@
                   <div id="paper-tex-gutter" class="paper-tex-gutter" aria-hidden="true"></div>
                   <div class="paper-tex-input-wrap">
                     <textarea id="paper-tex-input" class="paper-tex-input" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Редактор main.tex"></textarea>
+                    <div id="paper-selection-actions" popover="manual" role="group" aria-label="Действия с выделенным текстом">
+                      <button type="button" data-paper-chat="quote">Цитату в чат</button>
+                      <button type="button" data-paper-chat="link">Ссылку в чат</button>
+                      <button type="button" id="btn-paper-comment-add">Комментарий</button>
+                    </div>
                     <div id="paper-proposal-preview" class="paper-proposal-preview hidden" aria-label="Предлагаемые изменения main.tex"></div>
                     <div id="paper-tex-mirror" class="paper-tex-mirror" aria-hidden="true"></div>
                   </div>
@@ -797,23 +766,59 @@
               </div>
             </div>
           </section>
-          <div class="paper-split-divider paper-split-divider--pdf" aria-hidden="true"></div>
-          <section class="paper-pane paper-pane--pdf" aria-label="PDF просмотр">
+          <div class="paper-resizer" data-pane-size="source" role="separator" tabindex="0" aria-label="Размер исходника" aria-controls="paper-source-pane" aria-orientation="vertical" title="Потяните границу. Двойной щелчок вернёт исходный размер."></div>
+          <section id="paper-preview-pane" class="paper-pane paper-pane--pdf" aria-label="PDF просмотр">
             <header class="paper-pane__head">
-              <span class="paper-pane__label">PDF</span>
+              <span class="paper-preview-label">Предпросмотр PDF</span>
+              <button type="button" id="btn-paper-tex-compile" class="btn btn-small btn-primary" title="Собрать PDF из main.tex">Собрать PDF</button>
+              <div id="paper-pdf-controls" hidden role="group" aria-label="Просмотр PDF">
+                <button type="button" data-step="-1" aria-label="Предыдущая страница">‹</button>
+                <output aria-label="Страница PDF"></output>
+                <button type="button" data-step="1" aria-label="Следующая страница">›</button>
+                <select aria-label="Масштаб PDF">
+                  <option value="1">По ширине</option>
+                  <option value=".75">75%</option>
+                  <option value="1.25">125%</option>
+                  <option value="1.5">150%</option>
+                  <option value="2">200%</option>
+                </select>
+              </div>
+              <a id="paper-pdf-link" class="paper-pdf-link hidden" target="_blank" rel="noopener noreferrer">Открыть PDF ↗</a>
             </header>
             <div class="paper-pdf-body">
-              <iframe id="paper-frame" class="paper-frame" title="PDF статьи"></iframe>
+              <div id="paper-frame" class="paper-frame" role="region" aria-label="PDF статьи" tabindex="0"></div>
               <p id="paper-pdf-missing" class="paper-pdf-missing hidden">PDF не собран — доступен только LaTeX.</p>
             </div>
           </section>
+          </div>
         </div>
       </div>
-      <p class="card-report-hint">
-        Статья собирается агентом из всего графа исследования: дерево гипотез, выводы
-        <code>research.json</code>, отчёты экспериментов и графики из <code>assets/</code> ·
-        LaTeX-исходник и PDF — в <code>koi-structure/paper/&lt;slug&gt;/</code>
-      </p>
+      <dialog id="paper-new-dialog" aria-labelledby="paper-new-title">
+        <form id="paper-new-form">
+          <h2 id="paper-new-title">Новая статья</h2>
+          <label>Название<input name="draftTitle" maxlength="200" autocomplete="off" required></label>
+          <label hidden>Дерево<select name="project"></select></label>
+          <p id="paper-new-status" role="status"></p>
+          <div class="paper-add-actions"><button type="button" class="btn" id="paper-new-cancel">Отмена</button><button type="submit" class="btn btn-primary">Создать статью</button></div>
+        </form>
+      </dialog>
+      <dialog id="paper-add-dialog" aria-labelledby="paper-add-title">
+        <form id="paper-add-form">
+          <h2 id="paper-add-title">Добавить в статью</h2>
+          <fieldset class="paper-add-modes">
+            <legend class="sr-only">Действие</legend>
+            <label><input type="radio" name="action" value="file" checked>Файл</label>
+            <label><input type="radio" name="action" value="folder">Папка</label>
+            <label><input type="radio" name="action" value="upload">Загрузить</label>
+          </fieldset>
+          <label>Куда добавить<select name="folder"></select></label>
+          <label id="paper-add-name">Имя<input name="itemName" autocomplete="off" required placeholder="introduction.tex"></label>
+          <label id="paper-add-content">Содержимое<textarea name="content" rows="4" spellcheck="false"></textarea></label>
+          <label id="paper-add-upload" hidden>Файлы<input name="uploads" type="file" multiple accept=".tex,.bib,.sty,.cls,.png,.jpg,.jpeg,.webp"><small>TeX, BibTeX, стили LaTeX, PNG, JPEG и WebP</small></label>
+          <p id="paper-add-status" role="status"></p>
+          <div class="paper-add-actions"><button type="button" class="btn" id="paper-add-cancel">Отмена</button><button type="submit" class="btn btn-primary">Создать файл</button></div>
+        </form>
+      </dialog>
       <div id="paper-toast-stack" class="paper-toast-stack" aria-live="polite"></div>
     </div>
   </div>
@@ -823,10 +828,6 @@
       <button type="button" class="modal-close" data-close="knowledge-modal" aria-label="Закрыть">×</button>
       <p class="modal-type">База знаний проекта</p>
       <h2 id="knowledge-modal-title" class="inline-edit-title">База знаний</h2>
-      <div class="knowledge-tabs" role="tablist" aria-label="Раздел базы знаний">
-        <button type="button" id="knowledge-tab-index" class="card-report-mode-btn is-active" role="tab" aria-selected="true">База</button>
-        <button type="button" id="knowledge-tab-log" class="card-report-mode-btn" role="tab" aria-selected="false">Журнал пополнений</button>
-      </div>
       <p id="knowledge-breadcrumb" class="knowledge-breadcrumb" hidden>
         <button type="button" id="knowledge-back" class="btn">← К оглавлению</button>
         <code id="knowledge-current-path"></code>
@@ -834,6 +835,26 @@
       <div id="knowledge-body" class="markdown-preview knowledge-body" aria-live="polite"></div>
       <p class="card-report-hint">Оглавление — <code>KNOWLEDGE.md</code> · клик по ссылке открывает документ из <code>knowledge/</code> или отчёт · журнал — что записалось в БЗ после проверок гипотез</p>
     </div>
+    <section id="knowledge-document-page" class="knowledge-page" role="dialog" hidden aria-label="Документ базы знаний">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel modal-panel--report">
+        <button id="document-close" type="button" class="modal-close" aria-label="Закрыть документ" title="Закрыть документ">×</button>
+        <div class="report-workspace">
+          <article class="report-document">
+            <h2 class="inline-edit-title"><input id="document-title" aria-label="Название документа" readonly></h2>
+            <div id="document-blocks" class="markdown-preview report-blocks"></div>
+          </article>
+          <details class="report-toc" hidden>
+            <summary>Оглавление</summary>
+            <nav aria-label="Разделы документа"></nav>
+          </details>
+        </div>
+        <div class="knowledge-document-status">
+          <span id="document-status" role="status"></span>
+          <button id="document-discard" type="button" class="btn" hidden>Выйти без сохранения</button>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- Live: монитор running-карточек (вкладки по карточкам + боковая навигация) -->
