@@ -1,0 +1,47 @@
+name: Research skills
+
+on:
+  push:
+    paths: ['agents/skills/**', '.github/workflows/research-skills.yml']
+  pull_request:
+    paths: ['agents/skills/**', '.github/workflows/research-skills.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Discover and install research skills
+        run: |
+          source="$GITHUB_WORKSPACE/agents/skills"
+          shopt -s nullglob
+          skills=("$source"/*/SKILL.md)
+          test "${#skills[@]}" -gt 0
+          for skill in "${skills[@]}"; do
+            directory="${skill%/SKILL.md}"
+            git stripspace < "$skill" | awk -v name="${directory##*/}" '
+              NR == 1 { if ($0 != "---") exit 1; next }
+              /^---$/ { closed = 1; exit }
+              /^name: / { named = ($0 == "name: " name) }
+              /^description: *[^ ]/ { described = 1 }
+              END { if (!closed || !named || !described) exit 1 }
+            '
+          done
+          cd "$(mktemp -d)"
+          npx --yes skills@1.10.1 add "$source" --agent cursor codex opencode pi --skill '*' --copy --yes
+          for skill in "${skills[@]}"; do
+            directory="${skill%/SKILL.md}"
+            test -f ".agents/skills/${directory##*/}/SKILL.md"
+          done

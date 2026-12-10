@@ -371,6 +371,7 @@ def run_claude_code(
             input=prompt,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             cwd=str(cwd),
             timeout=timeout,
             env=mcp_env,
