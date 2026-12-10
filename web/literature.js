@@ -54,8 +54,6 @@ let literatureInboxStatusPollTimer = null;
 let literatureInboxBootstrapCopied = false;
 let literatureClusterPendingHash = "";
 let literatureClusterPollTimer = null;
-let collectionPapersCache = null;
-let collectionSelectionCache = null;
 let workspaceGenerating = false;
 
 const LITERATURE_INBOX_CONFIGURED_KEY = "koi_literature_inbox_configured";
@@ -196,7 +194,7 @@ function updateLiteratureInboxSetupNotice() {
   const box = document.getElementById("rw-inbox-message");
   if (!box) return;
 
-  const split = document.getElementById("rw-workspace")?.classList.contains("is-split");
+  const split = isWorkspaceSplit();
   const insights = document.getElementById("rw-insights-column");
   const insightsVisible = insights && !insights.classList.contains("hidden");
 
@@ -251,7 +249,7 @@ function startLiteratureInboxStatusPoll() {
       stopLiteratureInboxStatusPoll();
       return;
     }
-    const split = document.getElementById("rw-workspace")?.classList.contains("is-split");
+    const split = isWorkspaceSplit();
     if (!split || !isInboxAgentMode()) return;
     void refreshAppSettings();
   }, 10000);
@@ -552,7 +550,7 @@ function setRelatedWorksStatus(msg, isError = false) {
 }
 
 function isWorkspaceSplit() {
-  return Boolean(document.getElementById("rw-workspace")?.classList.contains("is-split"));
+  return document.getElementById("rw-report-layer")?.hidden === false;
 }
 
 function showLoader(step = "Подготовка…") {
@@ -582,7 +580,7 @@ function hideRelatedLoader() {
 
 function setGeneratingMode(enabled, step = "Исследуем литературу…") {
   workspaceGenerating = Boolean(enabled);
-  const workspace = document.getElementById("rw-workspace");
+  const workspace = document.getElementById("rw-report-layer");
   const stage = document.getElementById("rw-generation-stage");
   workspace?.classList.toggle("is-generating", workspaceGenerating);
   if (workspaceGenerating) {
@@ -592,69 +590,6 @@ function setGeneratingMode(enabled, step = "Исследуем литерату�
     hideKoiLoader("rw-loader");
     stage?.classList.add("hidden");
   }
-}
-
-function cacheCollectionSidebar() {
-  collectionPapersCache = literatureResults.map((p) => ({ ...p }));
-  collectionSelectionCache = new Set(selectedPaperUrls);
-}
-
-function restoreCollectionSidebar() {
-  if (collectionPapersCache) {
-    literatureResults = collectionPapersCache.map((p) => ({ ...p }));
-    selectedPaperUrls = new Set(collectionSelectionCache || []);
-    collectionPapersCache = null;
-    collectionSelectionCache = null;
-  }
-  const nav = document.getElementById("rw-cluster-nav");
-  nav?.classList.add("hidden");
-  nav && (nav.innerHTML = "");
-  document.getElementById("literature-results")?.classList.remove("hidden");
-  renderLiteratureResults(literatureResults);
-  updateLibrarySplitChrome(false);
-}
-
-function updateLibrarySplitChrome(enabled) {
-  const backBtn = document.getElementById("rw-back-to-collection");
-  const title = document.getElementById("rw-library-title");
-  const empty = document.getElementById("rw-library-empty");
-  const toolbar = document.getElementById("rw-library-toolbar");
-  const addMenu = document.getElementById("rw-library-add-menu");
-  const switchSource = document.getElementById("rw-library-switch-source");
-  const results = document.getElementById("literature-results");
-  const nav = document.getElementById("rw-cluster-nav");
-  const countEl = document.getElementById("rw-library-count");
-  backBtn?.classList.add("hidden");
-  if (title) title.textContent = enabled ? "Отчёты" : "Коллекция";
-  const history = document.querySelector(".rw-history-inline");
-  const historyHost = enabled ? document.querySelector(".rw-library-papers") : document.getElementById("rw-browser");
-  if (history && historyHost) {
-    if (enabled) historyHost.append(history);
-    else historyHost.insertBefore(history, document.getElementById("rw-search-loader"));
-  }
-  document.getElementById("rw-report-back")?.classList.toggle("hidden", !enabled);
-  document.querySelector(".rw-project-column-header a.rw-home")?.classList.toggle("hidden", enabled);
-  if (enabled) {
-    empty?.classList.add("hidden");
-    toolbar?.classList.add("hidden");
-    switchSource?.classList.add("hidden");
-    addMenu?.classList.add("hidden");
-    if (addMenu) addMenu.hidden = true;
-    results?.classList.add("hidden");
-    nav?.classList.remove("hidden");
-    renderZoteroFolderTree();
-    if (countEl) countEl.hidden = true;
-  } else {
-    results?.classList.remove("hidden");
-    nav?.classList.add("hidden");
-    updateLibraryPanelChrome();
-    renderZoteroFolderTree();
-  }
-}
-
-function renderRunPapersSidebar(_papers = []) {
-  // Report history stays in the sidebar; papers belong to the selected scope.
-  updateLibrarySplitChrome(true);
 }
 
 function setRelatedPaneCollapsed(collapsed) {
@@ -677,7 +612,7 @@ function toggleRelatedPaneCollapsed() {
 
 function scrollReadingToContent() {
   const page = document.getElementById("rw-reading-page");
-  const anchor = document.getElementById(activeReadingView === READING_VIEW_RESUME ? "rw-clusters-top" : "rw-cluster-nav");
+  const anchor = document.getElementById(activeReadingView === READING_VIEW_RESUME ? "rw-clusters-top" : "rw-cluster-detail");
   if (!page || !anchor) return;
   const top = Math.max(0, page.scrollTop + anchor.getBoundingClientRect().top - page.getBoundingClientRect().top - 8);
   page.scrollTo({ top, behavior: "smooth" });
@@ -720,7 +655,7 @@ function showReadingView(view, { scrollPage = true, scrollNav = false } = {}) {
       detail.innerHTML = "";
     }
     renderReportMarkdown(run);
-    reportEl?.classList.remove("hidden");
+    reportEl?.classList.toggle("hidden", !reportEl?.textContent.trim());
   } else {
     reportEl?.classList.add("hidden");
     if (detail) detail.classList.remove("hidden");
@@ -748,35 +683,22 @@ function selectCluster(key, opts = {}) {
 }
 
 function setWorkspaceSplit(enabled) {
-  const workspace = document.getElementById("rw-workspace");
-  const page = document.getElementById("rw-page");
-  const insights = document.getElementById("rw-insights-column");
-  const clustersBlock = document.getElementById("rw-clusters-block");
-  const search = document.getElementById("rw-search-column");
-  const wasSplit = isWorkspaceSplit();
-
-  if (enabled) {
-    workspace?.classList.remove("is-history");
-    page?.classList.remove("is-history");
-  }
-
-  if (enabled && !wasSplit) {
-    cacheCollectionSidebar();
-  }
-
-  workspace?.classList.toggle("is-split", enabled);
-  page?.classList.toggle("is-split", enabled);
-  insights?.classList.toggle("hidden", !enabled);
-  clustersBlock?.classList.toggle("hidden", !enabled);
-  search?.classList.toggle("rw-column-dormant", enabled);
-
+  const collection = document.getElementById("rw-workspace");
+  const layer = document.getElementById("rw-report-layer");
+  const wasOpen = !layer.hidden;
+  layer.hidden = !enabled;
+  collection.inert = enabled;
   if (enabled) {
     hideKoiLoader("rw-search-loader");
-    updateLibrarySplitChrome(true);
+    if (!wasOpen) document.getElementById("rw-insights-column")?.focus({ preventScroll: true });
     void refreshLiteratureHistory();
   } else {
     setGeneratingMode(false);
-    restoreCollectionSidebar();
+    if (wasOpen) {
+      const runId = literatureRunId(latestPaperAnswerRun);
+      const opener = collection.querySelector(`[data-run-id="${CSS.escape(runId)}"]`);
+      (opener || document.getElementById("literature-query"))?.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -1784,7 +1706,7 @@ function inboxIsReady() {
 function updateInboxRestartButton() {
   const btn = document.getElementById("rw-inbox-restart");
   if (!btn) return;
-  const split = document.getElementById("rw-workspace")?.classList.contains("is-split");
+  const split = isWorkspaceSplit();
   const show =
     split &&
     isInboxAgentMode() &&
@@ -1819,7 +1741,7 @@ function updateInboxIndicator() {
   const dot = document.getElementById("rw-inbox-dot");
   if (!box || !textEl) return;
 
-  const split = document.getElementById("rw-workspace")?.classList.contains("is-split");
+  const split = isWorkspaceSplit();
   if (!split || !isInboxAgentMode()) {
     box.classList.add("hidden");
     return;
@@ -2572,7 +2494,6 @@ function renderClusterResults(run) {
   const legacy = document.getElementById("literature-agent-results");
   if (legacy) legacy.innerHTML = "";
   updateClustersQuestion(run);
-  updateLibrarySplitChrome(isWorkspaceSplit());
 
   const clusters = run?.clusters || [];
   const hasReport = Boolean(String(run?.report_markdown || "").trim()) || Boolean(run?.clusters?.length);
@@ -2614,16 +2535,17 @@ function renderClusterResults(run) {
     nav.classList.remove("hidden");
     const resumeActive = activeReadingView === READING_VIEW_RESUME ? " is-active" : "";
     const resumeRow = `<div class="rw-cluster-nav-row${resumeActive}">
-      <button type="button" class="btn rw-cluster-nav-item${resumeActive}" data-reading-view="${READING_VIEW_RESUME}" aria-current="${activeReadingView === READING_VIEW_RESUME ? "true" : "false"}">#General</button></div>`;
+      <button type="button" class="btn rw-cluster-nav-item${resumeActive}" data-reading-view="${READING_VIEW_RESUME}" aria-current="${activeReadingView === READING_VIEW_RESUME ? "true" : "false"}">Общий обзор</button></div>`;
     const clusterRows = clusters.map((cluster, index) => {
       const active = cluster.key === activeReadingView ? " is-active" : "";
-      return `<div class="rw-cluster-nav-row${active}"><button type="button" class="btn rw-cluster-nav-item${active}" data-reading-view="${escapeHtml(cluster.key)}" title="${escapeHtml(cluster.label || `Cluster ${index + 1}`)}" aria-current="${cluster.key === activeReadingView ? "true" : "false"}">#Cluster-${index + 1}</button></div>`;
+      return `<div class="rw-cluster-nav-row${active}"><button type="button" class="btn rw-cluster-nav-item${active}" data-reading-view="${escapeHtml(cluster.key)}" title="${escapeHtml(cluster.label || `Cluster ${index + 1}`)}" aria-current="${cluster.key === activeReadingView ? "true" : "false"}"><span class="rw-toc-index">${index + 1}.</span> ${escapeHtml(cluster.label || "Кластер")}</button></div>`;
     }).join("");
 
     nav.innerHTML = resumeRow + clusterRows;
 
     nav.querySelectorAll(".rw-cluster-nav-item").forEach((button) => {
       button.addEventListener("click", () => {
+        if (matchMedia("(max-width: 799px)").matches) button.closest("details").open = false;
         showReadingView(button.getAttribute("data-reading-view") || READING_VIEW_RESUME);
       });
     });
@@ -3465,13 +3387,7 @@ function bindClusterVennCollapse(host) {
 }
 
 function vennColorPalette() {
-  const root = getComputedStyle(document.documentElement);
-  const fromTheme = ["--pink", "--purple", "--cyan", "--orange", "--lime", "--peach"]
-    .map((name) => root.getPropertyValue(name).trim())
-    .filter(Boolean);
-  return fromTheme.length
-    ? fromTheme
-    : ["#ff6bcb", "#9b5cff", "#3de8ff", "#ff9a5c", "#b8ff5c", "#ffb8a0"];
+  return Array.from({ length: 6 }, (_, index) => `var(--rw-cluster-${index + 1})`);
 }
 
 /** title → Set(clusterKey) using nested cluster papers + soft multi-membership. */
@@ -3572,7 +3488,7 @@ function formatVennTooltipHtml(datum, metaByKey) {
       ? `<p class="rw-cluster-venn-tip-meta">Пересекается с: ${escapeHtml(peers.join(", "))}</p>`
       : `<p class="rw-cluster-venn-tip-meta">Без пересечений по статьям</p>`;
     return `
-      <p class="rw-cluster-venn-tip-kicker">Cluster ${meta.index + 1} · ${meta.size} ${
+      <p class="rw-cluster-venn-tip-kicker">Кластер ${meta.index + 1} · ${meta.size} ${
         meta.size === 1 ? "статья" : "статей"
       }</p>
       <p class="rw-cluster-venn-tip-title">${escapeHtml(meta.label)}</p>
@@ -3601,20 +3517,19 @@ function formatVennTooltipHtml(datum, metaByKey) {
     ${list ? `<ul class="rw-cluster-venn-tip-list">${list}</ul>${more}` : ""}`;
 }
 
-function renderClusterVennLegend(metaByKey, colorByKey) {
+function renderClusterVennLegend(metaByKey) {
   const items = [...metaByKey.values()];
   if (!items.length) return "";
   return `
     <ul class="rw-cluster-venn-legend" aria-label="Легенда кластеров">
       ${items
         .map((meta) => {
-          const color = colorByKey.get(meta.key) || "var(--cyan)";
           return `
             <li>
               <button type="button" class="rw-cluster-venn-legend-item" data-cluster-key="${escapeHtml(
                 meta.key
               )}" title="Открыть кластер">
-                <span class="rw-cluster-venn-legend-swatch" style="--swatch:${escapeHtml(color)}"></span>
+                <span class="rw-cluster-venn-legend-swatch">${meta.index + 1}</span>
                 <span class="rw-cluster-venn-legend-copy">
                   <span class="rw-cluster-venn-legend-label">${escapeHtml(meta.label)}</span>
                   <span class="rw-cluster-venn-legend-count">${meta.size}</span>
@@ -3652,10 +3567,11 @@ function mountClusterVennDiagram(run, rootEl) {
   );
 
   if (legendEl) {
-    legendEl.innerHTML = renderClusterVennLegend(metaByKey, colorByKey);
+    legendEl.innerHTML = renderClusterVennLegend(metaByKey);
     legendEl.querySelectorAll(".rw-cluster-venn-legend-item").forEach((btn) => {
+      const key = btn.dataset.clusterKey;
+      btn.style.setProperty("--swatch", colorByKey.get(key));
       btn.addEventListener("click", () => {
-        const key = btn.getAttribute("data-cluster-key") || "";
         if (key) showReadingView(key, { scrollPage: true, scrollNav: true });
       });
     });
@@ -3666,7 +3582,7 @@ function mountClusterVennDiagram(run, rootEl) {
     drawQueued = false;
     if (rootEl?.classList.contains("is-collapsed")) return;
     const width = Math.max(280, Math.floor(chartEl.clientWidth || 420));
-    const height = Math.min(380, Math.max(240, Math.round(width * 0.62)));
+    const height = Math.min(300, Math.max(200, Math.round(width * 0.46)));
     chartEl.innerHTML = "";
 
     const textFill =
@@ -3683,7 +3599,7 @@ function mountClusterVennDiagram(run, rootEl) {
 
     selection
       .selectAll("path")
-      .style("fill-opacity", 0.34)
+      .style("fill-opacity", 0.23)
       .style("stroke-width", 1.75)
       .style("stroke-opacity", 0.9)
       .style("transition", "fill-opacity 160ms ease, stroke-width 160ms ease");
@@ -3703,11 +3619,11 @@ function mountClusterVennDiagram(run, rootEl) {
       .text((d) => {
         const key = String(d?.sets?.[0] || "");
         const meta = metaByKey.get(key);
-        return shortText(meta?.label || key, 22);
+        return meta ? String(meta.index + 1) : key;
       })
       .style("fill", "var(--text)")
-      .style("font-size", "11px")
-      .style("font-family", "Outfit, sans-serif")
+      .style("font-size", "15px")
+      .style("font-family", "inherit")
       .style("font-weight", "600")
       .style("pointer-events", "none");
 
@@ -3753,14 +3669,14 @@ function mountClusterVennDiagram(run, rootEl) {
       .style("cursor", (d) => (d?.sets?.length === 1 ? "pointer" : "default"))
       .on("mouseover", function (event, datum) {
         vennApi.sortAreas?.(selection, datum);
-        d3.select(this).select("path").style("fill-opacity", 0.62).style("stroke-width", 2.6);
+        d3.select(this).select("path").style("fill-opacity", 0.40).style("stroke-width", 2.6);
         showTip(event, datum);
       })
       .on("mousemove", (event, datum) => showTip(event, datum))
       .on("mouseleave", function () {
         d3.select(this)
           .select("path")
-          .style("fill-opacity", (d) => (d?.sets?.length > 1 ? 0.08 : 0.34))
+          .style("fill-opacity", (d) => (d?.sets?.length > 1 ? 0.08 : 0.23))
           .style("stroke-width", 1.75);
         hideTip();
       })
@@ -3829,23 +3745,21 @@ function syncResumeClusterVenn(run = latestPaperAnswerRun) {
             <svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M6 3.2 10.8 8 6 12.8l-.9-.9L9 8 5.1 4.1z"/></svg>
           </span>
           <span class="rw-cluster-venn-toggle-copy">
-            <span class="rw-cluster-venn-kicker">Карта кластеров</span>
-            <span class="rw-cluster-venn-title">Пересечения по статьям</span>
+            <span class="rw-cluster-venn-title">Карта кластеров</span>
           </span>
           <span class="rw-cluster-venn-badge" title="Кластеры · статьи · пересечения">
-            <span>${clusters.length} кл</span>
+            <span>Кластеры: ${clusters.length}</span>
             <span class="rw-cluster-venn-badge-sep">·</span>
-            <span>${paperCount} ст</span>
+            <span>Статьи: ${paperCount}</span>
             <span class="rw-cluster-venn-badge-sep">·</span>
-            <span>${overlapCount} ∩</span>
+            <span>Пересечения: ${overlapCount}</span>
           </span>
         </span>
         <span class="rw-cluster-venn-toggle-hint">${collapsed ? "Развернуть" : "Свернуть"}</span>
       </button>
       <div class="rw-cluster-venn-body" id="rw-cluster-venn-body"${collapsed ? " hidden" : ""}>
-        <p class="rw-cluster-venn-hint">Наведите на круг — краткое описание. Клик по кругу или легенде открывает кластер.</p>
+        <p class="rw-cluster-venn-hint">Выберите круг или название в легенде, чтобы открыть статьи кластера.</p>
         <div class="rw-cluster-venn-stage">
-          <div class="rw-cluster-venn-glow" aria-hidden="true"></div>
           <div class="rw-cluster-venn-chart" id="rw-cluster-venn-chart"></div>
           <div class="rw-cluster-venn-tooltip hidden" id="rw-cluster-venn-tooltip" role="tooltip"></div>
         </div>
@@ -3871,12 +3785,7 @@ function renderReportMarkdown(run = latestPaperAnswerRun) {
   }
 
   el.classList.add("markdown-preview");
-  el.innerHTML = `
-    <header class="rw-cluster-detail-header">
-      <p class="rw-cluster-detail-kicker">Общий отчёт</p>
-      <h2 class="rw-cluster-detail-title">General</h2>
-    </header>
-    ${renderMarkdown(md, { collapsibleSections: false })}`;
+  el.innerHTML = renderMarkdown(md, { collapsibleSections: false });
   // Visibility is owned by showReadingView — only reveal when that view is active.
   if (activeReadingView === READING_VIEW_RESUME) el.classList.remove("hidden");
   else el.classList.add("hidden");
@@ -4062,13 +3971,13 @@ async function openLiteratureHistoryRun(runId) {
   try {
     const run = normalizeLiteratureRun(await KoiApi.getLiteratureRun(projectId, runId));
     latestPaperAnswerRun = run;
-    watchLiteratureAgent(run.conversation_id);
+    const hasResults = Boolean(run.report_markdown || run.clusters?.length);
+    watchLiteratureAgent(hasResults ? null : run.conversation_id);
     selectedClusterKeys = new Set((run.clusters || []).map((c) => c.key));
     activeReadingView = String(run.report_markdown || "").trim() ? READING_VIEW_RESUME : (run.clusters?.[0]?.key || READING_VIEW_RESUME);
     activeClusterKey = run.clusters?.[0]?.key || null;
     setWorkspaceSplit(true);
-    renderRunPapersSidebar(run.papers || []);
-    if (run.report_markdown || (run.clusters || []).length) {
+    if (hasResults) {
       setGeneratingMode(false);
       renderClusterResults(run);
       renderReportMarkdown(run);
@@ -4079,9 +3988,7 @@ async function openLiteratureHistoryRun(runId) {
           source: "orchestrator",
         });
       }
-      setLiteratureStatus(
-        run.clusters?.length ? `Готово (${run.clusters.length} кластеров).` : "Готово."
-      );
+      setLiteratureStatus("");
     } else {
       literatureClusterPendingHash = literatureRunId(run) || runId;
       updateClustersQuestion(run);
@@ -4227,7 +4134,6 @@ function applyLiteratureClusterRun(run) {
   activeClusterKey = latestPaperAnswerRun.clusters?.[0]?.key || null;
   setWorkspaceSplit(true);
   setGeneratingMode(false);
-  renderRunPapersSidebar(latestPaperAnswerRun.papers || []);
   renderClusterResults(latestPaperAnswerRun);
   renderReportMarkdown(latestPaperAnswerRun);
   if (latestPaperAnswerRun.related_work_markdown) {
@@ -4292,6 +4198,12 @@ function saveSettingsFromModal() {
 }
 
 function bindLiteratureUiEvents() {
+  const toc = document.querySelector(".rw-document-toc");
+  const wideReader = matchMedia("(min-width: 800px)");
+  if (toc) {
+    toc.open = wideReader.matches;
+    wideReader.addEventListener("change", event => { toc.open = event.matches; });
+  }
   document.getElementById("btn-rw-settings")?.addEventListener("click", showSettingsModal);
   document.getElementById("rw-settings-save")?.addEventListener("click", saveSettingsFromModal);
   document.querySelectorAll('input[name="rw-search-mode"]').forEach((input) => {

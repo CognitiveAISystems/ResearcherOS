@@ -18723,8 +18723,7 @@ button.kb-doc {
 .rw-workspace.is-split .rw-cluster-venn-badge { flex-wrap: wrap; }
 .rw-workspace.is-split .rw-library-title { margin-bottom: 0.75rem; }
 
-.rw-workspace.is-split .rw-clusters-top-actions,
-.rw-workspace.is-split #rw-report-markdown { display: none !important; }
+.rw-workspace.is-split .rw-clusters-top-actions { display: none !important; }
 
 .rw-report-scope-title { margin: 1rem 0 0; font-size: 1.1rem; color: var(--text); }
 .rw-resume-cards:has(#rw-related-pane:not(.hidden)) + .rw-report-scope-title { display: none; }

@@ -1947,6 +1947,22 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
   inset-inline-start: var(--workspace-tool-start, var(--shell-rail-width));
   width: calc(100% - var(--workspace-tool-start, var(--shell-rail-width)));
 }
+/* Stack the reader above an active conversation when both cannot fit side by side. */
+@media (max-width: 700px) {
+  [data-app-variant="quick"] .unified-navigation.is-chat-open:has(> #literature-workspace:not([hidden])) {
+    --workspace-tool-start: 0px;
+  }
+  [data-app-variant="quick"] .unified-navigation.is-chat-open > #literature-workspace {
+    height: calc(55% - var(--workspace-path-space, 0px));
+  }
+  [data-app-variant="quick"] .unified-navigation.is-chat-open:has(> #literature-workspace:not([hidden])) #agent-chat-panel {
+    position: absolute;
+    inset: 55% 0 0;
+    width: 100%;
+    height: auto;
+    border-top: 1px solid var(--shell-border);
+  }
+}
 @media (max-width: 900px) {
   .unified-workspace.has-work-context .workspace.is-chat-list-hidden:not(.is-chat-open) #agent-chat-panel {
     inset: var(--workspace-header-bottom) auto 0 0;

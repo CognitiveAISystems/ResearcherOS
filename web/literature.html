@@ -28,7 +28,6 @@
     <div class="rw-workspace" id="rw-workspace">
       <aside class="rw-project-column" id="rw-project-column" aria-label="Проекты">
         <header class="rw-project-column-header">
-          <button type="button" id="rw-report-back" class="btn rw-home hidden" aria-label="Назад к коллекции" title="Назад к коллекции"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button>
           <a href="index.html" class="btn rw-home" aria-label="На главный экран" title="На главный экран"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg></a>
           <h2 class="sr-only">Проекты <span id="rw-project-count" class="rw-project-count"></span></h2>
         </header>
@@ -139,8 +138,12 @@
 
 
 
-      <aside class="rw-insights-column hidden" id="rw-insights-column" aria-label="Отчёт">
-        <div class="rw-clusters-block hidden" id="rw-clusters-block">
+    </div>
+    <div class="rw-workspace is-split" id="rw-report-layer" hidden>
+      <div class="modal-backdrop" aria-hidden="true"></div>
+      <aside role="dialog" tabindex="-1" class="rw-insights-column" id="rw-insights-column" aria-label="Отчёт">
+        <button type="button" id="rw-report-back" class="modal-close" aria-label="Закрыть отчёт" title="Закрыть отчёт">×</button>
+        <div class="rw-clusters-block" id="rw-clusters-block">
         <div id="rw-generation-stage" class="rw-generation-stage hidden" aria-live="polite">
           <div id="rw-loader" class="koi-loader rw-loader" aria-busy="true">
             <img class="koi-loader__viz" src="icons/onboarding-circle.svg" alt="" />
@@ -155,10 +158,11 @@
           <button id="literature-agent-stop" type="button" class="btn hidden">Остановить</button>
         </section>
 
+        <div class="rw-document-layout">
         <div class="rw-reading-page" id="rw-reading-page">
           <header class="rw-clusters-top" id="rw-clusters-top">
             <div class="rw-clusters-top-main">
-              <p class="rw-clusters-question" id="rw-clusters-question"></p>
+              <h1 class="rw-clusters-question" id="rw-clusters-question"></h1>
             </div>
             <div class="rw-clusters-top-actions">
               <div class="rw-cluster-stats hidden" id="rw-cluster-stats" aria-live="polite">
@@ -183,7 +187,6 @@
                     <svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M6 3.2 10.8 8 6 12.8l-.9-.9L9 8 5.1 4.1z"/></svg>
                   </span>
                   <span class="rw-related-toggle-copy">
-                    <span class="rw-related-kicker">Синтез</span>
                     <span id="rw-related-toggle-label" class="rw-related-heading">Related Work</span>
                   </span>
                   <span class="rw-related-badge" id="rw-related-badge" hidden></span>
@@ -232,17 +235,16 @@
             </section>
           </div>
 
-
-
-          <h2 class="rw-report-scope-title">Related Work</h2>
-        <nav class="rw-cluster-nav hidden" id="rw-cluster-nav" aria-label="Список кластеров"></nav>
-
           <div id="rw-report-markdown" class="rw-report-markdown hidden" aria-live="polite"></div>
 
           <article class="rw-cluster-detail" id="rw-cluster-detail" aria-live="polite">
             <p class="literature-empty">Выберите тег кластера.</p>
           </article>
-
+        </div>
+        <details class="rw-document-toc" open>
+          <summary>Оглавление</summary>
+          <nav class="rw-cluster-nav hidden" id="rw-cluster-nav" aria-label="Разделы отчёта"></nav>
+        </details>
         </div>
         <div id="literature-agent-results" class="sr-only" aria-hidden="true"></div>
         </div>

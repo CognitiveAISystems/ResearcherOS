@@ -11002,7 +11002,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
 
   function updateSelection() {
     const active = activeTool();
-    if ((active === related || active === canvasButton) && active.getAttribute("aria-current") !== "page" &&
+    if ((active === canvasButton || (active === related && !workspace.classList.contains("is-chat-open"))) && active.getAttribute("aria-current") !== "page" &&
         document.documentElement.dataset.appVariant === "quick" && innerWidth <= 700) {
       workspace.classList.add("is-chat-list-hidden");
       toggleAgentChatPanel(false);
@@ -11058,6 +11058,9 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   function openLiterature() {
     const url = new URL(related.href);
     url.searchParams.set("embedded", "1");
+    if (window.researchOSDesktop || new URLSearchParams(location.search).get("desktop") === "1") {
+      url.searchParams.set("desktop", "1");
+    }
     if (literature.src !== url.href) literature.src = url.href;
     literature.hidden = false;
     updateSelection();

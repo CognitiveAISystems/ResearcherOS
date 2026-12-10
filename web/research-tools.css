@@ -176,3 +176,212 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   .has-paper-chat .workspace.is-chat-open > #paper-modal,
   .has-knowledge-chat .workspace.is-chat-open > #knowledge-modal { visibility: hidden; }
 }
+
+/* The report occupies the document pane in both standalone and embedded views. */
+#rw-report-layer[hidden] { display: none; }
+#rw-report-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: 14px;
+  gap: 0;
+  box-sizing: border-box;
+}
+#rw-report-layer > .modal-backdrop {
+  background: color-mix(in srgb, var(--shell-shadow) 85%, transparent);
+  backdrop-filter: none;
+}
+#rw-report-layer .rw-insights-column {
+  grid-area: 1 / 1;
+  position: relative;
+  height: 100%;
+  max-height: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 18px;
+  --font-ui: "Inter";
+  --cyan: var(--shell-accent);
+  font: 400 .9375rem/1.55 var(--font-ui), system-ui, sans-serif;
+  padding-top: 12px;
+  box-sizing: border-box;
+}
+#rw-report-back {
+  inset: 2px 2px auto auto;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--shell-muted);
+  font: 20px/1 system-ui, sans-serif;
+}
+#rw-report-back:hover { color: var(--shell-text); }
+.rw-document-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(180px, 22%, 260px);
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 24px clamp(16px, 2vw, 32px);
+}
+#rw-reading-page {
+  padding: 0 clamp(16px, 2vw, 32px) 32px 0;
+  overflow: auto;
+}
+#rw-reading-page .rw-clusters-top {
+  display: block;
+  padding: 0 0 16px;
+  border: 0;
+}
+#rw-report-layer.is-generating .rw-document-layout { display: none; }
+.rw-document-toc {
+  min-width: 0;
+  overflow: auto;
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--border);
+  font-size: .875rem;
+}
+.rw-document-toc summary { cursor: pointer; font-weight: 650; }
+.rw-document-toc #rw-cluster-nav { display: grid; gap: 3px; margin: 0; padding: 10px 0; }
+.rw-document-toc #rw-cluster-nav button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  background: transparent;
+  text-align: start;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.rw-document-toc #rw-cluster-nav button:is(:hover, .is-active) {
+  background: var(--surface-selected);
+  color: var(--shell-accent);
+}
+#rw-reading-page #rw-report-markdown {
+  margin: 0 0 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 1.6;
+}
+#rw-report-markdown.markdown-preview p { color: var(--text); max-width: 76ch; }
+@media (max-width: 799px) {
+  #rw-report-layer { padding: 8px; }
+  .rw-document-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 0 16px;
+  }
+  .rw-document-toc {
+    grid-row: 1;
+    max-height: 32vh;
+    padding: 0 34px 8px 0;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #rw-reading-page { padding: 14px 0 32px; }
+  #rw-reading-page .rw-cluster-venn-toggle-hint,
+  #rw-reading-page .rw-related-toggle-hint { display: none; }
+  #rw-reading-page .rw-cluster-venn-badge { margin-left: 0; }
+}
+#rw-clusters-question {
+  font-size: clamp(1.5rem, 3.4vw, 2.25rem);
+  line-height: 1.2;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+#rw-clusters-status:not(:empty) { margin-top: 8px; }
+#rw-clusters-status.ok { color: var(--muted); }
+#rw-reading-page .rw-resume-cards { gap: 0; margin: 0; }
+#rw-reading-page .rw-resume-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface-card);
+}
+#rw-reading-page :is(.rw-related-toggle, .rw-cluster-venn-toggle) {
+  padding: 16px 4px;
+  min-height: 54px;
+}
+#rw-reading-page :is(.rw-related-heading, .rw-cluster-venn-title) {
+  font-size: 1rem;
+  font-weight: 600;
+}
+#rw-reading-page :is(.rw-related-toggle-chevron, .rw-cluster-venn-toggle-chevron) {
+  background: transparent;
+}
+#rw-reading-page .rw-cluster-venn-badge {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  column-gap: 6px;
+  padding: 0;
+}
+#rw-reading-page :is(.rw-related-body, .rw-cluster-venn-body) {
+  padding: 0 0 20px;
+  max-height: none;
+}
+#rw-reading-page .rw-cluster-venn-stage {
+  border-radius: 8px;
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--shell-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--shell-grid) 1px, transparent 1px);
+  background-size: 29px 29px;
+}
+#rw-reading-page .rw-cluster-venn-chart svg { filter: none; }
+#rw-reading-page .rw-cluster-venn-tooltip { background: var(--surface-card); box-shadow: 0 2px 8px var(--shell-shadow); }
+#rw-reading-page .rw-cluster-venn-tooltip::before { box-shadow: none; }
+#rw-reading-page .rw-cluster-venn-legend-item {
+  min-height: 32px;
+  border-radius: 7px;
+  padding-inline: 8px;
+}
+#rw-reading-page .rw-cluster-venn-legend-swatch { box-shadow: none; }
+#rw-reading-page :is(.rw-cluster-section p, .rw-related-output) { max-width: 76ch; }
+
+#rw-reading-page .rw-cluster-answer {
+  border-inline-start: 3px solid var(--border);
+  padding: 14px 18px;
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--text) 3%, var(--surface-card));
+}
+
+/* Categorical inks use different hues and numbered keys in both themes. */
+:root {
+  --rw-cluster-1: #32689c;
+  --rw-cluster-2: #aa6527;
+  --rw-cluster-3: #258277;
+  --rw-cluster-4: #7b619b;
+  --rw-cluster-5: #9d5260;
+  --rw-cluster-6: #707a38;
+}
+:root:not([data-theme="light"]) {
+  --rw-cluster-1: #85b4e0;
+  --rw-cluster-2: #e5aa70;
+  --rw-cluster-3: #75c7b9;
+  --rw-cluster-4: #bca2d7;
+  --rw-cluster-5: #dd97a4;
+  --rw-cluster-6: #b8c681;
+}
+#rw-reading-page .rw-cluster-venn-legend-swatch {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 1px solid var(--swatch);
+  background: color-mix(in srgb, var(--swatch) 20%, var(--shell-surface));
+  color: var(--shell-text);
+  font: 600 .75rem/1 var(--font-ui), sans-serif;
+}
+#rw-reading-page .rw-cluster-venn-legend-item {
+  background: var(--shell-surface);
+  color: var(--shell-text);
+}
+#rw-reading-page .rw-cluster-venn-legend-item:is(:hover, .is-hot) { background: var(--surface-selected); }
