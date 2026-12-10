@@ -9,6 +9,7 @@ import pytest
 
 from koi.adapters import project_mount as pm
 from koi.adapters.project_install import (
+    repair_installed_research_links,
     InstallCase,
     classify_install,
     install_project,
@@ -55,7 +56,8 @@ def test_install_new_empty(workspace: Path):
     assert pm.is_under_tree(mount.koi_root)
 
 
-def test_classify_and_install_integrated(workspace: Path):
+def test_classify_and_install_integrated(workspace: Path, monkeypatch):
+    monkeypatch.setattr(pm, "scan_roots", lambda: (workspace,))
     remote = workspace / "remote.git"
     _init_remote_repo(remote)
     repo = workspace / "TalkingHeads"
@@ -89,6 +91,28 @@ def test_classify_and_install_integrated(workspace: Path):
     assert result["ok"] is True
     assert (workspace / "tree" / "TalkingHeads" / "koi-structure" / "project.md").is_file()
     assert (workspace / "tree" / "TalkingHeads" / ".git").exists()
+    link = repo / "koi-research"
+    assert link.is_symlink()
+    assert link.resolve() == workspace / "tree" / "TalkingHeads"
+    _git(repo, "check-ignore", "--quiet", "koi-research")
+    agents = repo / "AGENTS.md"
+    note = agents.read_text(encoding="utf-8")
+    assert "Never commit the symlink" in note
+    assert "`koi/research`" in note
+    link.unlink()
+    assert install_project(repo, scan_root=workspace, dry_run=True)["ok"]
+    assert not link.is_symlink()
+    assert install_project(repo, scan_root=workspace, push=False)["ok"]
+    assert link.is_symlink()
+    assert agents.read_text(encoding="utf-8") == note
+    link.unlink()
+    agents.unlink()
+    (repo / ".gitignore").unlink()
+    repair_installed_research_links()
+    repair_installed_research_links()
+    assert link.is_symlink()
+    _git(repo, "check-ignore", "--quiet", "koi-research")
+    assert agents.read_text(encoding="utf-8") == note
     pm.rescan_projects()
     mount = pm.get_mount("talking-heads")
     assert mount is not None

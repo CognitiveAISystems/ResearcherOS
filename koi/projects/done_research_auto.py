@@ -171,6 +171,7 @@ def _cursor_cli(prompt: str) -> str | None:
             input=prompt,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=600,
             cwd=str(get_workspace().agent_cwd()),
         )

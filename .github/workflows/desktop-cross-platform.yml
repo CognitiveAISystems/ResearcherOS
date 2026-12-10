@@ -153,6 +153,8 @@ jobs:
         working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # pack:mac:dmg uses the ad-hoc identity (-), including for PR smoke tests.
+          CSC_FOR_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: npm run pack:mac:dmg -- --publish never
       - name: Smoke test macOS DMG installation
         if: runner.os == 'macOS'
