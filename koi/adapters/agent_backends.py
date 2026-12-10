@@ -50,7 +50,7 @@ from functools import lru_cache
 from collections.abc import Callable
 from pathlib import Path
 
-from koi.adapters.agent_process import run_json
+from koi.adapters.agent_process import agent_subprocess_env, run_json
 from koi.adapters.workspace import get_workspace
 
 
@@ -223,7 +223,8 @@ def run_codex_exec(
             stdout = ""
         else:
             proc = subprocess.run(cmd, input=prompt, capture_output=True,
-                                  text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=mcp_env)
+                                  text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout,
+                                  env=agent_subprocess_env(mcp_env))
             stdout, returncode = proc.stdout, proc.returncode
         if output_path.exists():
             text = output_path.read_text(encoding="utf-8").strip()
@@ -374,7 +375,7 @@ def run_claude_code(
             encoding="utf-8",
             cwd=str(cwd),
             timeout=timeout,
-            env=mcp_env,
+            env=agent_subprocess_env(mcp_env),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -567,7 +568,9 @@ _MODEL_CACHE: dict[str, list[dict]] = {}
 
 def _list_command(cmd: list[str]) -> str:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+                              env=agent_subprocess_env())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout if proc.returncode == 0 else ""

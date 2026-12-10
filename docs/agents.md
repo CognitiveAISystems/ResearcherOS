@@ -45,6 +45,18 @@ Discovery входит в папку `tree` и ищет `*/koi-structure/project
 Шаблоны и правила хранятся рядом с тем skill, который их применяет. Отдельного
 глобального каталога стандартов нет.
 
+## Прокси для CLI-агентов
+
+Задайте `KOI_AGENT_PROXY=http://127.0.0.1:8080` в `.env` перед запуском ResearcherOS через `./scripts/koi-serve.sh start`. Для разового запуска из консоли передайте переменную перед командой, например:
+
+```sh
+KOI_AGENT_PROXY=http://127.0.0.1:8080 python -m koi.projects.report_ingest.cli PROJECT_ID CARD_ID
+```
+
+ResearcherOS передаёт адрес в `HTTP_PROXY` и `HTTPS_PROXY` (в обоих регистрах) процессам CLI и ACP. Унаследованные `NO_PROXY` и `no_proxy` сохраняются. При запуске агента через Docker-контейнер передайте переменные прокси в контейнер.
+
+В приложении добавьте `KOI_AGENT_PROXY` в `~/Library/Application Support/researchos-desktop/.env` и перезапустите приложение. Для разовой проверки передайте переменную при запуске исполняемого файла внутри `ResearcherOS.app/Contents/MacOS/`.
+
 ## Claude Code
 
 Claude Code работает с репозиторием двумя способами.

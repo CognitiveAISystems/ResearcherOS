@@ -9,6 +9,16 @@ import threading
 import time
 
 
+def agent_subprocess_env(env=None):
+    """Apply the configured proxy to an agent subprocess environment."""
+    proxy = os.environ.get("KOI_AGENT_PROXY", "").strip()
+    if not proxy:
+        return env
+    child_env = dict(os.environ if env is None else env)
+    child_env.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy, http_proxy=proxy, https_proxy=proxy)
+    return child_env
+
+
 def windows_process_start(pid: int) -> str:
     """Return the creation time of a live Windows process."""
     import ctypes
@@ -59,7 +69,8 @@ def run_json(command, prompt, *, cwd, timeout, on_event, is_cancelled=None, on_s
         raise AgentCancelled
     process = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-        encoding="utf-8", errors="replace", start_new_session=os.name != "nt", env=env)
+        encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+        env=agent_subprocess_env(env))
     stdin, stdout = process.stdin, process.stdout
     assert stdin is not None and stdout is not None  # stdin/stdout=subprocess.PIPE
     finished = threading.Event()

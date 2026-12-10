@@ -20,7 +20,7 @@ from koi.adapters.project_mount import get_mount
 from koi.adapters.workspace import get_workspace
 from koi.agent_chat import conversations
 from koi.agent_chat import live
-from koi.adapters.agent_process import AgentCancelled, run_json
+from koi.adapters.agent_process import AgentCancelled, agent_subprocess_env, run_json
 
 log = logging.getLogger(__name__)
 # ponytail: one lock for Git chats; use per-repository locks if parallel actions become necessary.
@@ -422,7 +422,8 @@ def _suggest(prompt, backend=None, item_id=None):
                                 on_event=receive, is_cancelled=stream["is_cancelled"]) != 0:
                         answer = None
                 else:
-                    result = subprocess.run(command, input=prompt, text=True, capture_output=True, timeout=180)
+                    result = subprocess.run(command, input=prompt, text=True, capture_output=True,
+                                            timeout=180, env=agent_subprocess_env())
                     answer = result.stdout.strip() if result.returncode == 0 else None
             elif chosen == "codex":
                 answer = run_codex_exec(prompt, timeout=180, allow_edits=False, **stream)
