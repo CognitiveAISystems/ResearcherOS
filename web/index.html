@@ -910,24 +910,6 @@
   <script type="module" src="desktop-onboarding.js"></script>
   <script type="module" src="app.js?v=20261101node-actions"></script>
   <script type="module" src="tooltips.js"></script>
-  <div id="agentQuick" role="group" aria-label="Параметры оркестратора" hidden>
-    <div class="aq-title">Параметры оркестратора</div>
-    <button class="aq-row" data-section="model"><span>Модель</span><small></small> ›</button>
-    <button class="aq-row" data-section="mode"><span>Режим работы</span><small></small> ›</button>
-    <button class="aq-row" data-section="limits"><span>Лимиты</span><small>Нет данных</small> ›</button>
-    <button class="aq-row">Расширенные настройки</button>
-  </div>
-  <div id="agentQuickSub" tabindex="-1" hidden></div>
-  <template id="aq-mode-template"><div class="aq-subbody"><label>Уровень рассуждений <output></output><input type="range" min="0" max="3" step="1" aria-label="Уровень рассуждений"></label><div class="aq-ticks"><span>Низкий</span><span>Макс.</span></div><p>Более высокий уровень может увеличить время и расход ресурсов.</p></div></template>
-  <template id="aq-limits-template"><div class="aq-subbody"><p>Остаток запросов — нет данных</p><p>Лимит токенов — нет данных</p><p>Обновление лимита — нет данных</p></div></template>
-  <dialog id="agentAdvanced" aria-labelledby="aq-advanced-title"><form>
-    <h2 id="aq-advanced-title">Расширенные настройки оркестратора</h2><p>Параметры запуска оркестратора</p>
-    <div data-codex><h3><label for="aq-profile">Конфигурационный профиль</label></h3>
-      <input id="aq-profile" name="profile" maxlength="80" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*" placeholder="Например, research">
-      <p data-profile-path></p><label class="aq-inherit"><input type="checkbox" name="inherit"> Использовать модель и уровень рассуждений из конфигурации Codex</label>
-      <h3>Предпросмотр команды <button type="button" data-copy>Копировать</button></h3><pre class="aq-code"></pre><output aria-live="polite"></output></div>
-    <p data-default>Конфигурация запуска не задана.</p>
-    <div class="aq-actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="aq-save">Сохранить</button></div>
-  </form></dialog>
+
 </body>
 </html>

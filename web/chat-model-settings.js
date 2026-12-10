@@ -16,15 +16,41 @@ export function codexOptions(agent, model) {
 }
 
 export function bindModelSettings(select, trigger, loadModels, choose) {
-  const main = document.querySelector("#agentQuick");
-  const sub = document.querySelector("#agentQuickSub");
-  const dialog = document.querySelector("#agentAdvanced");
+  const host = trigger.closest('.onboarding-interview') || document.body;
+  const prefix = host === document.body ? 'agent' : 'interviewAgent';
+  const menus = document.createElement('div');
+  menus.innerHTML = String.raw`  <div id="${prefix}Quick" class="agent-quick" role="group" aria-label="Параметры оркестратора" hidden>
+    <div class="aq-title">Параметры оркестратора</div>
+    <button class="aq-row" data-section="model"><span>Модель</span><small></small> ›</button>
+    <button class="aq-row" data-section="mode"><span>Режим работы</span><small></small> ›</button>
+    <button class="aq-row" data-section="limits"><span>Лимиты</span><small>Нет данных</small> ›</button>
+    <button class="aq-row">Расширенные настройки</button>
+  </div>
+  <div id="${prefix}QuickSub" class="agent-quick-sub" tabindex="-1" hidden></div>
+  <template data-mode-template><div class="aq-subbody"><label>Уровень рассуждений <output></output><input type="range" min="0" max="3" step="1" aria-label="Уровень рассуждений"></label><div class="aq-ticks"><span>Низкий</span><span>Макс.</span></div><p>Более высокий уровень может увеличить время и расход ресурсов.</p></div></template>
+  <template data-limits-template><div class="aq-subbody"><p>Остаток запросов — нет данных</p><p>Лимит токенов — нет данных</p><p>Обновление лимита — нет данных</p></div></template>
+  <dialog id="${prefix}Advanced" class="agent-advanced" aria-labelledby="${prefix}-advanced-title"><form>
+    <h2 id="${prefix}-advanced-title">Расширенные настройки оркестратора</h2><p>Параметры запуска оркестратора</p>
+    <div data-codex><h3><label for="${prefix}-profile">Конфигурационный профиль</label></h3>
+      <input id="${prefix}-profile" name="profile" maxlength="80" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*" placeholder="Например, research">
+      <p data-profile-path></p><label class="aq-inherit"><input type="checkbox" name="inherit"> Использовать модель и уровень рассуждений из конфигурации Codex</label>
+      <h3>Предпросмотр команды <button type="button" data-copy>Копировать</button></h3><pre class="aq-code"></pre><output aria-live="polite"></output></div>
+    <p data-default>Конфигурация запуска не задана.</p>
+    <div class="aq-actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="aq-save">Сохранить</button></div>
+  </form></dialog>`;
+  host.append(menus);
+  const main = menus.querySelector('.agent-quick');
+  const sub = menus.querySelector('.agent-quick-sub');
+  const dialog = menus.querySelector('dialog');
+  trigger.setAttribute('aria-controls', main.id);
+  let listeners;
   const field = dialog.querySelector("form");
   let section, agent, models, generation = 0;
   const current = () => options(agent);
   const inherited = () => agent === "codex" && (current().inherit ?? !select.dataset.model);
   const save = patch => localStorage.setItem(key(agent), JSON.stringify({...current(), ...patch}));
   function close() {
+    listeners?.abort();
     generation++;
     main.hidden = sub.hidden = true;
     section = null;
@@ -74,7 +100,7 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
       for (const mode of modes) choice(mode, (current().mode || modes[1]) === mode, () => {
         save({mode}); openSection(name, true);
       });
-      sub.append(document.querySelector("#aq-mode-template").content.cloneNode(true));
+      sub.append(menus.querySelector("[data-mode-template]").content.cloneNode(true));
       const slider = sub.querySelector("input");
       const update = () => {
         slider.setAttribute("aria-valuetext", levels[slider.value]);
@@ -89,11 +115,13 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
         update(); render();
       };
     } else {
-      sub.append(document.querySelector("#aq-limits-template").content.cloneNode(true));
+      sub.append(menus.querySelector("[data-limits-template]").content.cloneNode(true));
     }
     sub.hidden = false;
     const box = main.getBoundingClientRect();
-    position(sub, box.right + sub.offsetWidth > innerWidth - 8 ? box.left - sub.offsetWidth : box.right, row.getBoundingClientRect().top);
+    if (box.right + sub.offsetWidth <= innerWidth - 8) position(sub, box.right, row.getBoundingClientRect().top);
+    else if (box.left >= sub.offsetWidth + 8) position(sub, box.left - sub.offsetWidth, row.getBoundingClientRect().top);
+    else position(sub, box.left, box.top >= sub.offsetHeight + 8 ? box.top - sub.offsetHeight : box.bottom);
     if (focus) (sub.querySelector('[aria-checked=true]') || sub.querySelector("button") || sub).focus();
   }
   function preview() {
@@ -145,6 +173,14 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
   }
   trigger.onclick = async () => {
     if (!main.hidden) { close(); return; }
+    listeners = new AbortController();
+    document.addEventListener("pointerdown", e => {
+      if (!main.hidden && ![main, sub, trigger].some(el => el.contains(e.target))) close();
+    }, {signal: listeners.signal});
+    document.addEventListener("keydown", e => {
+      if (!main.hidden && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); trigger.focus(); }
+    }, {capture: true, signal: listeners.signal});
+    window.addEventListener("resize", close, {signal: listeners.signal});
     agent = select.value;
     const version = ++generation;
     models = null;
@@ -159,11 +195,5 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     models = list;
     if (section === "model") openSection(section); else render();
   };
-  document.addEventListener("pointerdown", e => {
-    if (!main.hidden && ![main, sub, trigger].some(el => el.contains(e.target))) close();
-  });
-  document.addEventListener("keydown", e => {
-    if (!main.hidden && e.key === "Escape") { e.preventDefault(); close(); trigger.focus(); }
-  }, true);
-  window.addEventListener("resize", close);
+
 }

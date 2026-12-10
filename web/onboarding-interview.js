@@ -1,4 +1,7 @@
+import { initVoiceInput, readChatAttachment } from "./chat-input-tools.js";
+import { bindModelSettings, codexOptions } from './chat-model-settings.js';
 import { KoiApi } from "./api.js";
+import { appendTreeEdge, treeEdgeDefs } from './tree-edges.js';
 import { MindmapCamera } from './lab-canvas.js';
 
 const TYPE_LABELS = {
@@ -6,12 +9,9 @@ const TYPE_LABELS = {
   problem: 'Проблема', cause: 'Причина', remediation: 'Гипотеза',
   cause_evidence: 'Доказательство', method: 'Метод', experiment: 'Эксперимент',
 };
-const NODE_SIZE = {
-  topic: [220, 105, '50%'], direction: [220, 105, '50%'], program: [182, 80, '12px'],
-  problem: [220, 105, '50%'], cause: [182, 80, '12px'],
-  remediation: [170, 72, '4px'], cause_evidence: [170, 72, '12px'],
-  method: [165, 68, '6px'], experiment: [165, 68, '6px'],
-};
+function nodeSize(type) {
+  return type === 'experiment' ? [48, 48, '50%'] : [300, 84, '10px'];
+}
 const CHILD_TYPES = { topic: ['problem', 'direction', 'program'], problem: ['program', 'method'], direction: ['program', 'method'], program: ['program', 'method'], method: [] };
 
 function el(tag, className, text) {
@@ -37,49 +37,37 @@ async function post(url, payload) {
   return data;
 }
 
-const breathingRoutes = {
-  circle: { path: 'M60 100 a40 40 0 1 1 0 -80 a40 40 0 1 1 0 80', start: '60 100', duration: 9 },
-  triangle: { path: 'M17 88 L60 14 L103 88 Z', start: '17 88', duration: 12 },
-  square: { path: 'M23 97 V23 H97 V97 Z', start: '23 97', duration: 16 },
-};
-
-export function activitySvg(shape = 'circle') {
-  const { path, start, duration } = breathingRoutes[shape];
-  const agent = `<rect x="-10" y="-6" width="20" height="12" rx="6" fill="var(--onboarding-surface)" stroke="currentColor" stroke-width="1.6"/>
-    <path d="M-4 -1v2 M4 -1v2" stroke="var(--onboarding-pink)" stroke-width="2.5" stroke-linecap="round"/>`;
-  return `<svg class="onboard-route" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
-    <path d="${path}" fill="none" stroke="currentColor" stroke-opacity=".42" stroke-width="1.5" stroke-linejoin="round"/>
-    <g class="onboard-route__moving">${agent}
-      <animateMotion path="${path}" dur="${duration}s" repeatCount="indefinite"/>
-    </g>
-    <g class="onboard-route__still" transform="translate(${start})">${agent}</g>
-  </svg>`;
-}
-
 function layoutNodes(nodes) {
-  const depths = new Map();
-  const positions = new Map();
-  const layers = new Map();
+  const children = new Map();
+  const ids = new Set(nodes.map(node => node.id));
   for (const node of nodes) {
-    const depth = node.parent_id ? (depths.get(node.parent_id) ?? -1) + 1 : 0;
-    depths.set(node.id, depth);
-    if (!layers.has(depth)) layers.set(depth, []);
-    layers.get(depth).push(node);
+    const parent = ids.has(node.parent_id) ? node.parent_id : null;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(node);
   }
-  const width = Math.max(720, ...[...layers.values()].map(layer => layer.length * 240 + 80));
-  for (const [depth, layer] of layers) layer.forEach((node, index) => positions.set(node.id, { x: width / 2 + (index - (layer.length - 1) / 2) * 240, y: 105 + depth * 115 }));
+  const positions = new Map();
+  let cursor = 0;
+  function place(node, depth) {
+    const kids = children.get(node.id) || [];
+    kids.forEach(child => place(child, depth + 1));
+    const x = kids.length
+      ? (positions.get(kids[0].id).x + positions.get(kids.at(-1).id).x) / 2
+      : (cursor++ * 352 + 180);
+    positions.set(node.id, { x, y: 80 + depth * 150 });
+  }
+  (children.get(null) || []).forEach(node => place(node, 0));
   return positions;
 }
 
-function renderTree(world, nodes, empty, pendingId, positions = layoutNodes(nodes), actions = null) {
+function renderTree(world, nodes, empty, pendingId, positions, actions = null) {
   world.querySelectorAll('.onboarding-interview__node').forEach((node) => node.remove());
   const svg = world.querySelector('.onboarding-interview__edges');
-  svg.querySelectorAll('.onboarding-interview__edge').forEach((edge) => edge.remove());
+  svg.innerHTML = treeEdgeDefs('onboard-arrow');
   empty.hidden = nodes.length > 0;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   for (const node of nodes) {
     const point = positions.get(node.id);
-    const [width, height, radius] = NODE_SIZE[node.type];
+    const [width, height, radius] = nodeSize(node.type);
     const card = el('div', `map-node onboarding-interview__node ${node.type}`);
     card.dataset.nodeId = node.id;
     if (node.id === pendingId) card.classList.add('is-pending');
@@ -89,7 +77,7 @@ function renderTree(world, nodes, empty, pendingId, positions = layoutNodes(node
     card.style.height = `${height}px`;
     card.style.borderRadius = radius;
     card.title = node.description;
-    card.append(el('span', 'node-label', `[${TYPE_LABELS[node.type]}]`), el('span', 'node-title', node.title));
+    card.append(el('span', 'node-label', TYPE_LABELS[node.type]), el('span', 'node-title', node.title));
     if (actions) {
       card.tabIndex = 0;
       card.setAttribute('aria-label', `${node.title}. Двойной щелчок или Enter — редактировать`);
@@ -154,12 +142,9 @@ function renderTree(world, nodes, empty, pendingId, positions = layoutNodes(node
     if (!node.parent_id || !positions.has(node.parent_id)) continue;
     const parent = positions.get(node.parent_id);
     const parentNode = byId.get(node.parent_id);
-    const parentHeight = NODE_SIZE[parentNode.type][1];
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('class', 'onboarding-interview__edge');
-    path.setAttribute('d', `M ${parent.x} ${parent.y + parentHeight / 2} Q ${(parent.x + point.x) / 2} ${(parent.y + point.y) / 2} ${point.x} ${point.y - height / 2}`);
-    path.setAttribute('marker-end', 'url(#onboard-arrow)');
-    svg.append(path);
+    const parentHeight = nodeSize(parentNode.type)[1];
+    appendTreeEdge(svg, { x: parent.x, y: parent.y + parentHeight / 2 },
+      { x: point.x, y: point.y - height / 2 }, { node_type: node.type }, 'onboard-arrow');
   }
 }
 
@@ -178,31 +163,11 @@ export function renderExistingTree(container, nodes, branch) {
     viewport.append(el('p', 'desktop-onboarding__lead', 'В этом дереве пока нет узлов.'));
     return () => {};
   }
-  const world = el('div', 'onboarding-interview__world');
-  world.innerHTML = `<svg class="onboarding-interview__edges" aria-hidden="true"><defs>
-    <linearGradient id="onboard-edge-grad"><stop stop-color="var(--pink)"/><stop offset="1" stop-color="var(--cyan)"/></linearGradient>
-    <marker id="onboard-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="var(--cyan)"/></marker>
-  </defs></svg>`;
-  const children = new Map();
-  const ids = new Set(nodes.map(node => node.id));
-  for (const node of nodes) {
-    const parent = ids.has(node.parent_id) ? node.parent_id : null;
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent).push(node);
-  }
-  const positions = new Map();
-  let cursor = 0;
-  function place(node, depth) {
-    const kids = children.get(node.id) || [];
-    kids.forEach(child => place(child, depth + 1));
-    const x = kids.length
-      ? (positions.get(kids[0].id).x + positions.get(kids.at(-1).id).x) / 2
-      : (cursor++ * 260 + 140);
-    positions.set(node.id, { x, y: 80 + depth * 110 });
-  }
-  (children.get(null) || []).forEach(node => place(node, 0));
+  const world = el('div', 'onboarding-interview__world mindmap');
+  world.innerHTML = `<svg class="onboarding-interview__edges" aria-hidden="true"></svg>`;
+  const positions = layoutNodes(nodes);
   renderTree(world, nodes, { hidden: true }, null, positions);
-  const width = Math.max(...[...positions.values()].map(point => point.x)) + 140;
+  const width = Math.max(...[...positions.values()].map(point => point.x)) + 180;
   const height = Math.max(...[...positions.values()].map(point => point.y)) + 80;
   world.style.width = `${width}px`;
   world.style.height = `${height}px`;
@@ -244,7 +209,7 @@ export function renderExistingTree(container, nodes, branch) {
 }
 
 
-export async function runOnboardingInterview({ overlay, repoPath = null, workspaceRoot = null, onBack, onCreated, program, branch, localProject = null, onboarding = false }) {
+export async function runOnboardingInterview({ overlay, repoPath = null, workspaceRoot = null, onBack, onClose = onBack, onCreated, program, branch, localProject = null, onboarding = false }) {
   const previousFocus = document.activeElement;
   const shell = el('div', 'desktop-onboarding__shell onboarding-interview');
   shell.setAttribute('role', 'dialog');
@@ -252,7 +217,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   shell.setAttribute('aria-labelledby', 'tree-interview-title');
   shell.innerHTML = `
     <header class="desktop-onboarding__header">
-      <div class="onboarding-interview__top"><p id="tree-interview-title" class="desktop-onboarding__eyebrow">ResearcherOS</p><span class="onboarding-interview__repo">Репозиторий <strong></strong></span></div>
+      <div class="onboarding-interview__top"><button class="onboarding-interview__back" type="button">← Назад</button><p id="tree-interview-title" class="desktop-onboarding__eyebrow">ResearcherOS</p><span class="onboarding-interview__repo">Репозиторий <strong></strong></span><button class="onboarding-interview__close" type="button" aria-label="Закрыть настройку" title="Закрыть настройку">×</button></div>
       <div class="onboarding-interview__toolbar"><ol class="desktop-onboarding__steps" aria-label="Этапы интервью"></ol></div>
       <p class="onboarding-interview__step-hint" role="status"></p>
     </header>
@@ -262,63 +227,49 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
         <div class="onboarding-interview__brief-panel" aria-label="Бриф построения дерева" role="region" hidden></div>
         <div class="onboarding-interview__messages" role="log" aria-live="polite"></div>
         <div class="onboarding-interview__composer">
-          <div class="onboarding-interview__input-wrap">
-            <textarea id="tree-interview-answer" class="onboarding-interview__input" rows="1" placeholder="Ваш ответ…" aria-label="Ваш ответ"></textarea>
-            <div class="onboarding-interview__agent-controls">
-              <select class="agent-cli-select" aria-label="Выбрать агента"></select>
-              <select class="agent-cli-select onboarding-interview__model" aria-label="Выбрать модель"><option value="">По умолчанию CLI</option></select>
+          <div class="onboarding-interview__input-wrap agent-chat-composer">
+            <textarea id="tree-interview-answer" class="onboarding-interview__input agent-chat-input" rows="1" placeholder="Ваш ответ…" aria-label="Ваш ответ"></textarea>
+            <ul class="agent-chat-attachments" aria-label="Вложения" hidden></ul>
+            <div class="agent-chat-composer-toolbar"><div class="onboarding-interview__agent-controls agent-chat-composer-configuration">
+              <div class="agent-cli-picker"><select class="agent-cli-select" aria-label="Выбрать агента"></select></div>
+              <button class="agent-chat-tool onboarding-interview__settings" type="button" aria-label="Параметры модели" title="Параметры модели" aria-expanded="false" aria-controls="interview-model-settings"><span class="liquid-icon liquid-icon--Settings" aria-hidden="true"></span></button>
             </div>
-            <button class="btn btn-primary agent-chat-send onboarding-interview__send" type="button" aria-label="Отправить сообщение" title="Отправить сообщение"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg></button>
+            <div class="agent-chat-composer-actions">
+              <input type="file" multiple hidden>
+              <button type="button" class="agent-chat-tool" data-attach aria-label="Прикрепить файлы"><span class="liquid-icon liquid-icon--Clip2" aria-hidden="true"></span></button>
+              <button type="button" class="agent-chat-mic" data-voice-input="tree-interview-answer" aria-label="Начать запись речи"><span class="liquid-icon liquid-icon--Mic" aria-hidden="true"></span><span class="agent-chat-mic__level" aria-hidden="true"></span></button>
+            <button class="btn btn-primary agent-chat-send onboarding-interview__send" type="button" aria-label="Отправить сообщение" title="Отправить сообщение"><span class="liquid-icon liquid-icon--Send" aria-hidden="true"></span></button></div></div>
           </div>
           <button class="desktop-onboarding__button desktop-onboarding__button--primary onboarding-interview__finish" type="button" hidden>Создать проект с этим деревом</button>
+          <p class="agent-chat-form-status" role="status" hidden></p>
           <p class="onboarding-interview__error" role="alert"></p>
         </div>
       </section>
       <section class="onboarding-interview__map" aria-label="Дерево исследования">
-        <div class="onboarding-interview__world">
-          <svg class="onboarding-interview__edges" viewBox="0 0 720 650" aria-hidden="true"><defs>
-            <linearGradient id="onboard-edge-grad" x1="0%" y1="0%" x2="100%"><stop offset="0%" stop-color="#ff6bcb"/><stop offset="50%" stop-color="#7b5cff"/><stop offset="100%" stop-color="#3de8ff"/></linearGradient>
-            <marker id="onboard-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#3de8ff"/></marker>
-          </defs></svg>
-          <div class="onboarding-interview__empty">${activitySvg('triangle')}<span>Здесь появится дерево вашего исследования</span></div>
+        <div class="onboarding-interview__world mindmap">
+          <svg class="onboarding-interview__edges" viewBox="0 0 720 650" aria-hidden="true"></svg>
+          <div class="onboarding-interview__empty"><span>Здесь появится дерево вашего исследования</span></div>
         </div>
       </section>
     </div>
-    <footer class="desktop-onboarding__footer"><button class="onboarding-interview__back" type="button">← Назад</button></footer>`;
+`;
   overlay.replaceChildren(shell);
   shell.querySelector('.onboarding-interview__repo strong').textContent = repoPath?.split('/').filter(Boolean).at(-1) || localProject?.title || '';
   const messages = shell.querySelector('.onboarding-interview__messages');
   const textarea = shell.querySelector('textarea');
   const send = shell.querySelector('.onboarding-interview__send');
   const agentSelect = shell.querySelector('.agent-cli-select');
-  const modelSelect = shell.querySelector('.onboarding-interview__model');
-  let modelsLoading = false;
-  let modelRequest = 0;
-  async function loadModels() {
-    const request = ++modelRequest;
-    const agent = agentSelect.value;
-    modelsLoading = true;
-    modelSelect.disabled = true;
-    modelSelect.replaceChildren(new Option('По умолчанию CLI', ''));
-    try {
-      const saved = localStorage.getItem(`koi-chat-cli-model:${agent}`);
-      if (saved) modelSelect.add(new Option(saved, saved));
-      modelSelect.value = saved || '';
-    } catch { /* private mode */ }
-    try {
-      const { models = [] } = await KoiApi.getAgentModels(agent);
-      if (request !== modelRequest) return;
-      for (const model of models) {
-        if (![...modelSelect.options].some(option => option.value === model.id)) modelSelect.add(new Option(model.label || model.id, model.id));
-      }
-    } catch { /* CLI defaults and the saved model remain usable. */ }
-    finally {
-      if (request === modelRequest) {
-        modelsLoading = false;
-        modelSelect.disabled = busy || !agentSelect.value;
-      }
-    }
+  const settings = shell.querySelector('.onboarding-interview__settings');
+  function restoreModel() {
+    agentSelect.dataset.model = localStorage.getItem(`koi-chat-cli-model:${agentSelect.value}`) || '';
   }
+  bindModelSettings(agentSelect, settings, async agent => {
+    try { return (await KoiApi.getAgentModels(agent)).models || []; }
+    catch { return []; }
+  }, (agent, model) => {
+    agentSelect.dataset.model = model;
+    localStorage.setItem(`koi-chat-cli-model:${agent}`, model);
+  });
   agentSelect.disabled = true;
   try {
     const agents = (await KoiApi.getAgentBackends()).cli.filter(agent => agent.available);
@@ -331,13 +282,45 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   } catch { agentSelect.disabled = true; }
   agentSelect.addEventListener('change', () => {
     try { localStorage.setItem('koi-chat-cli-agent', agentSelect.value); } catch { /* private mode */ }
-    void loadModels();
-  });
-  modelSelect.addEventListener('change', () => {
-    try { localStorage.setItem(`koi-chat-cli-model:${agentSelect.value}`, modelSelect.value); } catch { /* private mode */ }
+    restoreModel();
   });
   const finish = shell.querySelector('.onboarding-interview__finish');
   const error = shell.querySelector('.onboarding-interview__error');
+  initVoiceInput(shell);
+  const files = [];
+  const picker = shell.querySelector('input[type=file]');
+  const attachmentList = shell.querySelector('.agent-chat-attachments');
+  function showFiles() {
+    attachmentList.hidden = !files.length;
+    attachmentList.replaceChildren(...files.map((file, index) => {
+      const item = el('li');
+      const remove = el('button', '', '×');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Убрать вложение ' + file.name);
+      remove.onclick = () => { files.splice(index, 1); showFiles(); };
+      item.append(el('span', '', file.name), remove);
+      return item;
+    }));
+  }
+  function addFiles(incoming) {
+    if (busy) return;
+    const next = [...files, ...incoming];
+    if (next.length > 5 || next.reduce((size, file) => size + file.size, 0) > 10 * 1024 * 1024) {
+      error.textContent = 'Можно прикрепить до 5 файлов общим размером до 10 МБ.';
+      return;
+    }
+    files.push(...incoming);
+    error.textContent = '';
+    showFiles();
+  }
+  shell.querySelector('[data-attach]').onclick = () => picker.click();
+  picker.onchange = () => { addFiles(picker.files); picker.value = ''; };
+  const inputWrap = picker.closest('.agent-chat-composer');
+  inputWrap.onpaste = event => {
+    if (event.clipboardData.files.length) { event.preventDefault(); addFiles(event.clipboardData.files); }
+  };
+  inputWrap.ondragover = event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); };
+  inputWrap.ondrop = event => { event.preventDefault(); addFiles(event.dataTransfer.files); };
   const back = shell.querySelector('.onboarding-interview__back');
   const world = shell.querySelector('.onboarding-interview__world');
   const steps = shell.querySelector('.desktop-onboarding__steps');
@@ -345,7 +328,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   const progress = shell.querySelector('.onboarding-interview__step-hint');
   let state = null;
   let busy = false;
-  if (agentSelect.value) void loadModels();
+  restoreModel();
   let programStep = false;
   let activityTimer = null;
   const localSessionKey = localProject ? `researchos-tree-interview:${localProject.tag}` : null;
@@ -447,7 +430,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   }
   function messageRow(entry) {
     const row = el('div', `onboarding-interview__row ${entry.role === 'user' ? 'is-user' : 'is-agent'}`);
-    const bubble = el('div', 'onboarding-interview__bubble');
+    const bubble = el('div', entry.role === 'user' ? 'agent-chat-q' : 'agent-chat-reply');
     for (const block of entry.text.split('\n\n')) {
       const lines = block.split('\n');
       const list = entry.role !== 'user' && lines.every(line => line.startsWith('- '));
@@ -459,7 +442,6 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
       }
       bubble.append(content);
     }
-    if (entry.role !== 'user') row.append(el('span', 'onboarding-interview__avatar', '✦'));
 
     row.append(bubble);
     return row;
@@ -485,24 +467,29 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     shell.setAttribute('aria-busy', String(value));
     textarea.disabled = value;
     send.disabled = value;
-    agentSelect.disabled = value || !agentSelect.options.length;
-    modelSelect.disabled = value || modelsLoading || !agentSelect.value;
+    shell.querySelector('[data-attach]').disabled = value;
+    attachmentList.querySelectorAll('button').forEach(button => { button.disabled = value; });
+    agentSelect.disabled = value || !agentSelect.value;
     finish.disabled = value || !state?.program_confirmed || Boolean(state?.tutorial_required && !state?.tutorial_seen);
     back.disabled = value;
+    shell.querySelector('.onboarding-interview__close').disabled = value;
+    settings.disabled = value || !agentSelect.value;
     inspect.disabled = !state?.nodes.length || !state?.messages.some(entry => entry.brief);
     messages.querySelector('[data-loading]')?.remove();
     if (value) {
       const loading = el('div', 'onboarding-interview__row is-agent onboarding-interview__typing');
       loading.dataset.loading = 'true'; loading.setAttribute('role', 'status');
-      const bubble = el('div', 'onboarding-interview__bubble');
+      const bubble = el('div', 'agent-chat-reply agent-chat-typing');
       const activity = el('div', 'onboarding-interview__activity');
-      activity.innerHTML = activitySvg('square');
+      activity.className = 'agent-chat-typing-dots';
+      activity.setAttribute('aria-hidden', 'true');
+      activity.append(el('i'), el('i'), el('i'));
       const captions = ['Агент погружается в ваше исследование', 'Агент выстраивает дерево', 'Агент выбирает программу'];
       const caption = el('span', 'onboarding-interview__typing-label', label || captions[0]);
       bubble.append(activity, caption);
       let captionIndex = 0;
       if (!label) activityTimer = setInterval(() => { caption.textContent = captions[++captionIndex % captions.length]; }, 5000);
-      loading.append(el('span', 'onboarding-interview__avatar', '✦'), bubble); messages.append(loading);
+      loading.append(bubble); messages.append(loading);
       messages.scrollTop = messages.scrollHeight;
     }
   }
@@ -514,11 +501,12 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     showPanel(activePanel);
     const nodes = state.nodes.map(node => ({ ...node, type: node.node_type }));
     const tutorialId = state.complete && state.tutorial_required && !state.tutorial_seen ? nodes.find(node => CHILD_TYPES[node.type]?.length)?.id : null;
-    renderTree(world, nodes, empty, state.question?.target_id, layoutNodes(nodes), { edit: node => editNode(node), add: (node, type) => editNode(node, true, type), rename: async (node, title) => { try { await mutate('edit_node', { ...node, title }); } catch (problem) { error.textContent = problem.message; } }, tutorialId, discover: discoverEditing });
-    const points = [...layoutNodes(nodes).values()];
-    const width = Math.max(720, ...points.map(point => point.x + 140));
+    const positions = layoutNodes(nodes);
+    renderTree(world, nodes, empty, state.question?.target_id, positions, { edit: node => editNode(node), add: (node, type) => editNode(node, true, type), rename: async (node, title) => { try { await mutate('edit_node', { ...node, title }); } catch (problem) { error.textContent = problem.message; } }, tutorialId, discover: discoverEditing });
+    const points = [...positions.values()];
+    const width = points.length ? Math.max(...points.map(point => point.x + 180)) : 0;
     const height = Math.max(650, ...points.map(point => point.y + 80));
-    world.style.width = `${width}px`; world.style.height = `${height}px`;
+    world.style.width = width ? `${width}px` : "100%"; world.style.height = `${height}px`;
     world.querySelector('svg').setAttribute('viewBox', `0 0 ${width} ${height}`);
     const current = state.phase === 'description' ? 0 : state.complete ? 2 : 1;
     steps.replaceChildren(...['Описание', 'Дерево', 'Уточнения'].map((title, index) => {
@@ -533,24 +521,29 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     shell.querySelector('.onboarding-interview__input-wrap').hidden = false;
     textarea.placeholder = programStep ? (state.program_confirmation_pending ? 'Да, нет или правка' : 'Что думаешь о названии?') : state.phase === 'description' ? 'Хочу исследовать…' : state.complete ? 'ОК, дерево согласовано — или что поправить' : 'Ответ одним предложением…';
     textarea.maxLength = 12000;
-    agentSelect.hidden = programStep;
-    modelSelect.hidden = programStep;
+    settings.disabled = !agentSelect.value;
+    if (!agentSelect.options.length) agentSelect.add(new Option('По умолчанию CLI', ''));
+    agentSelect.disabled = !agentSelect.value;
+
     if (programStep) progress.textContent = 'Дерево согласовано · Направление исследований';
     const last = messages.lastElementChild;
     if (last) messages.scrollTop = Math.max(0, last.offsetTop - messages.offsetTop);
   }
   async function submit() {
-    const answer = textarea.value.trim();
+    const draft = textarea.value;
+    const answer = draft.trim() || (files.length ? 'Посмотри вложения.' : '');
     if (busy || !state || !answer) return;
     error.textContent = '';
     const pending = messageRow({ role: 'user', text: answer });
     pending.dataset.pending = 'true'; messages.append(pending);
     textarea.value = ''; sizeInput(); setBusy(true);
     try {
-      state = await post('/api/desktop/onboarding/interview/reply', { ...address(), answer, cli_agent: agentSelect.value, cli_model: modelSelect.value || undefined });
+      state = await post('/api/desktop/onboarding/interview/reply', { ...address(), answer, attachments: await Promise.all(files.map(readChatAttachment)), cli_agent: agentSelect.value, cli_model: agentSelect.dataset.model || undefined, ...codexOptions(agentSelect.value, agentSelect.dataset.model) });
+      files.length = 0; showFiles();
+      shell.querySelector('.agent-chat-form-status').hidden = true;
       render();
     } catch (problem) {
-      pending.remove(); textarea.value = answer; sizeInput(); error.textContent = problem.message;
+      pending.remove(); textarea.value = draft; sizeInput(); error.textContent = problem.message;
     }
     finally { setBusy(false); }
     textarea.focus();
@@ -566,6 +559,12 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
+  shell.querySelector('.onboarding-interview__close').addEventListener('click', onClose);
+  shell.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !busy && !shell.querySelector(':popover-open, dialog[open]')) {
+      event.preventDefault(); event.stopPropagation(); onClose();
+    }
   });
   back.addEventListener('click', () => { if (!busy) { onBack(); if (previousFocus?.isConnected) previousFocus.focus(); } });
   finish.addEventListener('click', () => { if (!busy && state?.program_confirmed) void createProject(); });

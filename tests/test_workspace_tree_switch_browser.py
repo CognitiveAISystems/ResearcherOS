@@ -41,7 +41,7 @@ async def smoke(url):
         path = page.get_by_role('navigation', name='Путь к дереву')
         await expect(path.locator('.tree-context__program')).to_have_text('Исследования агентов')
         anchor = await path.bounding_box()
-        rail = await page.locator('.conversation-rail').bounding_box()
+        rail = await page.locator('#agent-chat-panel .conversation-rail').bounding_box()
         header = await page.locator('.topbar').bounding_box()
         assert abs(anchor['x'] - (rail['x'] + rail['width'])) <= 1
         assert abs(anchor['y'] - (header['y'] + header['height'])) <= 1

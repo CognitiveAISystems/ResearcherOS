@@ -115,7 +115,8 @@ async function openOnboarding({ newTree = false } = {}) {
         const label = element('label', 'desktop-onboarding__field', 'Выберите дерево для продолжения.');
         const select = document.createElement('select');
         trees.forEach(tree => {
-          const option = element('option', '', `${tree.title} · ${tree.branch || 'Локальное дерево'}`);
+          const location = tree.branch || 'Локальное дерево';
+          const option = element('option', '', tree.title && tree.title !== 'Локальное исследование' ? `${tree.title} · ${location}` : location);
           option.value = tree.branch || 'local';
           select.append(option);
         });
@@ -128,7 +129,9 @@ async function openOnboarding({ newTree = false } = {}) {
       const tree = trees.find(item => (item.branch || 'local') === state.selectedBranch);
       if (tree) {
         const preview = element('section', 'desktop-onboarding__tree-preview');
-        preview.append(element('h2', 'desktop-onboarding__panel-title', tree.title));
+        if (tree.title && tree.title !== 'Локальное исследование') {
+          preview.append(element('h2', 'desktop-onboarding__panel-title', tree.title));
+        }
         disposeTreePreview = renderExistingTree(preview, tree.nodes, tree.branch);
         main.append(preview);
         actions.append(button('continue-tree', 'Продолжить в этом дереве', primary));
@@ -193,7 +196,7 @@ async function openOnboarding({ newTree = false } = {}) {
     disposeTreePreview();
     await runOnboardingInterview({
       overlay, repoPath: state.repo.repo_path, workspaceRoot: state.workspace,
-      branch, onBack: render, onboarding: !newTree,
+      branch, onBack: render, onClose: newTree ? close : reconfigure && state.previousWorkspace ? () => act('keep-current') : render, onboarding: !newTree,
     });
   }
 
@@ -332,5 +335,6 @@ export async function openLocalTreeInterview({ title, description, tag, programI
     onCreated,
     program: programId ? { id: programId } : (programTitle ? { title: programTitle } : null),
     onBack: () => { overlay.remove(); onBack(); },
+    onClose: () => overlay.remove(),
   });
 }

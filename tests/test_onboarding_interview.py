@@ -652,3 +652,18 @@ def test_freeform_question_keeps_context_and_limits_message_length():
     value['message'] = value['question']['text']
     with pytest.raises(interview.InterviewError):
         interview._apply_reply(state, value)
+
+def test_attachment_contents_and_codex_settings_reach_agent(repo, tmp_path, monkeypatch):
+    paths = []
+    def run(prompt, **options):
+        assert options["codex_options"] == {"codex_profile": "research", "codex_effort": "high"}
+        paths.extend(Path(path) for path in json.loads(prompt.splitlines()[-1]))
+        assert paths[0].read_bytes() == b"example"
+        return json.dumps(reply()), "codex"
+
+    monkeypatch.setattr(interview, "run_agent", run)
+    with TestClient(app) as client:
+        start(client, repo, tmp_path / "workspace")
+        answer(client, repo, "Прочитай файл", cli_agent="codex", codex_profile="research",
+               codex_effort="high", attachments=[{"name": "notes.txt", "data": "ZXhhbXBsZQ=="}])
+    assert paths and not paths[0].exists()

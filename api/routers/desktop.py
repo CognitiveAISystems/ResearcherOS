@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from base64 import b64decode
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from api.schemas import DesktopWorkspaceBody
+from api.schemas import AgentChatAttachment, DesktopWorkspaceBody, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES
 from koi.adapters.desktop_onboarding import (
     connect_git_project,
     find_existing_trees,
@@ -60,6 +64,9 @@ class DesktopInterviewReplyBody(BaseModel):
     session_id: str | None = None
     cli_agent: str | None = None
     cli_model: str | None = Field(default=None, max_length=300)
+    codex_profile: str | None = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+    codex_effort: Literal["low", "medium", "high", "xhigh"] | None = None
+    attachments: list[AgentChatAttachment] = Field(default_factory=list, max_length=MAX_CHAT_ATTACHMENTS)
     node: dict | None = None
 
 
@@ -174,7 +181,26 @@ def post_start_interview(body: TreeInterviewStartBody) -> dict:
 @router.post("/desktop/onboarding/interview/reply")
 def post_interview_reply(body: DesktopInterviewReplyBody) -> dict:
     try:
-        return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch, phase=body.phase, session_id=body.session_id, cli_agent=body.cli_agent, cli_model=body.cli_model, node_payload=body.node)
+        with ExitStack() as stack:
+            paths = []
+            if body.attachments:
+                folder = Path(stack.enter_context(TemporaryDirectory(prefix="researchos-interview-")))
+                size = 0
+                for index, file in enumerate(body.attachments):
+                    data = b64decode(file.data, validate=True)
+                    size += len(data)
+                    if size > MAX_CHAT_ATTACHMENT_BYTES:
+                        raise ValueError("Общий размер вложений превышает 10 МБ.")
+                    name = Path(file.name.replace("\\", "/")).name
+                    target = folder / f"{index + 1}-{name}"
+                    target.write_bytes(data)
+                    paths.append(str(target))
+            codex = {key: getattr(body, key) for key in ("codex_profile", "codex_effort") if getattr(body, key)}
+            return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch,
+                                   phase=body.phase, session_id=body.session_id, cli_agent=body.cli_agent,
+                                   cli_model=body.cli_model, node_payload=body.node,
+                                   attachment_paths=paths, codex_options=codex)
+
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
