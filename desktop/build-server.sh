@@ -13,6 +13,7 @@ whisper_assets="$("$build_venv/bin/python" -c 'import faster_whisper, pathlib; p
 
 "$build_venv/bin/pyinstaller" \
   --noconfirm --clean --onedir \
+  --python-option 'X utf8' \
   --name researchos-server \
   --distpath dist \
   --workpath build/pyinstaller \
