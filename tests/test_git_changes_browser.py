@@ -72,16 +72,16 @@ async def smoke(url, mount, remote):
         push = panel.locator('[data-git-action="push"]')
         assert await push.is_disabled()
         assert "Проверить сокращение памяти" in await panel.locator("li strong").first.inner_text()
-        await panel.get_by_role("button", name="Выбрать все").click()
+        await panel.get_by_role("checkbox", name="Выбрать все").check()
         assert await panel.locator("input:checked").count() == await panel.locator("input").count()
-        await panel.get_by_role("button", name="Снять выбор").click()
+        await panel.get_by_role("checkbox", name="Выбрать все").uncheck()
         assert await panel.locator("input:checked").count() == 0
         assert await push.is_disabled()
-        await panel.locator('input[type=checkbox]').first.check()
+        await panel.locator('[data-git-unit]').first.check()
         await push.click()
         await page.wait_for_function("document.querySelector('#agent-chat-log').textContent.includes('Появились новые правки')")
         assert git(mount.repo_root, 'rev-parse', 'HEAD') == before
-        for checkbox in await panel.locator('input[type=checkbox]').all():
+        for checkbox in await panel.locator('[data-git-unit]').all():
             await checkbox.check()
         await push.click()
         await page.get_by_role("status").filter(has_text="Идёт синхронизация с Git").wait_for()

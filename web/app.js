@@ -9447,7 +9447,7 @@ function gitPanelHtml(row, hasResult) {
     const body = headline !== item.title ? detail.slice(detail.indexOf(result) + result.length).trim() : detail;
     const source = headline !== item.title ? link(item.card, item.title) : "";
 
-    return `<li>${selectable ? `<input type="checkbox" data-git-unit="${escapeHtml(item.id)}" aria-label="Отправить: ${escapeHtml(item.title)}" ${gitSelection.has(item.id) ? "checked" : ""} ${busy ? "disabled" : ""}>` : ""}<div><strong>${link(item.card, headline)}</strong><small>${escapeHtml(item.label)}</small>${body && body !== headline ? `<p>${escapeHtml(body)}</p>` : ""}${source}</div></li>`;
+    return `<li>${selectable ? `<input type="checkbox" data-git-unit="${escapeHtml(item.id)}" aria-label="Отправить: ${escapeHtml(item.title)}" ${gitSelection.has(item.id) ? "checked" : ""} ${busy ? "disabled" : ""}>` : ""}<div><strong>${link(item.card, headline)}</strong><small>${escapeHtml(item.label)}</small>${body && body !== headline ? `<details data-git-detail="${escapeHtml(JSON.stringify([selectable, item.id, item.title]))}"><summary>Подробнее</summary><p>${escapeHtml(body)}</p></details>` : ""}${source}</div></li>`;
   }
   const button = (action, label, disabled) => `<button type="button" class="btn btn-primary" data-git-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
   const blocked = panel.wrong_branch ? "Открыта другая ветка." : panel.merging ? "Завершите слияние перед синхронизацией." : "";
@@ -9458,27 +9458,28 @@ function gitPanelHtml(row, hasResult) {
   let html = "";
   if (panel.outgoing.length || panel.commits.length) {
     const reason = blocked || (panel.history_blocked ? "Отправка остановлена: удалённая база карточек не подтверждена." : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
-    html += `<section class="git-request"><h3>↑ Отправить в Git</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><button class="btn" type="button" data-git-select="all" ${busy || gitSelection.size === panel.outgoing.length ? "disabled" : ""}>Выбрать все</button><button class="btn" type="button" data-git-select="none" ${busy || !gitSelection.size ? "disabled" : ""}>Снять выбор</button><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
+    html += `<section class="git-request"><h3>Отправить в Git</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><label><input type="checkbox" data-git-select ${gitSelection.size === panel.outgoing.length ? "checked" : ""} ${busy ? "disabled" : ""}>Выбрать все</label><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
       <ul>${panel.outgoing.map(item => entry(item, true)).join("")}</ul>
       ${panel.commits.length ? `<p>В отправку входят сохранённые коммиты</p><ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
       ${reason ? `<p>${reason}</p>` : ""}${button("push", row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
   }
   if (panel.behind) {
     const reason = blocked;
-    html += `<section class="git-request"><h3>↓ Получить из Git</h3><p>${escapeHtml(panel.authors.join(", "))}</p><ul>${panel.incoming.map(item => entry(item, false)).join("")}</ul>${reason ? `<p role="status">${reason}</p>` : ""}${button("pull", "Получить все · " + (panel.incoming.length || panel.behind), busy || reason)}</section>`;
+    html += `<section class="git-request"><h3>Получить из Git</h3><p>${escapeHtml(panel.authors.join(", "))}</p><ul>${panel.incoming.map(item => entry(item, false)).join("")}</ul>${reason ? `<p role="status">${reason}</p>` : ""}${button("pull", "Получить все · " + (panel.incoming.length || panel.behind), busy || reason)}</section>`;
   }
   if (!html && hasResult && !blocked) return check;
   return check + (html || `<p class="git-panel-note">${blocked || (panel.dirty ? "Нет изменений карточек для отправки." : "Дерево синхронизировано")}</p>`);
 }
 
 function bindGitPanel(log, row) {
-  for (const button of log.querySelectorAll("[data-git-select]")) {
-    button.onclick = () => {
-      const selectAll = button.dataset.gitSelect === "all";
+  const master = log.querySelector("[data-git-select]");
+  if (master) {
+    master.indeterminate = gitSelection.size > 0 && gitSelection.size < row.git_panel.outgoing.length;
+    master.onchange = () => {
       gitSelection.clear();
-      if (selectAll) for (const item of row.git_panel.outgoing) gitSelection.add(item.id);
+      if (master.checked) for (const item of row.git_panel.outgoing) gitSelection.add(item.id);
       renderAgentChatLog();
-      log.querySelector(`[data-git-select="${selectAll ? "none" : "all"}"]`)?.focus({preventScroll: true});
+      log.querySelector("[data-git-select]")?.focus({preventScroll: true});
     };
   }
   for (const checkbox of log.querySelectorAll("[data-git-unit]")) {
@@ -9537,6 +9538,8 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
     log.innerHTML = `<div class="agent-chat-empty"><p>${hint}</p></div>`;
     return;
   }
+  const expandedGitDetails = gitChat && gitSelectionToken === JSON.stringify([mainConversations.row.id, mainConversations.row.git_snapshot])
+    ? new Set([...log.querySelectorAll("details[data-git-detail][open]")].map(el => el.dataset.gitDetail)) : new Set();
   const previousPending = new Set([...log.querySelectorAll(".is-pending")].map(el => el.dataset.id));
   let completedId;
   let hasResult = false;
@@ -9591,6 +9594,7 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
     .join("");
   if (gitChat) {
     log.insertAdjacentHTML("beforeend", gitPanelHtml(mainConversations.row, hasResult));
+    for (const detail of log.querySelectorAll("[data-git-detail]")) detail.open = expandedGitDetails.has(detail.dataset.gitDetail);
     bindGitPanel(log, mainConversations.row);
   }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });

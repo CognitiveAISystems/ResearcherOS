@@ -1948,3 +1948,56 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
     inset: var(--workspace-header-bottom) 0 0 var(--shell-rail-width);
   }
 }
+
+.git-request {
+  background: var(--shell-surface);
+  border-color: var(--shell-border);
+  color: var(--shell-text);
+}
+.git-request .git-selection-tools {
+  justify-content: space-between;
+  border-block: 1px solid var(--shell-border);
+  margin: 12px 0 0;
+  padding-block: 4px;
+}
+.git-selection-tools label {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.git-request input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--shell-accent);
+}
+.git-request ul { margin: 0 0 12px; }
+.git-request li { align-items: start; gap: 10px; margin: 0; padding-block: 12px; }
+.git-request li + li { border-top: 1px solid var(--shell-border); }
+.git-request li > input { margin-top: 3px; }
+.git-request li > div { min-width: 0; }
+.git-request .agent-chat-card-link { color: var(--shell-text); text-decoration-color: var(--shell-border); text-underline-offset: 3px; }
+.git-request .agent-chat-card-link:hover { color: var(--shell-accent); }
+.git-request small, .git-request p, .git-request summary { color: var(--shell-muted); }
+.git-request small, .git-request summary { font-size: .8rem; }
+.git-request summary { cursor: pointer; padding-block: 4px; }
+.git-request details p { margin: 4px 0; line-height: 1.45; }
+.git-request .btn, .git-selection-tools .btn {
+  min-height: 44px;
+  border-radius: 8px;
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  color: var(--shell-text);
+  box-shadow: none;
+}
+.git-request .btn-primary {
+  color: var(--shell-accent-text);
+  background: var(--shell-accent);
+  border-color: transparent;
+}
+.git-request .btn-primary:hover:enabled { background: var(--shell-accent-hover); }
+.git-request .btn-primary:disabled { background: var(--shell-workspace); color: var(--shell-muted); opacity: 1; }
