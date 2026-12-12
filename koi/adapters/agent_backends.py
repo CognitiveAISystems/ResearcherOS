@@ -40,6 +40,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -232,16 +233,39 @@ def run_codex_exec(
     extra += list(mcp_args)
     if extra:
         cmd[2:2] = extra
+    failure = ""
     try:
         with codex_launch(allow_edits, output_path, mcp_env) as child_env:
             if on_event is not None:
                 cmd.insert(2, "--json")
+                last_message = ""
+                completed = False
+
+                def receive(event):
+                    nonlocal last_message, failure, completed
+                    kind = event.get("type")
+                    item = event.get("item") or {}
+                    if kind == "item.completed" and item.get("type") == "agent_message":
+                        last_message = (item.get("text") or "").strip()
+                    elif kind == "turn.completed":
+                        completed = True
+                    elif kind == "turn.failed":
+                        completed = False
+                        failure = str(event.get("error") or "turn.failed")
+                    elif kind == "error":
+                        failure = str(event.get("message") or "error")
+                    on_event(event)
+
                 with tempfile.TemporaryFile() as errors:
-                    returncode = run_json(cmd, prompt, cwd=cwd, timeout=timeout, on_event=on_event,
+                    returncode = run_json(cmd, prompt, cwd=cwd, timeout=timeout, on_event=receive,
                                           is_cancelled=is_cancelled, on_started=on_started, env=child_env, stderr=errors)
                     errors.seek(max(0, errors.tell() - 4096))
                     diagnostic = errors.read().decode(errors="replace") if returncode else ""
-                stdout = ""
+                stdout = last_message if completed else ""
+                if completed:
+                    failure = ""
+                if failure:
+                    diagnostic += "\n" + failure
             else:
                 proc = subprocess.run(scoped_command(cmd), input=prompt, capture_output=True,
                                       text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=child_env)
@@ -250,11 +274,29 @@ def run_codex_exec(
             text = output_path.read_text(encoding="utf-8").strip()
             if text:
                 return text
-        if returncode == 0:
+        if returncode == 0 and not failure:
             text = (stdout or "").strip()
             return text or None
+        unsupported = re.search(
+            r"The '([a-zA-Z0-9_.-]{1,100})' model is not supported when using Codex with a ChatGPT account",
+            diagnostic,
+        )
+        if unsupported:
+            raise AgentBackendError(f"Модель {unsupported[1]} недоступна в Codex при входе через ChatGPT")
         if "failed to initialize in-process app-server client: Operation not permitted" in diagnostic:
             raise AgentBackendError("Codex не смог запустить локальный сервис: macOS отклонила операцию при инициализации.")
+        if failure:
+            # CLI diagnostics may include request data. Report only known categories.
+            detail = diagnostic.lower()
+            if any(term in detail for term in ("usage limit", "rate limit", "quota", "429")):
+                raise AgentBackendError("Codex достиг лимита запросов. Повторите позже.")
+            if any(term in detail for term in ("unauthorized", "401", "login required")):
+                raise AgentBackendError("Codex не прошёл авторизацию. Проверьте вход в аккаунт.")
+            if "model" in detail and any(term in detail for term in ("not supported", "not found", "not available")):
+                raise AgentBackendError("Модель Codex недоступна. Выберите другую модель в настройках чата.")
+            if any(term in detail for term in ("disconnected", "timed out", "connection reset")):
+                raise AgentBackendError("Прервалось соединение с Codex. Повторите запрос.")
+            raise AgentBackendError("Codex сообщил об ошибке до завершения ответа. Проверьте выбор модели и повторите запрос.")
         return None
     except subprocess.TimeoutExpired:
         if raise_on_timeout:
