@@ -9,6 +9,11 @@ async def smoke(url):
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         page = await browser.new_page()
+        await page.route("**/api/desktop/archived-trees", lambda route: route.fulfill(json={"ids": ["archived"]}))
+        archived = conversations.create("archived", kind="git_sync")
+        old = queue.enqueue_question("archived", "Git", conversation_id=archived["id"],
+                                     owned_by_current_worker=True, purpose="git_chat")
+        queue.submit_answer(old["id"], "Архивное сообщение Git")
         await page.goto(url + "?desktop=1&project=demo", wait_until="networkidle")
         workspace = page.locator("#workspace")
         assert not await workspace.evaluate("el => el.classList.contains('is-chat-open')")
@@ -22,6 +27,9 @@ async def smoke(url):
         await page.locator("#btn-rq-bell").click()
         message = page.locator("#rq-bell-list li").filter(has_text="Предложение готово к проверке.")
         await expect(message).to_be_visible()
+        await expect(page.locator("#rq-bell-list li")).to_have_count(1)
+        await expect(page.locator("#rq-bell-badge")).to_have_text("+1")
+        assert conversations.find(archived["id"])["unread"]
         assert conversations.find(chat["id"])["unread"]
         assert not await workspace.evaluate("el => el.classList.contains('is-chat-open')")
         await expect(message).to_contain_text("Статья")

@@ -10403,9 +10403,9 @@ async function refreshAgentMessageBell(includeHistory = false) {
   const list = document.getElementById("rq-bell-list");
   const empty = document.getElementById("rq-bell-empty");
   try {
-    const { items = [] } = await KoiApi.listConversations();
+    const [{ items = [] }] = await Promise.all([KoiApi.listConversations(), restoreArchivedTrees()]);
     if (request !== agentBellRequest) return;
-    const visible = items.filter(row => !row.archived);
+    const visible = items.filter(row => !row.archived && isMonitorProjectAllowed(row.project_id));
     agentBellUnread = visible.reduce((sum, row) => sum + (row.unread_count ?? Number(Boolean(row.unread))), 0);
     updateRqBellBadge();
     if (!includeHistory || !rqBellPanelOpen) return;
