@@ -142,17 +142,6 @@ class LiteratureClusterBody(BaseModel):
     papers: list[dict] = Field(default_factory=list)
 
 
-class MorphologyStageBody(BaseModel):
-    paper: dict = Field(default_factory=dict)
-    cli_agent: Optional[str] = None
-
-
-class MorphologyExplainBody(BaseModel):
-    prompt: str = Field(min_length=1)
-    run_id: str = Field(min_length=1)
-    node_id: str = Field(min_length=1)
-
-
 class RelatedWorksAnswerBody(BaseModel):
     markdown: str = Field(min_length=1)
 

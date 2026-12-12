@@ -20,7 +20,7 @@ async def check():
             await route.fulfill(body=body,content_type=mimetypes.guess_type(name)[0] or 'text/javascript')
         await page.route('http://tips.test/**',serve)
         await page.route('https://**/*',lambda route:route.abort())
-        for name in ('index.html','literature.html','morphology.html','tour.html'):
+        for name in ('index.html','literature.html','tour.html'):
             await page.goto('http://tips.test/'+name,wait_until='domcontentloaded')
             await page.evaluate("import('./tooltips.js')")
             assert await page.locator('[title]').count()==0

@@ -168,7 +168,7 @@ def build_context(item_id: str) -> dict:
     from koi.agent_chat.conversations import find
     chat = find(item["conversation_id"]) if item.get("conversation_id") else item
     chat_scope = {key: chat[key] for key in ("project_id", "board_id", "card_id", "kind", "knowledge_paths",
-                                             "review_id", "literature_run_id", "morphology_run_id", "paper_slug", "document_removed") if chat and chat.get(key)}
+                                             "review_id", "literature_run_id", "paper_slug", "document_removed") if chat and chat.get(key)}
     access = {**code_checkout(item["project_id"]), "chat_scope": chat_scope,
               "scope_instructions": "Работай на уровне chat_scope. Менять можно эту сущность и её потомков. "
               "Другие доступные материалы можно читать. По запросу на работу с кодом используй code_root. "

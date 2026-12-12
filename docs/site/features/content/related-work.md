@@ -31,8 +31,6 @@
 
 Короткая очередь UI → Markdown Related Works: кнопка Related Work ставит задачу в <code>.run/related-work-queue.json</code>; скилл <code>koi-related-work</code> делает claim → пишет 2–5 абзацев только по фактам из промпта → <code>answer</code> возвращает текст на страницу.
 
-Разбор **одной** статьи как графа утверждений (морфология) — соседний инструмент (<code>morphology.html</code>), часто из карточки статьи; к Related Work по коллекции не подменяет.
-
 ## Как человек работает в интерфейсе
 
 1. С workspace: клик **RelatedWork** в доке (или прямой URL). Выберите проект в селекте, если нужно.
@@ -49,7 +47,6 @@
 | <code>literature-cluster-orchestrator</code> | Полный прогон: работники → таблица похожести → кластеры → Related Work + критик → файлы в <code>literature/&lt;run_id&gt;/</code>. |
 | <code>koi-related-work</code> | Очередь из UI: короткий синтез Related Works в Markdown обратно на страницу. |
 | Literature Inbox | <code>koi.related_work.inbox_cli</code>, wake <code>RELATED_WORK_WAKE</code> в <code>.run/logs/related-work-watch.log</code>. |
-| Article morphology (внешний скилл / <code>morphology.html</code>) | Граф утверждений одной статьи со ссылками на места в тексте. |
 
 ```bash
 python -m koi.related_work.cli pending
@@ -81,7 +78,7 @@ koi-structure/literature/
 
 ### Клиент и очереди
 
-Страница: <code>web/literature.html</code> + <code>web/literature.js</code>. Связь с проектом с главной: <code>btn-related-work</code> в <code>web/app.js</code>. Очередь Related Work: пакет <code>koi/related_work/</code>. Морфология: <code>web/morphology.html</code> (+ JS рядом).
+Страница: <code>web/literature.html</code> + <code>web/literature.js</code>. Связь с проектом с главной: <code>btn-related-work</code> в <code>web/app.js</code>. Очередь Related Work: пакет <code>koi/related_work/</code>.
 
 Настройки RW в <code>localStorage</code> (<code>koi-rw-settings</code>): режим поиска, Zotero.
 

@@ -246,45 +246,6 @@ def test_delete_review_confirmation_and_active_guard():
         browser.close()
 
 
-def test_paper_analysis_badge_uses_ready_runs_and_current_project():
-    from pathlib import Path
-    from playwright.sync_api import sync_playwright
-
-    source = (Path(__file__).resolve().parents[1] / 'web/literature.js').read_text()
-    helpers = source[source.index('function paperMorphologyStatus('):source.index('function renderLiteratureResults(')]
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page()
-        page.set_content('''<div id="literature-results"><article class="rw-library-item">
-          <button class="rw-library-item-morph" data-paper-url="https://arxiv.org/abs/1234.5678"></button>
-          <span class="rw-library-analysis-ready hidden">✓ Разбор готов</span>
-        </article></div>''')
-        page.add_script_tag(content='''
-            let paperMorphologyRuns = [], morphologyStatusProject = '', morphologyStatusRequest = 0;
-            let project = 'demo';
-            const selectedProjectId = () => project;
-            const literatureResults = [{arxiv_url:'https://arxiv.org/abs/1234.5678',title:'A paper'}];
-            let rows = [{status:'staged',paper_url:'http://arxiv.org/abs/1234.5678/'}];
-            const KoiApi = {listMorphologyRuns: async () => ({runs:rows})};
-        ''' + helpers)
-        page.evaluate('refreshPaperMorphologyStatuses()')
-        assert page.locator('.is-ready').count() == 0
-        assert page.locator('button.is-pending').count() == 1
-        assert page.locator('button').get_attribute('title') == 'Разбор запущен, ещё не готов'
-        page.evaluate("rows.push({status:'ready', paper_url:'http://arxiv.org/abs/1234.5678/'})")
-        page.locator('button').focus()
-        page.evaluate('refreshPaperMorphologyStatuses()')
-        assert page.locator('button.is-ready').count() == 1
-        assert page.locator('button.is-pending').count() == 0
-        assert page.locator('button').get_attribute('aria-label') == 'Открыть готовый разбор статьи'
-        assert page.locator('button').evaluate('(e) => document.activeElement === e')
-        page.evaluate("rows = []; project = 'another'")
-        page.evaluate('refreshPaperMorphologyStatuses()')
-        assert page.locator('.is-ready').count() == 0
-        assert page.locator('button.is-pending').count() == 0
-        browser.close()
-
-
 def test_literature_worker_stays_in_run_directory(monkeypatch, tmp_path):
     monkeypatch.setattr("koi.adapters.glossary.koi_root", lambda _: tmp_path)
     from koi.agent_chat import runner, conversations

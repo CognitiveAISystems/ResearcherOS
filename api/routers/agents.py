@@ -88,7 +88,7 @@ def get_conversations(project_id: str | None = None, board_id: str | None = None
         conversations.ensure_git_chats(m.project_id for m in list_mounts()
                                        if not project_id or m.project_id == project_id)
     return {"items": [row for row in conversations.list_conversations(project_id, board_id, card_id)
-                      if (kind is None or row.get("kind") == kind or (kind == "literature_chat" and row.get("kind") in ("literature", "morphology", "morphology_explain")))
+                      if (kind is None or row.get("kind") == kind or (kind == "literature_chat" and row.get("kind") == "literature"))
                       and (review_id is None or (row.get("review_id") or row.get("literature_run_id")) == review_id)
                       and (document_path is None or document_path in row.get("knowledge_paths", []))
                       and (paper_slug is None or row.get("paper_slug") == paper_slug)]}

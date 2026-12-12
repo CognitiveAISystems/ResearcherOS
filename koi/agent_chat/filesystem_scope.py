@@ -55,7 +55,7 @@ def for_conversation(chat_id):
     chat = find(chat_id) if chat_id else None
     mount = get_mount(chat["project_id"]) if chat and chat.get("project_id") else None
     token = code_token = None
-    if mount and chat.get("kind") not in ("git_sync", "morphology", "morphology_explain"):
+    if mount and chat.get("kind") != "git_sync":
         from koi.agent_chat.cli import code_checkout
         mounts = list_mounts()
         protected = {m.koi_root.resolve() for m in mounts}

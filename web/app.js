@@ -10353,7 +10353,7 @@ function notificationSource(row) {
     if (path) { params.set("path", path); object = path.split("/").pop().replace(/\.md$/i, ""); }
   } else if (row.kind === "paper") {
     area = "Статья"; action = "Открыть статью"; object = row.paper_slug; params.set("paper", row.paper_slug);
-  } else if (["literature_chat", "literature", "morphology", "morphology_explain"].includes(row.kind)) {
+  } else if (["literature_chat", "literature"].includes(row.kind)) {
     area = "Литература"; action = review ? "Открыть обзор" : "Открыть литературу"; page = "literature.html";
     if (review) { params.set("review", review); object = row.review_title || review; }
   } else if (row.kind === "git_sync") area = "Синхронизация Git";

@@ -226,67 +226,6 @@ export const KoiApi = {
     api(`/projects/${encodeURIComponent(projectId)}/literature/${encodeURIComponent(runId)}${deleteReport ? "?delete_report=true" : ""}`, {
       method: "DELETE",
     }),
-  launchPaperMorphology: (projectId, paper, cli_agent = null) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/agent`, {
-      method: "POST",
-      body: JSON.stringify({ paper, cli_agent }),
-    }),
-  stagePaperMorphology: (projectId, paper) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/stage`, {
-      method: "POST",
-      body: JSON.stringify({ paper }),
-    }),
-  explainMorphology: (projectId, prompt, { runId, nodeId } = {}) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/explain`, {
-      method: "POST",
-      body: JSON.stringify({ prompt, run_id: runId, node_id: nodeId }),
-    }),
-  explainMorphologyInTerminal: (projectId, prompt, { runId, nodeId } = {}) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/explain-terminal`, {
-      method: "POST",
-      body: JSON.stringify({ prompt, run_id: runId, node_id: nodeId }),
-    }),
-  getMorphologyExplainNote: (projectId, runId, nodeId) =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(
-        runId
-      )}/explain-note?node_id=${encodeURIComponent(nodeId)}`
-  ),
-  listMorphologyRuns: (projectId, paperKey = "") =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology${
-        paperKey ? `?paper_key=${encodeURIComponent(paperKey)}` : ""
-      }`
-    ),
-  getMorphologyRun: (projectId, runId) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(runId)}`),
-  getMorphologyArticle: (projectId, runId) =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(runId)}/article`
-    ),
-  deleteMorphologyRun: (projectId, runId) =>
-    api(`/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(runId)}`, {
-      method: "DELETE",
-    }),
-  stageMorphologyPresentation: (projectId, runId) =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(
-        runId
-      )}/presentations/stage`,
-      { method: "POST" }
-    ),
-  listMorphologyPresentations: (projectId, runId) =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(
-        runId
-      )}/presentations`
-    ),
-  getMorphologyPresentation: (projectId, runId, presentationId) =>
-    api(
-      `/projects/${encodeURIComponent(projectId)}/morphology/${encodeURIComponent(
-        runId
-      )}/presentations/${encodeURIComponent(presentationId)}`
-    ),
   generateRelatedWorks: (projectId, { problem = "", cluster_keys = [] } = {}) =>
     api(`/projects/${projectId}/paper-question-agent/related-works`, {
       method: "POST",

@@ -97,7 +97,6 @@
 </ol>
 <p>Мультиагентная кластеризация (скилл orchestrator): 3–4 агента-работника без пересечения статей → обмен суждениями о похожести → оркестратор собирает кластеры и черновик Related Work → критик и правщик → <code>report.md</code> и <code>related_work.md</code> в каталоге прогона.</p>
 <p>Короткая очередь UI → Markdown Related Works: кнопка Related Work ставит задачу в <code>.run/related-work-queue.json</code>; скилл <code>koi-related-work</code> делает claim → пишет 2–5 абзацев только по фактам из промпта → <code>answer</code> возвращает текст на страницу.</p>
-<p>Разбор <strong>одной</strong> статьи как графа утверждений (морфология) — соседний инструмент (<code>morphology.html</code>), часто из карточки статьи; к Related Work по коллекции не подменяет.</p>
 <h2>Как человек работает в интерфейсе</h2>
 <ol>
 <li>С workspace: клик <strong>RelatedWork</strong> в доке (или прямой URL). Выберите проект в селекте, если нужно.</li>
@@ -128,10 +127,6 @@
 <td>Literature Inbox</td>
 <td><code>koi.related_work.inbox_cli</code>, wake <code>RELATED_WORK_WAKE</code> в <code>.run/logs/related-work-watch.log</code>.</td>
 </tr>
-<tr>
-<td>Article morphology (внешний скилл / <code>morphology.html</code>)</td>
-<td>Граф утверждений одной статьи со ссылками на места в тексте.</td>
-</tr>
 </tbody>
 </table>
 <pre><code class="language-bash">python -m koi.related_work.cli pending
@@ -156,7 +151,7 @@ python -m koi.related_work.inbox_cli watch
 </code></pre>
 <p><code>query_hash</code> — отпечаток вопроса; <code>run_id</code> уникален на каждый запуск.</p>
 <h3>Клиент и очереди</h3>
-<p>Страница: <code>web/literature.html</code> + <code>web/literature.js</code>. Связь с проектом с главной: <code>btn-related-work</code> в <code>web/app.js</code>. Очередь Related Work: пакет <code>koi/related_work/</code>. Морфология: <code>web/morphology.html</code> (+ JS рядом).</p>
+<p>Страница: <code>web/literature.html</code> + <code>web/literature.js</code>. Связь с проектом с главной: <code>btn-related-work</code> в <code>web/app.js</code>. Очередь Related Work: пакет <code>koi/related_work/</code>.</p>
 <p>Настройки RW в <code>localStorage</code> (<code>koi-rw-settings</code>): режим поиска, Zotero.</p>
 <h3>Ограничения</h3>
 <ul>

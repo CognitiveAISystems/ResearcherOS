@@ -21,14 +21,7 @@ const BRAND_TAGLINES = [
 const TAGLINE_ROTATE_MS = 60_000;
 const TAGLINE_FADE_MS = 450;
 const CONTEXT_APPEND_MARKER = "\n\nProject context:\n";
-const MORPH_HANDOFF_KEY = "koi-morph-paper";
-const MORPH_ICON_SVG =
-  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a2.5 2.5 0 0 1 1 4.79V9h4a3 3 0 0 1 3 3v1.21a2.5 2.5 0 1 1-2 0V12a1 1 0 0 0-1-1h-4v2.21a2.5 2.5 0 1 1-2 0V11H7a1 1 0 0 0-1 1v1.21a2.5 2.5 0 1 1-2 0V12a3 3 0 0 1 3-3h4V6.79A2.5 2.5 0 0 1 12 2z"/></svg>';
-
 let literatureResults = [];
-let paperMorphologyRuns = [];
-let morphologyStatusProject = "";
-let morphologyStatusRequest = 0;
 let selectedPaperUrls = new Set();
 let latestPaperAnswerRun = null;
 let selectedClusterKeys = new Set();
@@ -759,36 +752,6 @@ function paperMetaLine(paper) {
   const authors = String(paper.authors || "").trim();
   const firstAuthor = authors.split(/[,;]/)[0].trim();
   return `${firstAuthor ? firstAuthor + (firstAuthor !== authors ? " и др." : "") : "авторы не указаны"} · ${year}`;
-}
-
-/** Hand the full paper record to the morphology page (URL alone loses the abstract). */
-function openPaperMorphology(paperUrl) {
-  const paper = literatureResults.find((item) => item.arxiv_url === paperUrl);
-  if (!paper) {
-    setLiteratureStatus("Статья не найдена в текущем списке.", true);
-    return;
-  }
-  const projectId = selectedProjectId();
-  if (!projectId) {
-    setLiteratureStatus("Сначала выберите проект.", true);
-    return;
-  }
-  try {
-    sessionStorage.setItem(
-      MORPH_HANDOFF_KEY,
-      JSON.stringify({
-        title: paper.title,
-        url: paper.arxiv_url,
-        authors: paper.authors,
-        year: paper.year,
-        abstract: paper.abstract || paper.abstract_preview || "",
-      })
-    );
-  } catch {
-    /* private mode — the page falls back to the library lookup */
-  }
-  const params = new URLSearchParams({ project: projectId, paper: paper.arxiv_url });
-  window.location.href = `morphology.html?${params.toString()}`;
 }
 
 function updateLibraryPanelChrome() {
@@ -2560,47 +2523,6 @@ function renderClusterResults(run) {
   updateRelatedWorksSummary();
 }
 
-function paperMorphologyStatus(paper) {
-  if (morphologyStatusProject !== selectedProjectId()) return "";
-  const urlKey = value => String(value || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
-  const titleKey = value => String(value || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-  const url = urlKey(paper.arxiv_url);
-  const title = titleKey(paper.title);
-  const runs = paperMorphologyRuns.filter(run =>
-    (url && url === urlKey(run.paper_url)) || (title && title === titleKey(run.paper_title)));
-  if (runs.some(run => run.status === "ready")) return "ready";
-  return runs.some(run => ["staged", "pending", "processing"].includes(run.status)) ? "pending" : "";
-}
-
-function updatePaperMorphologyBadges() {
-  document.querySelectorAll("#literature-results .rw-library-item-morph").forEach(button => {
-    const paper = literatureResults.find(item => item.arxiv_url === button.dataset.paperUrl);
-    const status = paper ? paperMorphologyStatus(paper) : "";
-    button.classList.toggle("is-ready", status === "ready");
-    button.classList.toggle("is-pending", status === "pending");
-    const label = status === "ready" ? "Открыть готовый разбор статьи" : status === "pending" ? "Разбор запущен, ещё не готов" : "Морфология — разобрать логику статьи";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-  });
-}
-
-async function refreshPaperMorphologyStatuses() {
-  const projectId = selectedProjectId();
-  const request = ++morphologyStatusRequest;
-  if (morphologyStatusProject !== projectId) {
-    paperMorphologyRuns = [];
-    morphologyStatusProject = projectId;
-    updatePaperMorphologyBadges();
-  }
-  if (!projectId) return;
-  try {
-    const data = await KoiApi.listMorphologyRuns(projectId);
-    if (request !== morphologyStatusRequest || projectId !== selectedProjectId()) return;
-    paperMorphologyRuns = data.runs || [];
-    updatePaperMorphologyBadges();
-  } catch { /* Keep the last known status until the next refresh. */ }
-}
-
 function renderLiteratureResults(results = [], _query = "") {
   const root = document.getElementById("literature-results");
   if (!root) return;
@@ -2629,21 +2551,9 @@ function renderLiteratureResults(results = [], _query = "") {
             <a class="rw-library-item-title" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(paper.title)}</a>
             <p class="rw-library-item-meta" title="${escapeHtml(paper.authors || "")}">${escapeHtml(paperMetaLine(paper))}</p>
           </div>
-          <button type="button" class="rw-library-item-morph" data-paper-url="${escapeHtml(paper.arxiv_url)}" title="Морфология — разобрать логику статьи" aria-label="Морфология статьи">
-            ${MORPH_ICON_SVG}
-          </button>
         </article>`;
     })
     .join("");
-
-  updatePaperMorphologyBadges();
-
-  root.querySelectorAll(".rw-library-item-morph").forEach((btn) => {
-    btn.addEventListener("click", (event) => {
-      event.preventDefault();
-      openPaperMorphology(event.currentTarget?.dataset?.paperUrl || "");
-    });
-  });
 
   root.querySelectorAll(".literature-result-checkbox").forEach((input) => {
     input.addEventListener("change", (event) => {
@@ -3951,7 +3861,6 @@ function renderLiteratureHistory(runs = []) {
 }
 
 async function refreshLiteratureHistory() {
-  void refreshPaperMorphologyStatuses();
   const projectId = selectedProjectId();
   if (!projectId) {
     renderLiteratureHistory([]);

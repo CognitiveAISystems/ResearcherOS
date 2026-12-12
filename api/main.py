@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.routers import agents, collaboration, composites, glossary, cursor, desktop, knowledge, library, meta, morphology, pages, paper, programs, projects, review, sync, voice, widgets
+from api.routers import agents, collaboration, composites, glossary, cursor, desktop, knowledge, library, meta, pages, paper, programs, projects, review, sync, voice, widgets
 
 app = FastAPI(
     title="KOI API",
@@ -32,7 +32,6 @@ for router in (
     paper.router,
     collaboration.router,
     review.router,
-    morphology.router,
     agents.router,
     voice.router,
     cursor.router,

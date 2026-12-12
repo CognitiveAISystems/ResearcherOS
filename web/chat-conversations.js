@@ -341,7 +341,7 @@ export class ChatConversations {
     const context = this.main && this.contextScope;
     if (context?.paper_slug && scope?.paper_slug !== context.paper_slug) return false;
     if (context?.document_path && scope?.document_path !== context.document_path && !scope?.knowledge_paths?.includes(context.document_path)) return false;
-    const kind = ["literature", "morphology", "morphology_explain"].includes(scope?.kind) ? "literature_chat" : scope?.kind;
+    const kind = scope?.kind === "literature" ? "literature_chat" : scope?.kind;
     if (context?.kind && kind !== context.kind) return false;
     if (context?.review_id && (scope?.review_id || scope?.literature_run_id) !== context.review_id) return false;
     if (context?.project_id && !context.kind && scope?.kind && scope.kind !== "report") return false;
