@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize('theme', ['dark', 'light'])
 @pytest.mark.parametrize('source', ['repository', 'local'])
-@pytest.mark.parametrize('failure', [False, True])
-def test_description_tree_brief_and_method_question(theme, source, failure, monkeypatch):
+@pytest.mark.parametrize('scenario', ['success', 'failure', 'resume'])
+def test_description_tree_brief_and_method_question(theme, source, scenario, monkeypatch):
+    failure = scenario == "failure"
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -40,6 +41,10 @@ def test_description_tree_brief_and_method_question(theme, source, failure, monk
         if url.endswith('/start'):
             state['tutorial_required'] = payload.get('onboarding', False)
             state['tutorial_seen'] = False
+            if scenario == 'resume' and not payload.get('restart'):
+                draft = dict(state, phase="review", complete=True, nodes=[root], tree_approved=True, messages=[*state['messages'], {'role': 'user', 'text': 'Мой проект'}])
+                route.fulfill(json=interview._public(draft))
+                return
             route.fulfill(json=interview._public(state))
         elif url.endswith('/reply'):
             if payload.get('decision') in ('edit_node', 'add_node', 'tutorial_seen'):
@@ -81,7 +86,11 @@ def test_description_tree_brief_and_method_question(theme, source, failure, monk
                 {'id': 'test-model', 'label': 'Тестовая модель'},
             ]}))
             page.route('**/api/desktop/onboarding/interview/**', route_api)
-            page.route(f'http://127.0.0.1:{server.server_port}/', lambda route: route.fulfill(content_type='text/html', body='<html><head><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/desktop-onboarding.css"><link rel="stylesheet" href="/onboarding-interview.css"></head><body></body></html>'))
+            if scenario == 'resume':
+                page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+                page.route('**/app.js*', lambda route: route.fulfill(content_type='application/javascript', body=''))
+            else:
+                page.route(f'http://127.0.0.1:{server.server_port}/', lambda route: route.fulfill(content_type='text/html', body='<html><head><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/desktop-onboarding.css"><link rel="stylesheet" href="/onboarding-interview.css"></head><body></body></html>'))
             page.goto(f'http://127.0.0.1:{server.server_port}/')
             page.evaluate('''async ({theme, source, tutorial}) => {
                 document.documentElement.dataset.theme = theme;
@@ -91,8 +100,32 @@ def test_description_tree_brief_and_method_question(theme, source, failure, monk
                 await runOnboardingInterview({overlay, repoPath: source === 'repository' ? '/tmp/example' : null, workspaceRoot: '/tmp/research', localProject: source === 'local' ? {tag:'example', title:'Example'} : null, onBack: () => overlay.remove(), onboarding: tutorial});
             }''', {'theme': theme, 'source': source, 'tutorial': tutorial})
             textarea = page.get_by_role('textbox', name='Ваш ответ')
+            if scenario == 'resume':
+                dialog = page.locator('dialog[open]')
+                shots = ROOT / '.run/ui-screenshots'
+                shots.mkdir(exist_ok=True, parents=True)
+                page.screenshot(path=str(shots / f'resume-{theme}.png'))
+                if source == 'repository':
+                    dialog.get_by_text('Продолжить', exact=True).click()
+                else:
+                    dialog.get_by_text('Начать заново', exact=True).click()
+                    dialog.get_by_text('Отмена').click()
+                expect(page.get_by_text('Мой проект', exact=True)).to_be_visible()
+                textarea.fill('Не отправлено')
+                page.locator('[data-restart]').click()
+                page.screenshot(path=str(shots / f'restart-{theme}.png'))
+                dialog.get_by_text('Отмена').click()
+                expect(textarea).to_have_value('Не отправлено')
+                page.locator('[data-restart]').click()
+                dialog.get_by_text('Начать заново', exact=True).click()
+                expect(textarea).to_have_value('')
+                assert requests[-1][1]['restart']
             expect(textarea).to_be_focused()
             expect(page.get_by_role('button', name='Бриф', exact=True)).to_be_disabled()
+            if scenario == 'resume':
+                assert not errors
+                browser.close()
+                return
             agent_select = page.get_by_role('combobox', name='Выбрать агента')
             expect(agent_select).to_be_visible()
             agent_select.select_option('codex')

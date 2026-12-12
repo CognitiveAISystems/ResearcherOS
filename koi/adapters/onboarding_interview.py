@@ -16,6 +16,7 @@ import yaml
 from koi.adapters.agent_backends import AgentBackendError, CLI_AGENTS, run_agent
 from koi.adapters.desktop_onboarding import connect_git_project, inspect_git_project, new_tree_name
 from koi.adapters.desktop_workspace import application_support_dir
+from koi.adapters.project_install import _minimal_project_md
 from koi.adapters.project_mount import rescan_projects
 from koi.core.md_io import parse_project_md, serialize_project_md
 from koi.core.models import EdgeType, KanbanBoard, Node, NodeType, Project
@@ -67,13 +68,41 @@ class InterviewTimeout(InterviewError):
         self.session_id = session_id
 
 
-def _repo(raw: str, branch: str | None = None, *, fetch_remote: bool = True) -> Path:
+def interrupted_tree(repo: Path, tree: dict) -> bool:
+    """Recognize only a numbered checkout still containing the installer seed."""
+    branch = tree["branch"]
+    if not branch.startswith("koi/research-") or not tree.get("worktree_path"):
+        return False
+    draft = _read(_session_path(repo, branch))
+    if not draft or draft.get("research_branch") != branch or draft.get("repo_path") != str(repo):
+        return False
+    name = f"{repo.name}-{branch.rsplit('-', 1)[1]}"
+    worktree = Path(tree["worktree_path"])
+    if draft.get("tree_name") != name or worktree != Path(draft["workspace_root"]) / "tree" / name:
+        return False
+    return _untouched_seed(worktree / "koi-structure", repo, branch)
+
+
+def _untouched_seed(koi: Path, repo: Path, branch: str) -> bool:
+    expected = _minimal_project_md(koi.parent.name, repo.name.replace("_", " "), git_repo=True, branch=branch)
+    try:
+        return (not koi.is_symlink() and not (koi / "project.md").is_symlink()
+                and (koi / "project.md").read_text(encoding="utf-8") == expected
+                and not (koi / "onboard-brief.md").exists()
+                and json.loads((koi / "research.json").read_text(encoding="utf-8")) == {"version": 1, "questions": []})
+    except (OSError, ValueError):
+        return False
+
+
+def _repo(raw: str, branch: str | None = None, *, fetch_remote: bool = True) -> tuple[Path, str | None, bool]:
     info = inspect_git_project(raw, fetch_remote=fetch_remote)
-    if branch is not None:
-        new_tree_name(Path(info["repo_path"]), branch)
-    elif info["branch_exists"]:
+    repo = Path(info["repo_path"])
+    for tree in info["trees"]:
+        if tree["branch"] == branch and interrupted_tree(repo, tree):
+            return repo, Path(tree["worktree_path"]).name, True
+    if branch is None and info["branch_exists"]:
         raise InterviewError("У репозитория уже есть исследовательская ветка.")
-    return Path(info["repo_path"])
+    return repo, new_tree_name(repo, branch), False
 
 
 def _session_path(repo: Path, branch: str | None = None) -> Path:
@@ -87,7 +116,12 @@ def _read(path: Path) -> dict[str, Any] | None:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return value if isinstance(value, dict) and value.get("version") in {1, 2} else None
+    if not isinstance(value, dict) or value.get("version") not in {1, 2}:
+        return None
+    # Older drafts showed the question only in the response and omitted the approval.
+    if value.get("tree_name_pending") and value["messages"][-1]["text"] != TREE_NAME_QUESTION:
+        value["messages"].extend([{"role": "assistant", "text": "Дерево согласовано."}, {"role": "assistant", "text": TREE_NAME_QUESTION}])
+    return value
 
 
 def _save(path: Path, state: dict[str, Any]) -> None:
@@ -250,8 +284,16 @@ def attach_program(repo_raw: str, program: dict[str, str]) -> None:
 
 
 
+TREE_NAME_QUESTION = "Как назвать дерево? Имя будет видно только у вас. Чтобы оставить номер, напишите «Пропустить»."
+
+
 def _public(state: dict[str, Any]) -> dict[str, Any]:
-    keys = ("session_id", "phase", "messages", "nodes", "complete", "program", "brief", "question", "question_count", "confirmation_count", "tutorial_required", "tutorial_seen", "tree_approved", "program_candidate", "program_confirmation_pending", "program_confirmed")
+    keys = ("session_id", "phase", "messages", "nodes", "complete", "program", "brief", "question", "question_count", "confirmation_count", "tutorial_required", "tutorial_seen", "tree_approved", "tree_name_pending", "program_candidate", "program_confirmation_pending", "program_confirmed")
+    messages = list(state["messages"])
+    # Local names belong only in the displayed chat, never in agent prompts or shared briefs.
+    for turn in reversed(state.get("local_name_turns", [])):
+        messages.insert(turn["index"], {"role": "user", "text": turn["text"]})
+    state = {**state, "messages": messages}
     return {**{key: state.get(key) for key in keys}, "tree_text": _tree_text(state["nodes"]), "repo_name": Path(state["repo_path"]).name if state.get("repo_path") else state["title"]}
 
 
@@ -483,12 +525,11 @@ def _draft_path(repo_raw: str | None, branch: str | None, session_id: str | None
         return application_support_dir() / "onboarding-interviews" / f"local-{session_id}.json"
     if not repo_raw:
         raise InterviewError("Сначала начните интервью.")
-    return _session_path(_repo(repo_raw, branch, fetch_remote=False), branch)
+    return _session_path(_repo(repo_raw, branch, fetch_remote=False)[0], branch)
 
 
-def start_interview(repo_raw: str | None, workspace_raw: str | None, program: dict | None = None, *, branch: str | None = None, project_tag: str | None = None, title: str = "Новый проект", session_id: str | None = None, onboarding: bool = False) -> dict:
-    repo = _repo(repo_raw, branch) if repo_raw else None
-    tree_name = new_tree_name(repo, branch) if repo else None
+def start_interview(repo_raw: str | None, workspace_raw: str | None, program: dict | None = None, *, branch: str | None = None, project_tag: str | None = None, title: str = "Новый проект", session_id: str | None = None, onboarding: bool = False, restart: bool = False) -> dict:
+    repo, tree_name, recovering = _repo(repo_raw, branch) if repo_raw else (None, None, False)
     if repo:
         requested = Path(workspace_raw or "").expanduser()
         if requested == Path.home() / "Documents":
@@ -500,7 +541,7 @@ def start_interview(repo_raw: str | None, workspace_raw: str | None, program: di
         if not workspace.is_dir() or workspace == repo or repo in workspace.parents:
             raise InterviewError("Выберите папку исследований вне репозитория.")
         target = workspace / "tree" / (tree_name or repo.name)
-        if target.exists() and any(target.iterdir()):
+        if not recovering and target.exists() and any(target.iterdir()):
             raise InterviewError("Папка нового дерева уже занята.")
         code_link = workspace / (tree_name or repo.name)
         if (code_link.exists() or code_link.is_symlink()) and code_link.resolve() != repo:
@@ -514,6 +555,11 @@ def start_interview(repo_raw: str | None, workspace_raw: str | None, program: di
         workspace = None
     with _LOCK:
         state = _read(path)
+        if state and state.get("version") == 2:
+            if state.get("workspace_root") != (str(workspace) if workspace else None) or state.get("project_tag") != project_tag:
+                raise InterviewError("Для этого проекта уже начато интервью с другими параметрами.")
+        if restart:
+            state = None
         if state and state.get("version") == 1:
             # Preserve the old draft as context instead of silently deleting its answers.
             legacy = {"nodes": state.get("nodes", []), "messages": state.get("messages", [])}
@@ -523,8 +569,6 @@ def start_interview(repo_raw: str | None, workspace_raw: str | None, program: di
             state = dict(version=2, session_id=session_id, repo_path=str(repo) if repo else None, workspace_root=str(workspace) if workspace else None, research_branch=branch, tree_name=tree_name, title=title, project_tag=project_tag, phase="description", nodes=[], brief={}, program=program, complete=False, question=None, question_count=1, confirmation_count=0, messages=[{"role": "assistant", "text": "Опиши проект своими словами или вставь готовое описание. По нему и материалам проекта я построю дерево исследования."}], legacy_draft=legacy)
             state.update(tutorial_required=onboarding, tutorial_seen=False)
             _save(path, state)
-        elif state.get("workspace_root") != (str(workspace) if workspace else None) or state.get("project_tag") != project_tag:
-            raise InterviewError("Для этого проекта уже начато интервью с другими параметрами.")
         return _public(state)
 
 
@@ -584,7 +628,8 @@ def _ask_program_reply(state: dict, answer: str, repo: Path, *, cli_agent: str =
 
 def _program_dialog(state: dict, answer: str, repo: Path, *, cli_agent: str = "cursor", initial: bool = False, **agent_options) -> None:
     normalized = re.sub(r"[\W_]+", " ", answer.casefold()).strip()
-    state["messages"].append({"role": "user", "text": answer.strip()})
+    if not initial:
+        state["messages"].append({"role": "user", "text": answer.strip()})
     candidate = state.get("program_candidate")
     if not initial and state.get("program_confirmation_pending") and normalized in {"да", "yes"}:
         state.update(program_confirmed=True, program_confirmation_pending=False)
@@ -633,7 +678,7 @@ def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer",
         if decision != "answer":
             _edit_draft(draft, decision, node_payload)
             if decision != "tutorial_seen":
-                draft.update(tree_approved=False, program_confirmed=False, program_confirmation_pending=False)
+                draft.update(tree_approved=False, tree_name_pending=False, program_confirmed=False, program_confirmation_pending=False)
             _save(path, draft)
             return _public(draft)
         repo = Path(state["repo_path"]) if state.get("repo_path") else SKILL_PATH.parents[3]
@@ -645,18 +690,28 @@ def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer",
         if cli_agent == "codex" and codex_options:
             agent_options["codex_options"] = codex_options
         if state.get("tree_approved"):
-            _program_dialog(draft, answer, repo, **agent_options)
+            if state.get("tree_name_pending"):
+                name = answer.strip()
+                if len(name) > 100 or len(name.splitlines()) > 1:
+                    raise InterviewError("Введите имя дерева в одну строку до 100 знаков.")
+                draft.setdefault("local_name_turns", []).append({"index": len(draft["messages"]), "text": name})
+                draft.update(tree_name_pending=False, display_name="" if name.casefold() == "пропустить" else name)
+                _program_dialog(draft, "ОК, дерево согласовано", repo, initial=True, **agent_options)
+            else:
+                _program_dialog(draft, answer, repo, **agent_options)
             _save(path, draft)
             return _public(draft)
         approval = re.sub(r"[\W_]+", " ", answer.casefold()).strip()
         if state["complete"] and approval in {"ок", "ok", "ок дерево согласовано", "ok дерево согласовано", "дерево согласовано"}:
             if state.get("tutorial_required") and not state.get("tutorial_seen"):
                 raise InterviewError("Сначала наведи на подсвеченный узел, чтобы познакомиться с редактированием.")
+            draft["messages"].append({"role": "user", "text": answer.strip(), "question_text": "Согласование дерева"})
+            draft["messages"].append({"role": "assistant", "text": TREE_NAME_QUESTION})
             draft["tree_approved"] = True
-            _program_dialog(draft, answer, repo, initial=True, **agent_options)
+            draft["tree_name_pending"] = True
             _save(path, draft)
             return _public(draft)
-        draft.update(tree_approved=False, program_confirmed=False, program_confirmation_pending=False)
+        draft.update(tree_approved=False, tree_name_pending=False, program_confirmed=False, program_confirmation_pending=False)
         if state["complete"]:
             draft["manual_tree"] = True
         draft["messages"].append({"role": "user", "text": answer.strip(), "question_text": state["question"]["text"] if state.get("question") else "Описание проекта"})
@@ -738,9 +793,14 @@ def finish_interview(repo_raw: str | None, *, branch: str | None = None, session
         brief = _brief_markdown(state)
         if state.get("repo_path"):
             content = _project_markdown(state)
-            result = connect_git_project(state["repo_path"], state["workspace_root"], require_existing=False, branch=state.get("research_branch"))
+            branch = state.get("research_branch")
+            repo = Path(state["repo_path"])
+            recovering = bool(branch and (Path(state["workspace_root"]) / "tree" / state["tree_name"] / ".git").is_file())
+            result = connect_git_project(str(repo), state["workspace_root"], require_existing=recovering, branch=branch)
             koi = Path(result["install"]["tree_koi"])
             project_id = state.get("tree_name") or Path(state["repo_path"]).name
+            if recovering and not _untouched_seed(koi, repo, branch):
+                raise InterviewError("Дерево уже изменено. Черновик сохранён отдельно.")
             destination = koi / "project.md"
             temporary = koi / ".project.md.onboarding-tmp"
             temporary.write_text(content, encoding="utf-8")
@@ -760,5 +820,12 @@ def finish_interview(repo_raw: str | None, *, branch: str | None = None, session
         (koi / "onboard-brief.md").write_text(brief, encoding="utf-8")
         (koi / "reports").mkdir(exist_ok=True)
         rescan_projects()
+        warning = None
+        if state.get("display_name"):
+            from koi.adapters.tree_names import set_tree_name
+            try:
+                set_tree_name(project_id, state["display_name"])
+            except (OSError, ValueError):
+                warning = "Дерево создано, но имя сохранить не удалось. Проверьте tree/tree-names.json."
         path.unlink(missing_ok=True)
-        return {"project_id": project_id, "project_md": str(destination), "workspace_root": state["workspace_root"]}
+        return {"project_id": project_id, "name_warning": warning, "project_md": str(destination), "workspace_root": state["workspace_root"]}

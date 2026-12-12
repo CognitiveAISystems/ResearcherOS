@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
-@pytest.mark.parametrize("existing", ["git", "local"])
+@pytest.mark.parametrize("existing", ["git", "local", "interrupted"])
 def test_new_tree_uses_onboarding(theme, existing):
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -67,14 +67,15 @@ def test_new_tree_uses_onboarding(theme, existing):
             expect(shell).to_have_count(0)
             page.evaluate("window.openWizard()")
             page.route("**/api/desktop/onboarding/git-project", lambda route: route.fulfill(json={
-                "repo_path": "/tmp/repo", "branch_exists": existing == "git", "branch": "koi/research",
+                "repo_path": "/tmp/repo", "branch_exists": existing != "local", "branch": "koi/research",
                 "tree_folder_occupied": True,
                 "local_tree": {"branch": None, "project_id": "old-repo", "title": "Локальное исследование", "workspace_root": "/tmp/research", "nodes": [
                     {"id": "root", "parent_id": None, "type": "direction", "title": "Локальное направление", "description": "Описание"},
                     {"id": "method", "parent_id": "root", "type": "method", "title": "Первый метод", "description": "Проверка"},
                 ]} if existing == "local" else None,
                 "next_branch": "koi/research-2" if existing == "git" else "koi/research-4",
-                "trees": [{"title": "Исследование", "branch": "koi/research", "nodes": []}] if existing == "git" else [],
+                "trees": ([{"title": "Исследование", "branch": "koi/research", "nodes": []}] if existing != "local" else [])
+                    + ([{"title": "Второе", "branch": "koi/research-2", "nodes": [], "resume_interview": True}] if existing == "interrupted" else []),
             }))
             page.get_by_role("button", name="Выбрать репозиторий", exact=True).click()
             expect(page.get_by_role("button", name="Продолжить в этом дереве")).to_be_visible()
@@ -98,7 +99,18 @@ def test_new_tree_uses_onboarding(theme, existing):
                 route.fulfill(json={"phase": "description", "nodes": [{"id": "method", "node_type": "method", "title": "Проекция и обработка касаний"}], "messages": [{"role": "user", "text": "Хочу исследовать обработку касаний."}, {"role": "assistant", "text": "Опиши проект своими словами."}], "complete": False, "question_count": 1, "confirmation_count": 0})
             page.route("**/api/desktop/onboarding/interview/start", start_interview)
             page.get_by_role("button", name="Выбрать репозиторий", exact=True).click()
-            page.get_by_role("button", name="Создать новое дерево", exact=True).click()
+            if existing == "interrupted":
+                page.locator(".desktop-onboarding__field select").select_option("koi/research-2")
+                page.get_by_role("button", name="Продолжить в этом дереве").click()
+            else:
+                page.get_by_role("button", name="Создать новое дерево", exact=True).click()
+            page.get_by_role("button", name="Продолжить", exact=True).click()
+            if existing == "interrupted":
+                assert starts[0]["branch"] == "koi/research-2"
+                expect(page.get_by_text("Хочу исследовать обработку касаний.", exact=True)).to_be_visible()
+                assert not errors
+                browser.close()
+                return
             expect(page.get_by_role("textbox", name="Ваш ответ", exact=True)).to_be_visible()
             expect(page.get_by_text("Опиши проект своими словами.", exact=True)).to_be_visible()
             question = page.locator(".onboarding-interview__messages .agent-chat-q")

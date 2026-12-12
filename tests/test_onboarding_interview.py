@@ -128,6 +128,8 @@ def test_finish_persists_new_notation_brief_and_method_kanban(repo, tmp_path, mo
         assert done['complete']
         approval = client.post('/desktop/onboarding/interview/reply', json={'repo_path': str(repo), 'answer': 'ОК, дерево согласовано'})
         assert approval.status_code == 200, approval.text
+        assert approval.json()['tree_name_pending']
+        answer(client, repo, 'Пропустить')
         answer(client, repo, 'Общая')
         answer(client, repo, 'да')
         finished = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo), 'program_title': 'Общая'})
@@ -236,6 +238,7 @@ def test_browser_local_creation_uses_same_interview_and_no_repo(repo, monkeypatc
         assert 'Репозиторий не выбран' in prompts[0]
         approval = client.post('/desktop/onboarding/interview/reply', json={'session_id': session, 'answer': 'ОК, дерево согласовано'})
         assert approval.status_code == 200, approval.text
+        client.post('/desktop/onboarding/interview/reply', json={'session_id': session, 'answer': 'Пропустить'})
         client.post('/desktop/onboarding/interview/reply', json={'session_id': session, 'answer': 'Общая'})
         client.post('/desktop/onboarding/interview/reply', json={'session_id': session, 'answer': 'да'})
         finished = client.post('/desktop/onboarding/interview/finish', json={'session_id': session, 'program_title': 'Общая'})
@@ -458,6 +461,8 @@ def test_onboarding_requires_discovery_and_manual_edits_do_not_call_agent(repo, 
         assert len(prompts) == 1
         approval = client.post('/desktop/onboarding/interview/reply', json={'repo_path': str(repo), 'answer': 'ОК, дерево согласовано'})
         assert approval.status_code == 200, approval.text
+        assert approval.json()['tree_name_pending']
+        answer(client, repo, 'Пропустить')
         answer(client, repo, 'Общая')
         answer(client, repo, 'да')
         finished = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo), 'program_title': 'Общая'})
@@ -476,6 +481,8 @@ def test_two_agent_methods_persist_with_separate_kanbans(repo, tmp_path, monkeyp
         assert state['complete']
         approval = client.post('/desktop/onboarding/interview/reply', json={'repo_path': str(repo), 'answer': 'ОК, дерево согласовано'})
         assert approval.status_code == 200, approval.text
+        assert approval.json()['tree_name_pending']
+        answer(client, repo, 'Пропустить')
         answer(client, repo, 'Общая')
         answer(client, repo, 'да')
         finished = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo), 'program_title': 'Общая'})
@@ -496,6 +503,7 @@ def test_program_required_after_tree_approval(repo, tmp_path, monkeypatch):
         blocked = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo)})
         assert blocked.status_code == 400
         assert 'подтверди' in blocked.json()['detail']
+        answer(client, repo, 'Пропустить')
         selected = answer(client, repo, 'ML')
         assert selected['program_confirmation_pending'] and not selected['program_confirmed']
         assert answer(client, repo, 'да')['program_confirmed']
@@ -559,7 +567,14 @@ def test_program_discussion_requires_separate_confirmation(repo, tmp_path, monke
     with TestClient(app) as client:
         start(client, repo, tmp_path / 'research')
         answer(client, repo, 'Проекционная реальность')
-        proposed = answer(client, repo, 'ОК')
+        approved = answer(client, repo, 'ОК')
+        assert approved['tree_name_pending']
+        assert approved['messages'][-2] == dict(role='user', text='ОК', question_text='Согласование дерева')
+        assert start(client, repo, tmp_path / 'research') == approved
+        proposed = answer(client, repo, 'Моя модель')
+        assert proposed['messages'][:-2] == approved['messages']
+        assert proposed['messages'][-2] == dict(role='user', text='Моя модель')
+        assert start(client, repo, tmp_path / 'research') == proposed
         assert proposed['program_candidate']['title'] == 'PAR'
         assert 'Что думаешь?' in proposed['messages'][-1]['text']
         assert not proposed['program_confirmation_pending']
@@ -573,6 +588,9 @@ def test_program_discussion_requires_separate_confirmation(repo, tmp_path, monke
             assert answer(client, repo, 'да')['program_confirmed']
             saved = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo)})
             assert saved.status_code == 200, saved.text
+            assert "Моя модель" not in Path(saved.json()["project_md"]).read_text()
+            assert "Моя модель" not in Path(saved.json()["project_md"]).with_name("onboard-brief.md").read_text()
+            assert client.get("/projects/grouped").json()["tree_names"][saved.json()["project_id"]] == "Моя модель"
             assert f'title: {title}' in Path(saved.json()['project_md']).read_text()
 
 
@@ -583,6 +601,7 @@ def test_program_rejection_and_reload_preserve_discussion(repo, tmp_path, monkey
         start(client, repo, workspace)
         answer(client, repo, 'Описание')
         answer(client, repo, 'ОК')
+        answer(client, repo, 'Пропустить')
         answer(client, repo, 'ML')
         rejected = answer(client, repo, 'нет')
         assert not rejected['program_confirmation_pending'] and not rejected['program_confirmed']
@@ -667,3 +686,35 @@ def test_attachment_contents_and_codex_settings_reach_agent(repo, tmp_path, monk
         answer(client, repo, "Прочитай файл", cli_agent="codex", codex_profile="research",
                codex_effort="high", attachments=[{"name": "notes.txt", "data": "ZXhhbXBsZQ=="}])
     assert paths and not paths[0].exists()
+
+
+def test_restart_replaces_only_current_draft(repo, tmp_path, monkeypatch):
+    prompts = fake_agent(monkeypatch, [reply(question=question())])
+    workspace = tmp_path / 'research'
+    with TestClient(app) as client:
+        initial = start(client, repo, workspace)
+        draft = answer(client, repo, 'Хочу обучить агента рассуждать по ситуации.')
+        assert start(client, repo, workspace) == draft
+        assert start(client, repo, workspace, restart=True) == initial
+        assert start(client, repo, workspace) == initial
+        assert len(prompts) == 1
+        assert not git(repo, 'status', '--porcelain')
+        assert not (workspace / 'tree').exists()
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_codex_unsupported_model_in_interview(tmp_path, monkeypatch, stream):
+    from koi.adapters import agent_backends
+
+    diagnostic = "internal details: The 'example-model' model is not supported when using Codex with a ChatGPT account."
+    monkeypatch.setattr(agent_backends, '_codex_bin', lambda: 'codex')
+
+    def fail(*args, stderr, **kwargs):
+        stderr.write(diagnostic.encode())
+        return 1
+
+    monkeypatch.setattr(agent_backends, 'run_json', fail)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: subprocess.CompletedProcess([], 1, '', diagnostic))
+    with pytest.raises(interview.InterviewError, match='example-model.*ChatGPT') as error:
+        interview._ask_agent('test', tmp_path, cli_agent='codex', observe_timeout=stream)
+    assert 'internal details' not in str(error.value)

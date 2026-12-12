@@ -178,3 +178,14 @@
 }
 
 .onboarding-interview__chat .agent-chat-mic { border: 0; background: transparent; }
+
+.onboarding-interview__resume .desktop-onboarding__header { padding: 20px 24px 16px; }
+.onboarding-interview__resume .onboarding-interview__node-form { padding: 16px 24px 24px; }
+.onboarding-interview__resume button, .onboarding-interview [data-restart] { min-height: 44px; }
+.onboarding-interview__resume .btn-primary {
+  background: var(--shell-accent);
+  color: var(--shell-accent-text);
+  border: 0;
+  box-shadow: none;
+}
+.onboarding-interview__resume .btn-primary:hover { background: var(--shell-accent-hover); }

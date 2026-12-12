@@ -202,6 +202,10 @@ async function openOnboarding({ newTree = false } = {}) {
 
   async function act(action) {
     state.error = '';
+    if (action === 'continue-tree' && state.repo.trees.some(tree => tree.branch === state.selectedBranch && tree.resume_interview)) {
+      await interview(state.selectedBranch);
+      return;
+    }
     if (action === 'new-tree') { await interview(state.repo.next_branch); return; }
     if (action === 'keep-current') {
       if (newTree) close();

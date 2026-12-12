@@ -294,6 +294,9 @@ def repair_installed_research_links() -> None:
 
 
 def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
+    # The single code-side shortcut belongs to the primary tree.
+    if branch.startswith("koi/research-") and branch.removeprefix("koi/research-").isdigit():
+        return
     link = code_root / "koi-research"
     if link.is_symlink():
         if link.resolve() != worktree.resolve():

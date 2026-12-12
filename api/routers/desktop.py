@@ -23,6 +23,7 @@ from koi.adapters.onboarding_interview import (
     InterviewError,
     attach_program,
     finish_interview,
+    interrupted_tree,
     reply_interview,
     resolve_program,
     start_interview,
@@ -71,6 +72,7 @@ class DesktopInterviewReplyBody(BaseModel):
 
 
 class TreeInterviewStartBody(BaseModel):
+    restart: bool = False
     repo_path: str | None = None
     workspace_root: str | None = None
     program_id: str | None = None
@@ -141,7 +143,11 @@ def post_existing_tree(body: DesktopFolderBody) -> dict:
 @router.post("/desktop/onboarding/git-project")
 def post_git_project(body: DesktopFolderBody) -> dict:
     try:
-        return inspect_git_project(body.path, workspace_raw=body.workspace_root)
+        project = inspect_git_project(body.path, workspace_raw=body.workspace_root)
+        for tree in project["trees"]:
+            if interrupted_tree(Path(project["repo_path"]), tree):
+                tree["resume_interview"] = True
+        return project
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -173,6 +179,7 @@ def post_start_interview(body: TreeInterviewStartBody) -> dict:
             title=body.title,
             session_id=body.session_id,
             onboarding=body.onboarding,
+            restart=body.restart,
         )
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc

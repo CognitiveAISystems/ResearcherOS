@@ -218,7 +218,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   shell.innerHTML = `
     <header class="desktop-onboarding__header">
       <div class="onboarding-interview__top"><button class="onboarding-interview__back" type="button">← Назад</button><p id="tree-interview-title" class="desktop-onboarding__eyebrow">ResearcherOS</p><span class="onboarding-interview__repo">Репозиторий <strong></strong></span><button class="onboarding-interview__close" type="button" aria-label="Закрыть настройку" title="Закрыть настройку">×</button></div>
-      <div class="onboarding-interview__toolbar"><ol class="desktop-onboarding__steps" aria-label="Этапы интервью"></ol></div>
+      <div class="onboarding-interview__toolbar"><ol class="desktop-onboarding__steps" aria-label="Этапы интервью"></ol><button class="onboarding-interview__back" data-restart type="button">Начать заново</button></div>
       <p class="onboarding-interview__step-hint" role="status"></p>
     </header>
     <div class="onboarding-interview__body">
@@ -321,6 +321,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
   };
   inputWrap.ondragover = event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); };
   inputWrap.ondrop = event => { event.preventDefault(); addFiles(event.dataTransfer.files); };
+  const restart = shell.querySelector('[data-restart]');
   const back = shell.querySelector('.onboarding-interview__back');
   const world = shell.querySelector('.onboarding-interview__world');
   const steps = shell.querySelector('.desktop-onboarding__steps');
@@ -472,6 +473,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     agentSelect.disabled = value || !agentSelect.value;
     finish.disabled = value || !state?.program_confirmed || Boolean(state?.tutorial_required && !state?.tutorial_seen);
     back.disabled = value;
+    restart.disabled = value || !state;
     shell.querySelector('.onboarding-interview__close').disabled = value;
     settings.disabled = value || !agentSelect.value;
     inspect.disabled = !state?.nodes.length || !state?.messages.some(entry => entry.brief);
@@ -519,13 +521,14 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     finish.hidden = !state.program_confirmed;
     finish.textContent = 'Перейти к исследованию';
     shell.querySelector('.onboarding-interview__input-wrap').hidden = false;
-    textarea.placeholder = programStep ? (state.program_confirmation_pending ? 'Да, нет или правка' : 'Что думаешь о названии?') : state.phase === 'description' ? 'Хочу исследовать…' : state.complete ? 'ОК, дерево согласовано — или что поправить' : 'Ответ одним предложением…';
+    textarea.placeholder = state.tree_name_pending ? 'Имя дерева или «Пропустить»' : programStep ? (state.program_confirmation_pending ? 'Да, нет или правка' : 'Что думаешь о названии?') : state.phase === 'description' ? 'Хочу исследовать…' : state.complete ? 'ОК, дерево согласовано — или что поправить' : 'Ответ одним предложением…';
     textarea.maxLength = 12000;
     settings.disabled = !agentSelect.value;
     if (!agentSelect.options.length) agentSelect.add(new Option('По умолчанию CLI', ''));
     agentSelect.disabled = !agentSelect.value;
 
-    if (programStep) progress.textContent = 'Дерево согласовано · Направление исследований';
+    if (state.tree_name_pending) progress.textContent = 'Дерево согласовано · Имя дерева';
+    else if (programStep) progress.textContent = 'Дерево согласовано · Направление исследований';
     const last = messages.lastElementChild;
     if (last) messages.scrollTop = Math.max(0, last.offsetTop - messages.offsetTop);
   }
@@ -572,6 +575,7 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
     error.textContent = ''; setBusy(true, 'Сохраняем исследование…');
     try {
       const created = await post('/api/desktop/onboarding/interview/finish', { path: repoPath, branch, session_id: state.session_id });
+      if (created.name_warning) window.alert(created.name_warning);
       if (localSessionKey) sessionStorage.removeItem(localSessionKey);
       if (onCreated) {
         try { await onCreated(created.project_id); }
@@ -580,13 +584,53 @@ export async function runOnboardingInterview({ overlay, repoPath = null, workspa
       window.location.replace(`/?project=${encodeURIComponent(created.project_id)}`);
     } catch (problem) { error.textContent = problem.message; setBusy(false); }
   }
-  setBusy(true);
-  try {
-    state = await post('/api/desktop/onboarding/interview/start', { repo_path: repoPath, workspace_root: workspaceRoot, branch, project_tag: localProject?.tag, title: localProject?.title, program_id: program?.id, program_title: program?.title, session_id: localSessionKey ? sessionStorage.getItem(localSessionKey) : null, onboarding });
-    if (localSessionKey) sessionStorage.setItem(localSessionKey, state.session_id);
-    render();
-    if (localProject?.description && state.phase === 'description') textarea.value = localProject.description;
-  } catch (problem) { error.textContent = problem.message; }
-  finally { setBusy(false); }
-  textarea.focus(); sizeInput();
+  function offerRestart(confirming) {
+    const dialog = el('dialog', 'onboarding-interview__brief-dialog onboarding-interview__resume');
+    const header = el('header', 'desktop-onboarding__header');
+    const title = el('h2', '', confirming ? 'Начать заново?' : 'Продолжить настройку?');
+    dialog.setAttribute('aria-label', title.textContent);
+    header.append(title);
+    const body = el('div', 'onboarding-interview__node-form');
+    const note = el('div', '', confirming
+      ? 'Переписка, бриф и черновик дерева будут удалены. Файлы репозитория останутся без изменений.'
+      : 'Мы сохранили переписку и черновик дерева. Можно продолжить с того же шага.');
+    const keep = el('button', 'btn btn-primary', confirming ? 'Отмена' : 'Продолжить');
+    const reset = el('button', confirming ? 'btn btn-danger' : 'btn', 'Начать заново');
+    keep.type = reset.type = 'button';
+    keep.onclick = () => dialog.close();
+    reset.onclick = () => {
+      dialog.close();
+      if (confirming) void start(true);
+      else offerRestart(true);
+    };
+    body.append(note, keep, reset);
+    dialog.append(header, body);
+    shell.append(dialog);
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+  }
+  restart.onclick = () => offerRestart(true);
+
+  async function start(reset) {
+    setBusy(true);
+    try {
+      state = await post('/api/desktop/onboarding/interview/start', { restart: reset, repo_path: repoPath, workspace_root: workspaceRoot, branch, project_tag: localProject?.tag, title: localProject?.title, program_id: program?.id, program_title: program?.title, session_id: localSessionKey ? sessionStorage.getItem(localSessionKey) : null, onboarding });
+      if (localSessionKey) sessionStorage.setItem(localSessionKey, state.session_id);
+      if (reset) {
+        activePanel = 'chat';
+        textarea.value = '';
+        files.length = 0; showFiles();
+        error.textContent = '';
+        shell.querySelector('.agent-chat-form-status').hidden = true;
+      } else if (localProject?.description && state.phase === 'description') {
+        textarea.value = localProject.description;
+      }
+      render();
+      if (!reset && (state.nodes.length || state.messages.length > 1)) offerRestart(false);
+    } catch (problem) { error.textContent = problem.message; }
+    finally { setBusy(false); }
+    if (!shell.querySelector('dialog[open]')) textarea.focus();
+    sizeInput();
+  }
+  await start(false);
 }

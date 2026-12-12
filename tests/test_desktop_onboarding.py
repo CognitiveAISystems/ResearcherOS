@@ -353,7 +353,8 @@ def test_tree_locations_remember_previous_selections(tmp_path: Path, monkeypatch
     assert [tree['workspace_root'] for tree in found] == [str(second)]
 
 
-def test_second_tree_interview_preserves_existing_tree_and_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_second_tree_interview_preserves_existing_tree_and_code(interrupted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from koi.adapters import onboarding_interview
     response = {
         "nodes": [
@@ -384,12 +385,25 @@ def test_second_tree_interview_preserves_existing_tree_and_code(tmp_path: Path, 
     assert not (workspace / 'tree' / 'example-2').exists()
     # Going back and reopening resumes this tree's own draft.
     assert client.post('/desktop/onboarding/interview/start', json=payload).json() == started.json()
-    for answer in ('Агент теряет цель, хочу проверить, поможет ли резюме.',):
+    monkeypatch.setattr(onboarding_interview, "_ask_program_reply", lambda *a, **kw: dict(intent="select", title="ML"))
+    for answer in ('Агент теряет цель, хочу проверить, поможет ли резюме.', 'ОК', 'Второе', 'ML', 'да'):
         reply = client.post('/desktop/onboarding/interview/reply', json={
             'repo_path': str(repo), 'branch': branch, 'answer': answer,
         })
         assert reply.status_code == 200, reply.text
     assert reply.json()['complete'] is True
+    if interrupted:
+        connect_git_project(str(repo), str(workspace), require_existing=False, branch=branch)
+        inspected = client.post('/desktop/onboarding/git-project', json={'path': str(repo)}).json()
+        assert inspected['trees'][1]['resume_interview']
+        seed = workspace / 'tree' / 'example-2' / 'koi-structure' / 'project.md'
+        original = seed.read_text()
+        seed.write_text(original + '\nПравка пользователя\n')
+        blocked = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo), 'branch': branch})
+        assert blocked.status_code == 400
+        assert 'Правка пользователя' in seed.read_text()
+        seed.write_text(original)
+        assert client.post('/desktop/onboarding/interview/start', json=payload).json() == reply.json()
     result = client.post('/desktop/onboarding/interview/finish', json={'path': str(repo), 'branch': branch})
     assert result.status_code == 200, result.text
     assert result.json()['project_id'] == 'example-2'
@@ -398,6 +412,8 @@ def test_second_tree_interview_preserves_existing_tree_and_code(tmp_path: Path, 
     assert 'id: example-2' in content and 'git_sync_branch: koi/research-2' in content
     assert 'Агент теряет цель' in content
     assert not (second_tree / 'keep.txt').exists()
+    assert (repo / 'koi-research').resolve() == first_tree.parent.resolve()
+    assert 'koi/research-2' not in (repo / 'AGENTS.md').read_text()
     assert (first_tree / 'keep.txt').read_text() == 'old research notes'
     assert (first_tree / 'project.md').read_bytes() == old_project
     assert subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'koi-project']) == old_commit
