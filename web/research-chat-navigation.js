@@ -124,9 +124,14 @@ export class ResearchChatNavigation {
     this.render(this.controller);
   }
 
+  get selectedChatTree() {
+    if (['global', 'all'].includes(this.groupId)) return null;
+    return this.quick || this.followActive ? this.tree : null;
+  }
+
   create() {
     if (this.controller.contextScope) return this.controller.newChat(this.controller.contextScope);
-    if (this.followActive && this.tree?.projectIds.length) return this.controller.newChat({project_id: this.tree.projectIds[0]});
+    if (this.selectedChatTree?.projectIds.length) return this.controller.newChat({project_id: this.tree.projectIds[0]});
     const scope = {project_id: null};
     if (!['global', 'all'].includes(this.groupId)) {
       scope.program_id = this.groupId;
@@ -140,7 +145,7 @@ export class ResearchChatNavigation {
     rows = rows.filter(row => this.controller.acceptsScope(row));
     if (this.controller.contextScope) return rows;
     const group = this.groups().find(g => g.id === this.groupId);
-    if (this.followActive && this.tree) return rows.filter(row => this.tree.projectIds.includes(row.project_id) && (!row.kind || row.kind === 'report'));
+    if (this.selectedChatTree) return rows.filter(row => this.tree.projectIds.includes(row.project_id) && (!row.kind || row.kind === 'report' || row.kind === 'git_sync'));
     if (this.groupId === 'all') return rows;
     return rows.filter(row => this.rowInGroup(row, group));
   }
@@ -192,7 +197,7 @@ export class ResearchChatNavigation {
     if (this.quick && !this.tree && !['global', 'all'].includes(this.groupId)) this.tree = group?.trees[0] || null;
     if (this.quick && this.tree && !scope) this.quickTreeId = this.tree.id;
     if (this.quick) {
-      create.title = scope?.kind === 'paper' ? 'Новый чат статьи' : scope?.card_id ? 'Новый чат карточки' : scope?.board_id ? 'Новый чат метода' : scope ? 'Новый чат проекта' : !['global', 'all'].includes(this.groupId) ? 'Новый чат программы' : 'Новый общий чат';
+      create.title = scope?.kind === 'paper' ? 'Новый чат статьи' : scope?.card_id ? 'Новый чат карточки' : scope?.board_id ? 'Новый чат метода' : scope ? 'Новый чат проекта' : this.selectedChatTree ? 'Новый чат дерева' : 'Новый общий чат';
       this.addButton.setAttribute('aria-label', create.title);
       create.title = 'Новый общий чат';
       create.setAttribute('aria-label', create.title);

@@ -3779,6 +3779,14 @@ async function focusLabProject(projectId, { animate = false, reload = false, fit
   }
   setActiveProjectInList(projectId);
   updatePaperReviewLink();
+  if (researchChatNavigation?.quick && !mainConversations?.contextScope) {
+    const nav = researchChatNavigation;
+    nav.followActive = true;
+    nav.keepAllPrograms = false;
+    nav.quickTreeId = projectId;
+    nav.groupId = nav.groups().find(group => group.trees.some(tree => tree.id === projectId))?.id;
+    renderUnifiedNavigation();
+  }
   updateAgentChatScope();
   void refreshAgentChat();
   const mode = getViewMode();
