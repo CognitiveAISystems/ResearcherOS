@@ -1949,13 +1949,13 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
 }
 /* Stack the reader above an active conversation when both cannot fit side by side. */
 @media (max-width: 700px) {
-  [data-app-variant="quick"] .unified-navigation.is-chat-open:has(> #literature-workspace:not([hidden])) {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> #literature-workspace:not([hidden])) {
     --workspace-tool-start: 0px;
   }
-  [data-app-variant="quick"] .unified-navigation.is-chat-open > #literature-workspace {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)) > #literature-workspace {
     height: calc(55% - var(--workspace-path-space, 0px));
   }
-  [data-app-variant="quick"] .unified-navigation.is-chat-open:has(> #literature-workspace:not([hidden])) #agent-chat-panel {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> #literature-workspace:not([hidden])) #agent-chat-panel {
     position: absolute;
     inset: 55% 0 0;
     width: 100%;
@@ -1963,7 +1963,7 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
     border-top: 1px solid var(--shell-border);
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 700px) {
   .unified-workspace.has-work-context .workspace.is-chat-list-hidden:not(.is-chat-open) #agent-chat-panel {
     inset: var(--workspace-header-bottom) auto 0 0;
     width: var(--shell-rail-width);

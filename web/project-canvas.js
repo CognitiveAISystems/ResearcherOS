@@ -21,6 +21,7 @@ export function openProjectCanvas(projectId, title) {
   const workspace = document.querySelector("#workspace.unified-navigation");
   const dialog = document.createElement("dialog");
   dialog.className = "project-canvas";
+  dialog.dataset.projectId = projectId;
   dialog.setAttribute("aria-labelledby", "project-canvas-title");
   dialog.innerHTML = `
     <header class="project-canvas__toolbar">
@@ -178,6 +179,7 @@ export function openProjectCanvas(projectId, title) {
     clearTimeout(saveTimer);
     listeners.abort();
     dialog.remove();
+    window.dispatchEvent(new Event("project-canvas-context"));
   });
   if (!workspace) {
     const back = document.createElement("button");
@@ -191,4 +193,5 @@ export function openProjectCanvas(projectId, title) {
   (workspace || document.body).append(dialog);
   if (workspace) dialog.show();
   else dialog.showModal();
+  window.dispatchEvent(new Event("project-canvas-context"));
 }

@@ -4203,6 +4203,17 @@ function renderReportInterview() {
     }
     log.append(article);
   }
+  const notice = mainConversations?.notification;
+  if (notice) {
+    const source = notificationSource(mainConversations.row);
+    const line = document.createElement("p");
+    line.textContent = source.title + " ";
+    if (source.href) {
+      const link = document.createElement("a");
+      link.href = source.href; link.textContent = source.action; line.append(link);
+    }
+    log.prepend(line);
+  }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
@@ -9268,27 +9279,29 @@ async function openKnowledgeChat({list = false, projectId = knowledgeState.proje
 }
 
 function agentChatContext() {
-  const paperScope = mainConversations?.contextScope || mainConversations?.row;
+  const paperScope = mainConversations?.row || mainConversations?.contextScope;
   if (paperScope?.kind === "paper") {
     return {method_id: null, node_id: null, label: mainConversations.contextTitle || "Чат статьи"};
   }
-  if (knowledgeChatContext && agentChatProjectId() === knowledgeChatContext.projectId) {
-    const {path, question} = knowledgeChatContext;
-    return {method_id: null, node_id: null, label: question || path || "База знаний проекта"};
+  if (paperScope?.kind === "knowledge") {
+    return {method_id: null, node_id: null, label: paperScope.document_path || paperScope.knowledge_paths?.[0] || "База знаний проекта"};
+  }
+  if (["literature_chat", "literature"].includes(paperScope?.kind)) {
+    return {method_id: null, node_id: null, label: paperScope.review_id || paperScope.literature_run_id || "Литература"};
   }
   const conversation = mainConversations?.row;
   const projectId = conversation?.project_id || mainConversations?.contextScope?.project_id;
-  const boardId = conversation?.board_id || mainConversations?.contextScope?.board_id;
+  const boardId = paperScope?.board_id;
   const scopedProject = state.project?.id === projectId ? state.project : null;
   const board = scopedProject?.boards?.[boardId];
   if (board) {
-    const cardId = conversation?.card_id || mainConversations?.contextScope?.card_id;
+    const cardId = paperScope?.card_id;
     const card = cardId && board.cards.find(card => card.id === cardId);
     const node = scopedProject.nodes.find(node => node.id === board.owner_node_id);
     return {method_id: board.owner_node_id, node_id: board.owner_node_id,
       label: [cardId ? "Чаты карточки" : "Чаты метода", card?.title || node?.title].filter(Boolean).join(" · ")};
   }
-  if (!agentChatProjectId() || agentChatProjectId() !== primaryMemberProjectId()) {
+  if (paperScope || !agentChatProjectId() || agentChatProjectId() !== primaryMemberProjectId()) {
     return { method_id: null, node_id: null, label: null };
   }
   const project = state.project;
@@ -9712,8 +9725,6 @@ function updateAgentChatScope() {
 let foldedChat = null;
 
 function workspaceChatVisible(workspace) {
-  if (isPaperModalOpen() && !activePaperEntry()) return false;
-  if (!document.getElementById("knowledge-modal").classList.contains("hidden") && !knowledgeChatContext) return false;
   return workspace.classList.contains("is-chat-open") || !workspace.classList.contains("is-chat-list-hidden");
 }
 
@@ -9734,7 +9745,7 @@ function syncChatChevron() {
     else header.prepend(button);
     if (focused) button.focus({preventScroll: true});
   }
-  button.disabled = isPaperModalOpen() && !activePaperEntry();
+  button.disabled = false;
   button.title = visible ? "Свернуть чат" : "Развернуть чат";
   button.setAttribute("aria-label", button.title);
   button.setAttribute("aria-expanded", String(visible));
@@ -9744,21 +9755,9 @@ function syncWorkspaceSidebarToggle() {
   syncChatChevron();
   const trigger = document.getElementById("btn-agent-chat");
   const workspace = document.getElementById("workspace");
-  const knowledge = usesChatNavigation() && !document.getElementById("knowledge-modal").classList.contains("hidden");
-  const reading = workspace.classList.contains("is-chat-open");
-  const paper = usesChatNavigation() && isPaperModalOpen();
-  if (paper && trigger) {
-    const visible = reading || !workspace.classList.contains("is-chat-list-hidden");
-    const label = visible ? "Скрыть чаты статьи" : "Показать чаты статьи";
-    trigger.disabled = !activePaperEntry();
-    trigger.setAttribute("aria-expanded", String(visible && !trigger.disabled));
-    trigger.setAttribute("aria-label", label);
-    trigger.title = label;
-    return;
-  }
+  const open = usesChatNavigation() ? workspaceChatVisible(workspace) : workspace.classList.contains("is-chat-open");
+  const label = open ? "Скрыть чат" : "Открыть чат";
   if (trigger) trigger.disabled = false;
-  const open = knowledge ? Boolean(knowledgeChatContext && !reading && !workspace.classList.contains("is-chat-list-hidden")) : reading;
-  const label = knowledge ? (open ? "Скрыть диалоги базы знаний" : "Показать диалоги базы знаний") : (open ? "Скрыть чат" : "Открыть чат");
   trigger?.setAttribute("aria-expanded", String(open));
   trigger?.setAttribute("aria-label", label);
   if (trigger) trigger.title = label;
@@ -10101,7 +10100,7 @@ async function submitAgentQuestion(e) {
     return;
   }
 
-  if (!mainConversations.contextScope?.card_id && /^\/(?:grill-me|grill_me|prose|compress|run|make_report)(?:\s|$)/i.test(text)) {
+  if (!(mainConversations.row || mainConversations.contextScope)?.card_id && /^\/(?:grill-me|grill_me|prose|compress|run|make_report)(?:\s|$)/i.test(text)) {
     setAgentChatFormStatus("Откройте карточку, чтобы выполнить эту команду.", "error");
     return;
   }
@@ -10110,7 +10109,11 @@ async function submitAgentQuestion(e) {
     return;
   }
   const { method_id, node_id } = agentChatContext();
-  const knowledge = knowledgeChatContext?.projectId === projectId ? knowledgeChatContext : null;
+  const selectedScope = mainConversations.row || mainConversations.contextScope;
+  const knowledge = selectedScope?.kind === "knowledge" ? {
+    path: selectedScope.document_path || selectedScope.knowledge_paths?.[0],
+    question: selectedScope === mainConversations.contextScope ? knowledgeChatContext?.question : null,
+  } : null;
   mainConversations.sending = true;
   mainConversations.syncSendButton();
   setAgentChatFormStatus("Отправляем вопрос…");
@@ -10119,7 +10122,7 @@ async function submitAgentQuestion(e) {
     const command = reportChatCommand(text);
     const epoch = mainConversations.epoch;
     const attachments = await Promise.all(files.map(readChatAttachment));
-    const scope = mainConversations.contextScope || mainConversations.row;
+    const scope = mainConversations.row || mainConversations.contextScope;
     const boardId = scope?.board_id;
     const researchScope = isResearchStart(text)
       ? await confirmChatResearchScope(projectId, boardId) : null;
@@ -10140,7 +10143,7 @@ async function submitAgentQuestion(e) {
       ].filter(Boolean).join("\n") : command.question,
       research_scope: researchScope || undefined,
       purpose: conversation.card_id ? command.purpose : command.purpose === "question" ? "question" : "agent",
-      report_markdown: conversation.card_id && conversation.card_id === state.reportCardId ? document.getElementById("card-report-editor").value : undefined,
+      report_markdown: conversation.card_id && conversation.card_id === state.reportCardId && conversation.project_id === reportWriteProjectId() && conversation.board_id === state.reportBoardId ? document.getElementById("card-report-editor").value : undefined,
       method_id: method_id || undefined,
       node_id: node_id || undefined,
       cli_agent: chatCliAgent(),
@@ -10938,7 +10941,6 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   }
   async function changeTree(target) {
     const tool = activeTool();
-    const wasKnowledgeChat = tool === knowledgeButton && Boolean(knowledgeChatContext);
     if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
     if (state.reportDirty && !await saveCardReport()) return;
     if (paperState.texDirty && !await savePaperTex()) return;
@@ -10948,7 +10950,6 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     if (tool === paperButton) stopPaperPollingAll();
     if (!document.getElementById("card-report-modal").classList.contains("hidden")) closeCardReport();
     if (!document.getElementById("kanban-modal").classList.contains("hidden")) hideModal("kanban-modal");
-    toggleAgentChatPanel(false);
     researchChatNavigation.followActive = true;
     researchChatNavigation.keepAllPrograms = false;
     await focusLabProject(target, {animate: tool === treeLink, fitTree: true});
@@ -10960,7 +10961,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
 
     if (tool === knowledgeButton) {
       await openKnowledgeModal();
-      if (wasKnowledgeChat && activeTool() === knowledgeButton) await openKnowledgeChat({list: true});
+
     } else if (tool === related) {
       if (isCompositeView() && !state.literatureBranchId) setLiteratureBranchId(primaryMemberProjectId());
       openLiterature();
@@ -11002,11 +11003,6 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
 
   function updateSelection() {
     const active = activeTool();
-    if ((active === canvasButton || (active === related && !workspace.classList.contains("is-chat-open"))) && active.getAttribute("aria-current") !== "page" &&
-        document.documentElement.dataset.appVariant === "quick" && innerWidth <= 700) {
-      workspace.classList.add("is-chat-list-hidden");
-      toggleAgentChatPanel(false);
-    }
     treeModes.hidden = active !== treeLink;
     syncChatChevron();
     for (const button of [treeLink, related, paperButton, knowledgeButton, canvasButton]) {
@@ -11061,14 +11057,25 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     if (window.researchOSDesktop || new URLSearchParams(location.search).get("desktop") === "1") {
       url.searchParams.set("desktop", "1");
     }
-    if (literature.src !== url.href) literature.src = url.href;
+    literature.dataset.projectId = url.searchParams.get("project") || primaryMemberProjectId();
+    if (literature.src !== url.href) {
+      literature.dataset.reviewId = "";
+      literature.src = url.href;
+    }
     literature.hidden = false;
     updateSelection();
   }
   for (const section of document.querySelectorAll(".conversation-rail")) {
     section.addEventListener("click", event => {
       const control = event.target.closest("button, a");
-      if (!control || control.matches("#btn-agent-chat, [data-research-collapse]")) return;
+      if (!control || control.matches("#btn-agent-chat, #btn-rq-bell, [data-research-collapse]") || control.closest(".rq-bell-wrap")) return;
+      if ((workspace.querySelector(".project-canvas[open]") || !literature.hidden) &&
+          control.matches('.program-folder:not([data-program-id="global"]), .research-program:not([data-program-id="global"]):not([data-program-id="all"])')) {
+        event.stopPropagation();
+        workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
+        toggleAgentChatPanel(false);
+        return;
+      }
       if (!paper.classList.contains("hidden") && control.matches('.program-folder:not([data-program-id="global"]), .research-program:not([data-program-id="global"]):not([data-program-id="all"])')) {
         event.stopPropagation();
         if (activePaperEntry()) {
@@ -11103,8 +11110,10 @@ function initUnifiedNavigation() {
   const panel = document.getElementById("agent-chat-panel");
   workspace.prepend(panel);
   const layout = panel.querySelector(".conversation-layout");
+    const leavingLiterature = !literature.hidden;
   layout.prepend(layout.querySelector(".conversation-rail"), sidebar);
   const toolbar = document.querySelector(".topbar-row > .toolbar");
+    if (leavingLiterature) void syncWorkspaceChatContext();
   const chatToggle = document.getElementById("btn-agent-chat");
   chatToggle.setAttribute("aria-controls", "agent-chat-panel");
   chatToggle.classList.remove("btn-chat-toggle");
@@ -11119,6 +11128,12 @@ function initUnifiedNavigation() {
   const dock = document.querySelector(".workspace-dock");
   const treeLink = document.createElement("a");
   treeLink.className = "workspace-dock__item";
+  window.addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== literature.contentWindow ||
+        event.data?.type !== "literature-scope" || event.data.project !== literature.dataset.projectId) return;
+    literature.dataset.reviewId = event.data.review || "";
+    if (!literature.hidden) void syncWorkspaceChatContext();
+  });
   treeLink.href = "#mindmap-viewport";
   treeLink.title = "Деревья";
   treeLink.setAttribute("aria-label", "Деревья");
@@ -11128,6 +11143,7 @@ function initUnifiedNavigation() {
   dock.prepend(treeLink);
   mountResearchWorkspace(workspace, dock, treeLink);
   dock.setAttribute("aria-label", "Рабочие области");
+    void syncWorkspaceChatContext();
   toolbar.before(dock);
   document.getElementById("agent-chat-panel").classList.remove("hidden");
   syncWorkspaceSidebarToggle(true);
@@ -11232,10 +11248,7 @@ function initUnifiedNavigation() {
   syncChatChevron();
   new ResizeObserver(positionWorkspace).observe(document.getElementById("agent-chat-panel"));
   new ResizeObserver(positionWorkspace).observe(document.querySelector(".topbar"));
-  window.addEventListener("resize", () => {
-    if (document.body.classList.contains("has-work-context") && innerWidth <= 900) workspace.classList.add("is-chat-list-hidden");
-    positionWorkspace();
-  });
+  window.addEventListener("resize", positionWorkspace);
   attachMainChatResize(document.getElementById("agent-chat-panel"), KoiApi);
   const clearTreeDrag = () => {
     sidebar.classList.remove("is-tree-dragging");
@@ -11249,6 +11262,14 @@ function initUnifiedNavigation() {
     event.stopImmediatePropagation();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-researcheros-tree', title.dataset.archiveTreeId);
+      const canvas = workspace.querySelector(".project-canvas[open]");
+      if (canvas && !await canvas.leaveCanvas()) return false;
+      const literature = document.getElementById("literature-workspace");
+      if (literature && !literature.hidden) treeLink.click();
+      if (!document.getElementById("paper-modal").classList.contains("hidden")) {
+        document.querySelector("#paper-modal .modal-close")?.click();
+        if (!document.getElementById("paper-modal").classList.contains("hidden")) return false;
+      }
     title.classList.add('is-dragging'); sidebar.classList.add('is-tree-dragging');
     mainConversations.dragging = true;
   }, true);
@@ -11283,15 +11304,23 @@ async function syncWorkspaceChatContext() {
   const visible = id => !document.getElementById(id).classList.contains("hidden");
   let scope = null, title = "";
   const paper = visible("paper-modal") && activePaperEntry();
-  if (paper) {
+  const canvas = document.querySelector(".project-canvas[open]");
+  if (canvas) {
+    scope = {project_id: canvas.dataset.projectId, kind: "canvas"};
+    title = "Холст";
+  } else if (frame && !frame.hidden && frame.dataset.projectId) {
+    scope = {project_id: frame.dataset.projectId, kind: "literature_chat"};
+    if (frame.dataset.reviewId) scope.review_id = frame.dataset.reviewId;
+    title = scope.review_id ? "Обзор литературы" : "Литература";
+  } else if (paper) {
     scope = {project_id: paper.project_id, kind: "paper", paper_slug: paper.slug};
     title = [paperTabLabel(paper), paperTabContext(paper)].filter(Boolean).join(" · ");
-  } else if (visible("knowledge-modal") && knowledgeChatContext) {
-    scope = {project_id: knowledgeChatContext.projectId, kind: "knowledge"};
+  } else if (visible("knowledge-modal") && knowledgeState.projectId) {
+    scope = {project_id: knowledgeState.projectId, kind: "knowledge"};
     if (activeKnowledgeEditor && knowledgeState.docPath) scope.document_path = knowledgeState.docPath;
     title = scope.document_path?.split("/").at(-1) || "Знания проекта";
   } else if (visible("card-report-modal") && state.reportCardId) {
-    scope = {project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId};
+    scope = {project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, kind: "report"};
     title = document.getElementById("card-report-card-title").textContent;
   } else if (visible("kanban-modal")) {
     const node = state.project?.nodes.find(node => node.id === state.kanbanNodeId);
@@ -11299,26 +11328,11 @@ async function syncWorkspaceChatContext() {
     if (board) { scope = {project_id: boardWriteProjectId(board), board_id: board.id}; title = node.title; }
   }
   document.body.classList.toggle("has-paper-chat", Boolean(paper));
-  document.body.classList.toggle("has-work-context", Boolean(scope) && !knowledgeChatContext && !paper);
+  document.body.classList.toggle("has-work-context", Boolean(scope?.board_id));
   mainConversations.contextTitle = title;
-  const entering = !mainConversations.contextScope && scope;
-  const leaving = mainConversations.contextScope && !scope;
-  const workspace = document.getElementById("workspace");
-  if (entering) {
-    workspace.dataset.contextPreviousListHidden = String(workspace.classList.contains("is-chat-list-hidden"));
-    workspace.dataset.contextPreviousChatOpen = String(workspace.classList.contains("is-chat-open"));
-  }
-  if (leaving) workspace.classList.toggle("is-chat-list-hidden", workspace.dataset.contextPreviousListHidden === "true");
   if (scope) mainConversations.collapsedProjects.delete(scope.project_id);
-  const switchingPaper = paper && mainConversations.contextScope?.kind === "paper";
-  const keepFolded = switchingPaper && !workspace.classList.contains("is-chat-open") && workspace.classList.contains("is-chat-list-hidden");
   const changed = mainConversations.setContext(scope);
-  if (scope && changed) {
-    foldedChat = null;
-    workspace.classList.toggle("is-chat-list-hidden", Boolean(keepFolded || (paper && !switchingPaper && innerWidth <= 700)));
-    workspace.classList.remove("is-managing-trees");
-    toggleAgentChatPanel(false);
-  } else if (leaving) toggleAgentChatPanel(workspace.dataset.contextPreviousChatOpen === "true");
+  if (changed) foldedChat = null;
   syncWorkspaceSidebarToggle();
   if (changed) { renderUnifiedNavigation(); agentChatItems = []; renderAgentChatLog(); await refreshAgentChat(); }
   else renderUnifiedNavigation();
@@ -11342,10 +11356,13 @@ function renderUnifiedNavigation(controller = mainConversations) {
   for (const title of list.querySelectorAll(".project-list__btn")) {
     const row = title.closest(".project-list__row");
     const item = row.parentElement;
+window.addEventListener("project-canvas-context", () => void syncWorkspaceChatContext());
+
     item.classList.add("conversation-group");
     const composite = composites.find(c => c.id === title.dataset.compositeId);
     const pid = title.dataset.projectId || title.dataset.branchId || (composite?.member_ids?.length === 1 ? composite.member_ids[0] : null);
     const key = title.dataset.compositeId ? "composite:" + title.dataset.compositeId : pid;
+  const frame = document.getElementById("literature-workspace");
     if (!title.querySelector(".unified-tree-title")) {
       const text = document.createElement("span"); text.className = "unified-tree-title";
       text.textContent = title.textContent.trim().replace(/^[⎇↳]\s*/, "");
@@ -11419,7 +11436,7 @@ function initConversationLists() {
     sidebar: document.getElementById("report-interview-conversations"),
     controls: document.getElementById("report-interview-controls"),
     input: document.getElementById("report-interview-input"),
-    scope: () => ({ project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId }),
+    scope: () => ({ project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, kind: "report" }),
     changed: async () => { reportInterviewItems = []; reportInterviewSignature = ""; renderReportInterview(); await refreshReportInterview(); }, projectName });
   restoreVariantDrafts({ main: mainConversations, card: cardConversations });
   void refreshAgentChat();
@@ -11437,7 +11454,7 @@ function initAgentChat() {
     });
   }
   document.getElementById("agent-chat-log").addEventListener("click", event => void chooseAgentChatContext(event));
-  attachSkillMenu(document.getElementById("agent-chat-input"), { getProjectId: agentChatProjectId, getCardId: () => mainConversations.contextScope?.card_id, getMethodId: () => mainConversations.contextScope?.board_id });
+  attachSkillMenu(document.getElementById("agent-chat-input"), { getProjectId: agentChatProjectId, getCardId: () => (mainConversations.row || mainConversations.contextScope)?.card_id, getMethodId: () => (mainConversations.row || mainConversations.contextScope)?.board_id });
   const chatFiles = document.getElementById("agent-chat-files");
   document.getElementById("btn-agent-chat-attach").addEventListener("click", () => {
     if (mainConversations.row?.kind === "git_sync") {
@@ -11495,25 +11512,8 @@ function initAgentChat() {
     (selected?.offsetParent ? selected : document.querySelector('.research-program[aria-pressed="true"]') || document.getElementById('btn-agent-chat'))?.focus();
   });
   document.getElementById("btn-agent-chat")?.addEventListener("click", () => {
-    const workspace = document.getElementById("workspace");
-    const open = workspace.classList.contains("is-chat-open");
-    if (usesChatNavigation() && isPaperModalOpen()) {
-      if (!activePaperEntry()) return;
-      toggleWorkspaceSidebar();
-      return;
-    }
-    if (usesChatNavigation() && !document.getElementById("knowledge-modal").classList.contains("hidden")) {
-      const showingList = knowledgeChatContext && !open && !workspace.classList.contains("is-chat-list-hidden");
-      if (showingList) {
-        workspace.classList.add("is-chat-list-hidden");
-        syncWorkspaceSidebarToggle();
-      } else {
-        void openKnowledgeChat({list: true});
-      }
-      return;
-    }
-    if (usesChatNavigation()) workspace.classList.add("is-chat-list-hidden");
-    toggleAgentChatPanel(!open);
+    if (usesChatNavigation()) toggleWorkspaceSidebar();
+    else toggleAgentChatPanel();
   });
   document.getElementById("agent-chat-form")?.addEventListener("submit", (e) => {
     void submitAgentQuestion(e);
@@ -11692,15 +11692,10 @@ function knowledgeDocumentUrl(projectId, path) {
 
 function syncKnowledgeDocumentChats() {
   if (!usesChatNavigation() || isHubMode() || document.getElementById("knowledge-modal").classList.contains("hidden")) return;
-  const workspace = document.getElementById("workspace");
-  const wasHidden = workspace.classList.contains("is-chat-list-hidden") && !workspace.classList.contains("is-chat-open");
   knowledgeChatContext = {projectId: knowledgeState.projectId, path: knowledgeState.docPath, question: "", trigger: document.activeElement};
   document.body.classList.add("has-knowledge-chat");
   void syncWorkspaceChatContext();
-  if (wasHidden) {
-    workspace.classList.add("is-chat-list-hidden");
-    syncWorkspaceSidebarToggle();
-  }
+
 }
 
 function detachKnowledgeEditor() {
@@ -11915,6 +11910,7 @@ function paperCommentQuoteHtml(snippet) {
   return `<blockquote class="paper-comment-card__quote">${snippet}</blockquote>`;
 }
 
+  syncKnowledgeDocumentChats();
 function markPaperCopyButton(btn, copied = true) {
   if (!btn) return;
   const iconEl = btn.querySelector(".paper-comment-btn__icon");

@@ -35,3 +35,20 @@ test('late responses cannot replace the newly selected conversation', async () =
   assert.equal(await first, null);
   assert.equal(controller.row.id, 'second');
 });
+
+test('parent chat lists contain descendant chats and exclude sibling scopes', async () => {
+  const module = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync('web/chat-conversations.js')).toString('base64'));
+  const controller = Object.create(module.ChatConversations.prototype);
+  controller.main = true;
+  const review = {project_id: 'p', kind: 'literature_chat', review_id: 'one'};
+  controller.contextScope = {project_id: 'p', kind: 'literature_chat'};
+  assert.equal(controller.acceptsScope(review), true);
+  controller.contextScope = review;
+  assert.equal(controller.acceptsScope({...review, review_id: 'two'}), false);
+  assert.equal(controller.acceptsScope({...review, project_id: 'other'}), false);
+  const report = {project_id: 'p', board_id: 'b', card_id: 'c', kind: 'report'};
+  controller.contextScope = {project_id: 'p', board_id: 'b'};
+  assert.equal(controller.acceptsScope(report), true);
+  controller.contextScope = report;
+  assert.equal(controller.acceptsScope({...report, kind: undefined}), false);
+});

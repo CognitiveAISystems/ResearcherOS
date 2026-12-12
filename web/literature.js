@@ -687,6 +687,8 @@ function setWorkspaceSplit(enabled) {
   const layer = document.getElementById("rw-report-layer");
   const wasOpen = !layer.hidden;
   layer.hidden = !enabled;
+  if (parent !== window) parent.postMessage({type: "literature-scope", project: selectedProjectId(),
+    review: enabled ? literatureRunId(latestPaperAnswerRun) : ""}, location.origin);
   collection.inert = enabled;
   if (enabled) {
     hideKoiLoader("rw-search-loader");

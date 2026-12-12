@@ -323,8 +323,10 @@ export class ChatConversations {
     const context = this.main && this.contextScope;
     if (context?.paper_slug && scope?.paper_slug !== context.paper_slug) return false;
     if (context?.document_path && scope?.document_path !== context.document_path && !scope?.knowledge_paths?.includes(context.document_path)) return false;
-    if (context?.kind && scope?.kind !== context.kind) return false;
-    if (context?.project_id && !context.board_id && (scope?.board_id || scope?.card_id || scope?.kind === "git_sync")) return false;
+    const kind = ["literature", "morphology", "morphology_explain"].includes(scope?.kind) ? "literature_chat" : scope?.kind;
+    if (context?.kind && kind !== context.kind) return false;
+    if (context?.review_id && (scope?.review_id || scope?.literature_run_id) !== context.review_id) return false;
+    if (context?.project_id && !context.kind && scope?.kind && scope.kind !== "report") return false;
     return !context || ['project_id', 'board_id', 'card_id'].every(key => !context[key] || scope?.[key] === context[key]);
   }
 
@@ -573,6 +575,7 @@ export class ChatConversations {
     } else if (!offscreen) previous?.remove();
     const candidate = id ? `${cid}/${id}` : null;
     if (candidate && candidate === this.readCandidate && this.readTimer) return;
+    if (this.main && this.layout.closest(".unified-navigation") && !this.layout.closest(".is-chat-open")) return null;
     clearTimeout(this.readTimer);
     this.readCandidate = candidate;
     if (!id || !this.api.markConversationRead) return;

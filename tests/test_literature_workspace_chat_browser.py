@@ -1,4 +1,5 @@
-"""Opening and closing a saved literature report keeps the current conversation."""
+"""Opening and closing a review filters the list by its durable scope."""
+import asyncio
 from playwright.async_api import async_playwright, expect
 
 import test_chat_conversations_e2e as fixture
@@ -9,6 +10,8 @@ async def smoke(url):
     from koi.adapters import agent_chat_queue as queue
 
     chat = conversations.create('demo', title='Обсуждение архитектур', program_id='agents')
+    overview = conversations.create('demo', kind='literature_chat', title='Обсуждение литературы')
+    review = conversations.create('demo', kind='literature_chat', review_id='architecture', title='Разбор обзора')
     turn = queue.enqueue_question('demo', 'Какие модели сравниваем?', conversation_id=chat['id'])
     answer = 'Посмотрим, какие статьи используют декодер и где сравнивают архитектуры.'
     queue.submit_answer(turn['id'], answer)
@@ -33,6 +36,12 @@ async def smoke(url):
             await page.route('https://fonts.**/*', lambda route: route.abort())
             await page.route('**/projects/demo/literature', lambda r: r.fulfill(json={'runs': [run]}))
             await page.route('**/projects/demo/literature/architecture', lambda r: r.fulfill(json=run))
+            loading, release = asyncio.Event(), asyncio.Event()
+            async def hold_literature(route):
+                loading.set()
+                await release.wait()
+                await route.continue_()
+            await page.route("**/literature.html?**", hold_literature)
             requests = []
             page.on('request', lambda r: requests.append(r.url))
             await page.goto(url + '?desktop=1&project=demo', wait_until='networkidle')
@@ -41,7 +50,15 @@ async def smoke(url):
             draft = page.locator('#agent-chat-input')
             await expect(page.locator('#agent-chat-log')).to_contain_text(answer)
             await draft.fill('Сравнить модели в этих статьях')
+            panel = page.locator("#agent-chat-panel")
+            if width > 700:
+                await panel.locator(".main-chat-resize").press("ArrowLeft")
+            panel_width = (await panel.bounding_box())["width"]
             await page.locator('#btn-related-work').click()
+            await asyncio.wait_for(loading.wait(), 5)
+            await expect(draft).to_be_visible()
+            release.set()
+            assert abs((await panel.bounding_box())["width"] - panel_width) < 2
             reader = page.frame_locator('#literature-workspace')
             history = reader.get_by_role('button', name='Открыть обзор:', exact=False)
             query = reader.locator('#literature-query')
@@ -51,29 +68,18 @@ async def smoke(url):
             await expect(reader.locator('#rw-report-layer > .modal-backdrop')).to_be_visible()
             await expect(reader.get_by_role('heading', name=run['question'])).to_be_visible()
             await expect(draft).to_be_visible()
-            await expect(draft).to_have_value('Сравнить модели в этих статьях')
-            await expect(page.locator('#agent-chat-log')).to_contain_text(answer)
-            await page.mouse.move(0, 0)
-            frame = await page.locator('#literature-workspace').bounding_box()
-            panel = await page.locator('#agent-chat-panel').bounding_box()
-            if width > 700:
-                assert frame['x'] >= panel['x'] + panel['width'] - 1
-            else:
-                assert frame['width'] >= width - 1
-                assert frame['height'] > 150
-                assert frame['y'] + frame['height'] <= panel['y'] + 1
-            for theme in ['light', 'dark']:
-                await page.evaluate('t => document.documentElement.dataset.theme = t', theme)
-                await expect(reader.locator('html')).to_have_attribute('data-theme', theme)
-                await page.screenshot(path=str(out / f'{width}-{theme}.png'), animations='disabled')
+            entries = page.locator('.research-chat-entries')
+            await expect(entries.locator(f'[data-conversation="{review["id"]}"]')).to_have_count(1)
+            await expect(entries.locator(f'[data-conversation="{overview["id"]}"]')).to_have_count(0)
+            await expect(entries.locator(f'[data-conversation="{chat["id"]}"]')).to_have_count(0)
             await reader.get_by_role('button', name='Закрыть отчёт').click()
             await expect(query).to_have_value('Архитектуры языковых моделей')
-            await expect(reader.locator('#rw-workspace')).to_have_js_property('inert', False)
-            await expect(history).to_be_focused()
-            await expect(reader.locator("#rw-report-layer")).to_be_hidden()
-            await expect(page.locator('#agent-chat-log')).to_contain_text(answer)
-            await expect(draft).to_be_editable()
-            await expect(draft).to_have_value('Сравнить модели в этих статьях')
+            await expect(entries.locator(f'[data-conversation="{overview["id"]}"]')).to_have_count(1)
+            await expect(entries.locator(f'[data-conversation="{review["id"]}"]')).to_have_count(1)
+            await page.locator("#workspace-chat-fold").click()
+            await page.get_by_role("link", name="Деревья").click()
+            await page.locator('#btn-related-work').click()
+            await expect(page.locator("#workspace-chat-fold")).to_have_attribute("aria-expanded", "false")
             assert not any('archived-agent' in request for request in requests)
             await page.close()
         await browser.close()

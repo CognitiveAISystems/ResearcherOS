@@ -126,6 +126,7 @@ export class ResearchChatNavigation {
 
   create() {
     if (this.controller.contextScope) return this.controller.newChat(this.controller.contextScope);
+    if (this.followActive && this.tree?.projectIds.length) return this.controller.newChat({project_id: this.tree.projectIds[0]});
     const scope = {project_id: null};
     if (!['global', 'all'].includes(this.groupId)) {
       scope.program_id = this.groupId;
@@ -139,6 +140,7 @@ export class ResearchChatNavigation {
     rows = rows.filter(row => this.controller.acceptsScope(row));
     if (this.controller.contextScope) return rows;
     const group = this.groups().find(g => g.id === this.groupId);
+    if (this.followActive && this.tree) return rows.filter(row => this.tree.projectIds.includes(row.project_id) && (!row.kind || row.kind === 'report'));
     if (this.groupId === 'all') return rows;
     return rows.filter(row => this.rowInGroup(row, group));
   }

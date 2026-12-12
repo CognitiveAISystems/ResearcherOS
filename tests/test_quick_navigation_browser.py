@@ -89,10 +89,10 @@ async def smoke(url):
         assert await panel_toggle.is_visible()
         resize = page.locator('#agent-chat-panel .main-chat-resize')
         assert await resize.is_visible()
-        assert await resize.evaluate("el => getComputedStyle(el, '::before').display") == 'none'
+        assert await resize.evaluate("el => getComputedStyle(el, '::before').height") == '24px'
         assert await page.locator('#agent-chat-panel').evaluate("el => getComputedStyle(el).borderInlineEndColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(el).boxShadow === 'none'")
         await page.mouse.move(1000, 50)
-        assert await resize.evaluate("el => getComputedStyle(el, '::after').opacity") == '0'
+        assert await resize.evaluate("el => getComputedStyle(el, '::after').opacity") == '1'
         await resize.hover()
         assert await resize.evaluate("el => getComputedStyle(el, '::after').opacity") == '1'
         await page.mouse.move(1000, 50)

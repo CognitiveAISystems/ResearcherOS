@@ -28,7 +28,7 @@ body.unified-workspace:has(#paper-modal:not(.hidden)) {
 /* The persistent tree picker and the manuscript tabs share the first row. */
 .workspace.unified-navigation:has(> #paper-modal:not(.hidden)) {
   --workspace-path-space: 36px;
-  --paper-left: var(--shell-rail-width);
+  --paper-left: var(--workspace-chat-edge, var(--shell-rail-width));
 }
 .has-paper-chat .workspace.unified-navigation:has(> #paper-modal:not(.hidden)) {
   --paper-left: var(--workspace-chat-edge, var(--shell-rail-width));
@@ -112,29 +112,6 @@ body.unified-workspace:has(#paper-modal:not(.hidden)) {
 .paper-versions > .paper-history[open] { flex: 0 0 var(--paper-size-history, 50%); }
 .paper-versions > .paper-files-section:has(.paper-files[open]),
 .paper-versions:not(:has(.paper-files[open])) > .paper-history[open] { flex: 1 1 0; }
-@media (min-width: 701px) {
-  .has-paper-chat .workspace.compact-chat .main-chat-resize {
-    inset-inline-end: 0;
-    width: 10px;
-  }
-  .has-paper-chat .workspace.compact-chat .main-chat-resize::after {
-    inset-inline: auto 0;
-    opacity: 1;
-    background: var(--shell-border);
-  }
-  .has-paper-chat .workspace.compact-chat .main-chat-resize::before {
-    display: block;
-    inset-inline: auto 0;
-    top: calc(50% - 12px);
-    width: 3px;
-    height: 24px;
-    background: var(--shell-muted);
-    z-index: 1;
-  }
-  .has-paper-chat .workspace.compact-chat .main-chat-resize:is(:hover, :focus-visible, :active)::before {
-    background: var(--shell-accent);
-  }
-}
 .paper-resizer {
   position: relative; flex: 0 0 7px; align-self: stretch; touch-action: none;
   user-select: none; background: var(--shell-surface); z-index: 1;

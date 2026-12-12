@@ -17783,7 +17783,6 @@ button.kb-doc {
 [dir="rtl"] #report-agent-close svg { transform: scaleX(-1); }
 
 /* One persistent conversation beside the current research workspace. */
-.unified-workspace.has-work-context .workspace.is-chat-open .agent-chat-panel { flex-basis: min(var(--main-chat-width, 960px), 52vw); }
 .unified-workspace :is(#kanban-modal, #card-report-modal) { inset: var(--workspace-header-bottom, 76px) 0 0 var(--workspace-chat-edge, 344px); padding: 14px; overflow: clip; }
 .unified-workspace :is(#kanban-modal, #card-report-modal) > .modal-backdrop { backdrop-filter: none; background: var(--surface-muted-btn); }
 .unified-workspace :is(#kanban-modal, #card-report-modal) > .modal-panel { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border-radius: 18px; }
@@ -17804,14 +17803,14 @@ button.kb-doc {
  .unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-workspace { display: flex; flex-direction: column; overflow: auto; }
  .unified-workspace :is(#card-report-modal, #knowledge-document-page) .report-toc { flex: none; border: 0; padding: 0; }
 }
-@media (max-width: 900px) {
+@media (max-width: 700px) {
  .unified-workspace.has-work-context #agent-chat-panel { position: fixed; inset: 55vh 0 0; width: 100%; height: 45vh; z-index: 1001; }
  .unified-workspace.has-work-context .main-chat-resize { display: none; }
  .unified-workspace :is(#kanban-modal, #card-report-modal) { inset: var(--workspace-header-bottom, 76px) 0 45vh; padding: 8px; }
 }
 
 .unified-workspace :is(#card-report-modal, #knowledge-document-page) .modal-panel--report .report-document { padding-inline: 0; }
-@media (max-width: 900px) {
+@media (max-width: 700px) {
  .unified-workspace.has-work-context .workspace.is-chat-list-hidden .conversation-layout { grid-template-rows: minmax(0, 1fr); }
  .unified-workspace.has-work-context .workspace.is-chat-list-hidden .conversation-content { grid-row: 1; }
 }
@@ -18006,15 +18005,12 @@ button.kb-doc {
 /* The same divider resizes both the chat list and the transcript. */
 @media (min-width: 701px) {
   .workspace.compact-chat:not(.is-chat-list-hidden) .main-chat-resize,
-  .workspace.compact-chat.is-chat-open .main-chat-resize { display: block; width: 10px; inset-inline-end: -5px; }
-  .workspace.compact-chat .main-chat-resize::after { inset-inline-start: 4px; }
-  .workspace.compact-chat .main-chat-resize::before { content: ""; position: absolute; top: calc(50% - 16px); inset-inline-start: 3px; width: 4px; height: 32px; border-radius: 4px; background: var(--border); }
-  .workspace.compact-chat .main-chat-resize:focus-visible::before { background: var(--purple); }
+  .workspace.compact-chat.is-chat-open .main-chat-resize { display: block; width: 10px; inset-inline-end: 0; }
+  .workspace.compact-chat .main-chat-resize::after { inset-inline: auto 0; background: var(--shell-border); }
+  .workspace.compact-chat .main-chat-resize::before { content: ""; position: absolute; inset-inline-end: 0; top: calc(50% - 12px); width: 3px; height: 24px; border-radius: 4px; background: var(--shell-muted); z-index: 1; }
+  .workspace.compact-chat .main-chat-resize:is(:hover, :focus-visible, :active)::before { background: var(--shell-accent); }
 }
-@media (min-width: 701px) and (hover: hover) {
-  .workspace.compact-chat .main-chat-resize:hover::before { background: var(--purple); }
-}
-@media (max-width: 900px) {
+@media (max-width: 700px) {
   .unified-workspace.has-work-context .workspace.compact-chat .main-chat-resize { display: none; }
 }
 
@@ -18101,13 +18097,7 @@ button.kb-doc {
 .research-navigation-error:empty { display: none; }
 [data-app-variant="quick"], [data-app-variant="quick"] .unified-workspace, [data-app-variant="quick"] .workspace.unified-navigation { height: 100%; min-height: 0; }
 [data-app-variant="quick"] .workspace.compact-chat .conversation-rail { gap: 8px; background: var(--quick-rail); border: 0; }
-[data-app-variant="quick"] .workspace.compact-chat .main-chat-resize::before { display: none; }
 [data-app-variant="quick"] .workspace.unified-navigation.compact-chat .agent-chat-panel { border-inline-end-color: transparent; box-shadow: none; }
-[data-app-variant="quick"] .workspace.compact-chat .main-chat-resize::after { opacity: 0; }
-[data-app-variant="quick"] .workspace.compact-chat .main-chat-resize:is(:focus-visible, :active)::after { opacity: 1; }
-@media (hover: hover) {
-  [data-app-variant="quick"] .workspace.compact-chat .main-chat-resize:hover::after { opacity: 1; }
-}
 [data-app-variant="quick"] .research-programs { gap: 20px; padding: 12px 0; scrollbar-width: thin; }
 [data-app-variant="quick"] .workspace.compact-chat :is(.research-quick-compose, .research-quick-create-tree) { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 10px; margin: 0; border: 0; box-shadow: none; transform: none; }
 [data-app-variant="quick"] .workspace.compact-chat .research-quick-compose { border-radius: 13px; background: var(--quick-compose-gradient); color: var(--btn-primary-text); box-shadow: var(--glow-purple); }
