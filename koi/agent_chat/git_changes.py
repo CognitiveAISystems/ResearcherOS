@@ -87,6 +87,17 @@ def action_for(text):
                     "локальный": "merge_ours", "входящий": "merge_theirs",
                     "оставь локальный вариант": "merge_ours", "оставь входящий вариант": "merge_theirs",
                     "проверь изменения": "review", "проверить изменения": "review"})
+    aliases.update({"pull": "merge", "/pull": "merge", "получи изменения": "merge", "получить изменения": "merge",
+                    "подтяни изменения": "merge", "fetch": "review", "/fetch": "review",
+                    "commit": "commit", "push": "push", "merge": "merge",
+                    "сделай пулл": "merge", "сделай пуш": "push", "запуши": "push"})
+    text = re.sub(r"^(?:пожалуйста,?|можешь|давай)\s+", "", text)
+    text = re.sub(r",? пожалуйста$", "", text).removeprefix("git ")
+    text = re.sub(r"^сделай (?:git )?(pull|push|commit|merge|fetch)$", r"\1", text)
+    if re.fullmatch(r"(?:разреши конфликты и )?(?:синхронизируй(?: (?:текущее )?дерево)?|сделай синхронизацию)", text):
+        return "sync"
+    if re.fullmatch(r"(?:можно )?разрешить конфликты и (?:сделать синхронизацию|синхронизировать дерево)", text):
+        return "sync"
     return aliases.get(text)
 
 
@@ -107,6 +118,28 @@ def _git(cwd, *args):
     return result.stdout.strip()
 
 
+def _research_file(root, name):
+    path = Path(name)
+    return (path.is_relative_to(root) and _safe(name)
+            and path.suffix.lower() in {
+                ".md", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".csv", ".tsv",
+                ".tex", ".bib", ".sty", ".cls", ".bbl", ".pdf", ".excalidraw",
+                ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".eps", ".html",
+            }
+            and not {"node_modules", ".venv"} & set(path.parts))
+
+
+def _history_problem(cwd, root, base, tip):
+    # Check intermediate commits too, including changes reverted before the tip.
+    for commit in _git(cwd, "rev-list", f"{base}..{tip}").splitlines():
+        paths = _git(cwd, "diff-tree", "--root", "-m", "-r", "--no-renames",
+                     "--no-commit-id", "--name-only", "-z", commit)
+        for name in paths.split("\0"):
+            if name and not _research_file(root, name):
+                return f"Коммит {commit[:10]} затрагивает файл вне исследовательского состояния: {name}"
+    return ""
+
+
 def snapshot(mount):
     cwd, root = sync._koi_git_cwd(mount), sync._koi_rel(mount)
     # -z preserves spaces, Unicode, renames and newlines in filenames.
@@ -120,9 +153,9 @@ def snapshot(mount):
         path = entry[3:]
         if "R" in entry[:2] or "C" in entry[:2]:
             old = next(entries, "")
-            if _safe(old):
+            if _research_file(root, old):
                 files.append(old)
-        if _safe(path):
+        if _research_file(root, path):
             files.append(path)
             safe_status.append(entry)
     files = sorted(set(files))
@@ -131,7 +164,7 @@ def snapshot(mount):
     ref = sync._run_git(cwd, "rev-parse", "--verify", f"refs/remotes/origin/{mount.git_sync_branch}")
     remote = ref.stdout.strip() if ref.returncode == 0 else None
     ahead, behind = sync._ahead_behind(cwd, head, remote)
-    digest = hashlib.sha256(json.dumps([NOTICE_VERSION, head, remote, branch, safe_status], ensure_ascii=False).encode())
+    digest = hashlib.sha256(json.dumps([NOTICE_VERSION, head, branch, safe_status], ensure_ascii=False).encode())
     for name in files:
         path = cwd / name
         digest.update(name.encode())
@@ -147,7 +180,9 @@ def snapshot(mount):
     digest.update(staged.stdout.encode())
     merging = sync._run_git(cwd, "rev-parse", "--verify", "MERGE_HEAD").returncode == 0
     digest.update(str(merging).encode())
-    state = {"token": digest.hexdigest(), "files": files, "head": head,
+    local_token = digest.hexdigest()
+    digest.update(str(remote).encode())
+    state = {"local_token": local_token, "token": digest.hexdigest(), "files": files, "head": head,
             "remote": remote, "ahead": ahead, "behind": behind,
             "branch": branch, "merging": merging, "dirty": bool(status.stdout)}
     unresolved = any(entry[:2] in {"DD", "AU", "UD", "UA", "DU", "AA", "UU"} for entry in safe_status)
@@ -157,13 +192,14 @@ def snapshot(mount):
     common = state["facts"]["base"]
     incoming = units(mount, _names_between(cwd, common, remote, root), common, remote,
                      state["facts"]["incoming"].get("cards", {})) if behind else []
-    marker = "refs/researchos/card-sync/" + mount.git_sync_branch
-    approved = (remote and (not ahead or
-        (sync._run_git(cwd, "rev-parse", "--verify", marker).stdout.strip() == head and
-         sync._run_git(cwd, "rev-parse", "--verify", marker + "-base").stdout.strip() == remote)))
+    problem = "" if remote else "Удалённая исследовательская ветка не найдена."
+    if remote and ahead:
+        problem = _history_problem(cwd, root, remote, head)
+    incoming_problem = _history_problem(cwd, root, head, remote) if remote and behind else ""
+    approved = not problem
     commits = _git(cwd, "log", "--format=%s", f"{remote}..{head}").splitlines() if approved and ahead else []
-    state["panel"] = dict(version=5, outgoing=local, incoming=incoming, commits=commits, behind=behind,
-                          history_blocked=not approved,
+    state["panel"] = dict(version=6, outgoing=local, incoming=incoming, commits=commits, behind=behind,
+                          history_blocked=not approved, history_problem=problem, incoming_problem=incoming_problem,
                           authors=state["facts"]["authors"], dirty=state["dirty"], merging=merging,
                           wrong_branch=branch != mount.git_sync_branch)
     return state
@@ -311,9 +347,13 @@ def _bullets(facts, done_events=None):
 def _summary(state, done_events=None):
     panel = state["panel"]
     lines = []
+    if state["behind"] and panel["authors"]:
+        lines.append("Новый коммит от " + ", ".join(panel["authors"]) + ".")
+    if state["facts"]["outgoing"]["reports"]:
+        lines.append("Обновлены отчёты.")
     for direction, title in (("incoming", "Входящие изменения"), ("outgoing", "Изменения карточек")):
         if panel[direction]:
-            lines.append(title + (": " + ", ".join(panel["authors"]) if direction == "incoming" else ""))
+            lines.append(title)
             lines.extend(f'- {row["label"]}. {row["title"]}. {row["detail"]}' for row in panel[direction])
     return "\n".join(lines) or "Новых изменений карточек нет."
 
@@ -331,7 +371,7 @@ def notify(mount, state, *, force=False, done_events=None):
     chat = _chat(mount)
     if chat and (chat.get("git_seen") == state["token"] and chat.get("git_digest_version") == NOTICE_VERSION and not force or chat.get("pending")):
         return None
-    if not (state["panel"]["outgoing"] or state["panel"]["commits"] or state["behind"] or state["merging"]):
+    if not (state["files"] or state["ahead"] or state["behind"] or state["merging"]):
         if chat:
             conversations.update(chat["id"], git_seen=state["token"], git_snapshot=state["token"], git_panel=state["panel"], git_actions=[],
                                  git_proposal=None, git_digest_version=NOTICE_VERSION)
@@ -353,10 +393,43 @@ def _execute(mount, state, action):
         return "Операция остановлена: открыта другая ветка. Подключите исследовательскую ветку в отдельном рабочем каталоге."
     if state["merging"]:
         return "В дереве есть незавершённое слияние. Сначала выберите содержимое конфликтующих файлов и завершите его."
-    if action in ("commit", "commit_push", "push"):
+    panel = state["panel"]
+    if action != "commit" and panel["history_problem"]:
+        return panel["history_problem"]
+    if action in ("sync", "merge", *CONFLICT_ACTIONS.values()) and panel["incoming_problem"]:
+        return panel["incoming_problem"]
+    if action == "sync" and state["behind"] and _git(cwd, "diff", "--cached", "--name-only"):
+        return "Слияние остановлено. В индексе есть подготовленные изменения."
+    if action == "sync" and _git(cwd, "ls-files", "-u"):
+        raise MergeConflict("Есть конфликт. Какие версии сохранить для спорных файлов: локальные или входящие?")
+    if action in ("commit", "commit_push", "push", "sync"):
+        if state["behind"] and action in ("commit_push", "push"):
+            return "Сначала объедините входящие изменения."
         from .git_selection import send
-        selected = [r["id"] for r in state["panel"]["outgoing"]] if action != "push" else []
-        return send(mount, state, selected, commit_only=action == "commit")
+        if action == "commit" and not state["files"]:
+            return "Нет изменений для коммита."
+        if action != "push" and state["files"]:
+            if _git(cwd, "diff", "--cached", "--name-only", "--", *state["files"]):
+                return "Часть изменений дерева уже в индексе. Проверьте подготовленные файлы."
+            if any((cwd / name).is_symlink() for name in state["files"]):
+                return "В изменениях есть символическая ссылка. Проверьте её отдельно."
+            send(mount, state, [], commit_only=True, whole_tree=True)
+            state = snapshot(mount)
+        if action == "commit":
+            return "Сохранён коммит."
+        if action == "sync" and state["behind"]:
+            result = _execute(mount, state, "merge")
+            state = snapshot(mount)
+            if state["behind"] or state["merging"]:
+                return result
+        if not state["ahead"]:
+            return "Дерево синхронизировано. Исходящих коммитов нет."
+        result = send(mount, state, [])
+        if result.startswith("Отправлено в Git"):
+            if action == "push" and state["dirty"]:
+                return "Коммиты отправлены. Локальные изменения, не показанные в сводке, остались в рабочей папке."
+            return "Изменения сохранены и отправлены." if action != "push" else "Коммиты отправлены."
+        return result
     unresolved = _git(cwd, "ls-files", "-u", "-z")
     if unresolved:
         if action not in CONFLICT_ACTIONS.values():
@@ -367,7 +440,7 @@ def _execute(mount, state, action):
             if line:
                 meta, path = line.split("\t", 1)
                 entries.setdefault(path, set()).add(meta.split()[-1])
-        if not all(_safe(path) for path in entries):
+        if not all(_research_file(root, path) for path in entries):
             raise RuntimeError("В конфликте есть защищённые файлы. Git сохранил обе версии.")
         for path, stages in entries.items():
             if stage in stages:
@@ -382,14 +455,21 @@ def _execute(mount, state, action):
         return "Удалённая исследовательская ветка ещё не найдена. Проверьте подключение к Git."
     if not state["behind"]:
         return "Входящих изменений нет."
+    if _git(cwd, "diff", "--cached", "--name-only"):
+        return "Перед слиянием сохраните подготовленные изменения отдельно. Индекс сохранён."
+    if any(not _research_file(root, name) for name in _git(cwd, "diff", "--name-only", "-z").split("\0") if name):
+        return "В рабочей папке есть изменения вне дерева. Слияние остановлено."
     options = ["-X", "ours" if action == "merge_ours" else "theirs"] if action in CONFLICT_ACTIONS.values() else []
     result = sync._run_git(cwd, "merge", "--no-edit", "--autostash", *options, state["remote"])
     if result.returncode:
         conflicts = sync._run_git(cwd, "diff", "--name-only", "--diff-filter=U").stdout.strip()
+        preview = ""
+        if conflicts:
+            preview = _git(cwd, "diff", "--cc", "--", root)[:3000]
         if sync._run_git(cwd, "rev-parse", "--verify", "MERGE_HEAD").returncode == 0:
             _git(cwd, "merge", "--abort")
         if conflicts:
-            raise MergeConflict("Слияние отменено: есть спорные фрагменты. Откройте различия или выберите для всех них локальный либо входящий вариант.")
+            raise MergeConflict("Слияние отменено: есть спорные фрагменты. Откройте различия или выберите для всех них локальный либо входящий вариант.\n\n```diff\n" + preview + "\n```")
         return "Git не смог объединить изменения. Проверьте доступ к репозиторию и журнал работы."
     conflicts = _git(cwd, "diff", "--name-only", "--diff-filter=U")
     if conflicts:
@@ -449,26 +529,43 @@ def process(item):
             if not mount:
                 raise RuntimeError("Дерево больше не подключено к рабочему пространству.")
             chat = conversations.find(item["conversation_id"])
+            if not chat or chat.get("kind") != "git_sync" or chat.get("project_id") != mount.project_id:
+                raise RuntimeError("Git-чат не привязан к этому дереву.")
             action = action_for(item["question"]) if item["purpose"] == "git_chat" else None
             if item.get("git_selection") is not None:
                 action = "selected_push"
+            confirmed_offer = False
             if not action and item["purpose"] == "git_chat" and item["question"].strip().lower().rstrip(".!?") in {"да", "давай", "да, давай", "согласна", "согласен"}:
                 action = chat.get("git_proposal")
-            if action in ("review", "merge", "push", "commit_push", "selected_push", *CONFLICT_ACTIONS.values()):
+                confirmed_offer = True
+            if action and _git(sync._koi_git_cwd(mount), "branch", "--show-current") != mount.git_sync_branch:
+                raise RuntimeError("Открыта другая ветка. Выберите исследовательскую ветку дерева.")
+            if action:
+                live.publish(item["id"], "Проверяю ветку и состав изменений дерева…")
+            before_fetch = snapshot(mount) if action in ("merge", "sync") and not confirmed_offer else None
+            if action in ("sync", "review", "merge", "push", "commit_push", "selected_push", *CONFLICT_ACTIONS.values()):
                 fetched = sync._fetch_branch(mount.repo_root, mount.git_sync_branch)
-                if fetched.returncode and action not in ("push", "commit_push", "selected_push"):
+                if fetched.returncode:
                     raise RuntimeError("Не удалось получить актуальную ветку из Git. Проверьте подключение и повторите поручение.")
             state = snapshot(mount)
             done_events = chat.get("git_done_events") or {}
             if action and action not in ("diff", "review"):
                 conflict_token = None
-                if not item.get("git_snapshot") or item["git_snapshot"] != state["token"]:
+                expected = (before_fetch or state)["token"]
+                if item.get("git_snapshot") != expected or (before_fetch and before_fetch["local_token"] != state["local_token"]):
                     answer = "Появились новые правки. Проверьте обновлённую сводку."
                 elif action in CONFLICT_ACTIONS.values() and chat.get("git_conflicts") != state["token"]:
                     answer = "Сначала выберите «Объединить изменения». Если возникнут конфликты, появятся варианты их разрешения."
                 else:
                     try:
-                        if action == "selected_push":
+                        live.publish(item["id"], "Проверка завершена. Выполняю операцию Git…")
+                        if confirmed_offer and action == "commit_push":
+                            from .git_selection import send
+                            selected = [row["id"] for row in state["panel"]["outgoing"]]
+                            answer = send(mount, state, selected)
+                            if answer.startswith("Отправлено в Git"):
+                                answer = "Изменения сохранены и отправлены."
+                        elif action == "selected_push":
                             from .git_selection import send
                             answer = send(mount, state, item["git_selection"])
                         else:
@@ -496,11 +593,11 @@ def process(item):
             details = _diff(mount, state) if action == "diff" else summary
             can_offer = bool(state["panel"]["outgoing"]) and not state["panel"]["history_blocked"]
             proposal = None
-            if state["behind"] and not state["dirty"] and not state["ahead"]:
+            if state["behind"] and not state["dirty"] and not state["ahead"] and not state["panel"]["incoming_problem"]:
                 proposal = "merge"
             elif can_offer and not state["behind"] and len(state["panel"]["outgoing"]) <= 1:
                 proposal = "commit_push" if state["files"] else "push"
-        if action == "review" and item["question"] == "Проверить изменения":
+        if action == "review" and item["question"].lower() in ("проверить изменения", "fetch", "/fetch", "git fetch"):
             answer = (f"Проверка завершена. Входящих коммитов: {state['behind']}."
                       if state["behind"] else "Проверка завершена. Входящих изменений нет.")
         elif item["purpose"] == "git_notice" or action == "review":
@@ -520,7 +617,7 @@ def process(item):
                     for h in reversed(conversations.messages(chat["id"])[:8]) if h["id"] != item["id"]]}, ensure_ascii=False)
             answer = _suggest(prompt, item.get("cli_agent"), item["id"])
             if not answer:
-                raise RuntimeError(REVIEW_FAILED)
+                answer = summary + "\n\nДоступные команды: «Сохранить коммит», «Получить изменения», «Отправить в Git», «Синхронизируй дерево»."
         queue.submit_answer(item["id"], answer)
     except AgentCancelled:
         queue.submit_answer(item["id"], (live.text(item["id"]) + "\n\nОстановлено пользователем.").strip(), answer_kind="warning")

@@ -154,7 +154,7 @@ def get_conversation(cid: str):
     from koi.agent_chat.interrupt import live_for, reclaim_dead_turns
     reclaim_dead_turns(conversation_id=cid)
     row = _conversation(cid)
-    if row.get("kind") == "git_sync" and (row.get("git_panel") or {}).get("version") != 5:
+    if row.get("kind") == "git_sync" and (row.get("git_panel") or {}).get("version") != 6:
         from koi.agent_chat import git_changes
         mount = git_changes.get_mount(row["project_id"])
         if mount and mount.git_sync_branch:

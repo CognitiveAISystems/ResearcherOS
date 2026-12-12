@@ -145,18 +145,18 @@ def _project_text(base_text, local_text, selected):
     return "".join(lines)
 
 
-def send(mount, state, selected, *, commit_only=False):
+def send(mount, state, selected, *, commit_only=False, whole_tree=False):
     from .git_changes import _git, snapshot
     cwd, root = sync._koi_git_cwd(mount), sync._koi_rel(mount)
     panel = state["panel"]
     rows = [r for r in panel["outgoing"] if r["id"] in selected]
-    if panel["history_blocked"]:
-        return "В локальной истории есть коммиты вне отбора карточек. Отправка остановлена."
+    if panel["history_blocked"] and not commit_only:
+        return panel["history_problem"]
     if set(selected) != {r["id"] for r in rows} or state["merging"] or (state["behind"] and not commit_only) or state["branch"] != mount.git_sync_branch:
         raise RuntimeError("Обновите список карточек перед отправкой.")
     head = state["head"]
-    if rows:
-        paths = sorted({p for row in rows for p in row["paths"]})
+    if rows or whole_tree:
+        paths = state["files"] if whole_tree else sorted({p for row in rows for p in row["paths"]})
         if _git(cwd, "diff", "--cached", "--name-only", "--", *paths):
             raise RuntimeError("Файл карточек уже подготовлен к коммиту в Git. Завершите его отдельно.")
         with tempfile.TemporaryDirectory() as temp:
@@ -168,7 +168,9 @@ def send(mount, state, selected, *, commit_only=False):
                     raise RuntimeError("Не удалось подготовить выбранные карточки.")
                 return res.stdout.decode().strip()
             run("read-tree", head)
-            for path in paths:
+            if whole_tree:
+                run("add", "-A", "--", *paths)
+            for path in ([] if whole_tree else paths):
                 name = path.removeprefix(root + "/")
                 base, local = [_load(mount, ref, name) for ref in (head, None)]
                 if name == "project.md":
@@ -196,10 +198,9 @@ def send(mount, state, selected, *, commit_only=False):
             tree = run("write-tree")
             if snapshot(mount)["token"] != state["token"]:
                 raise RuntimeError("Появились новые правки. Обновите список.")
-            created = run("commit-tree", tree, "-p", head, "-m", "Карточки: " + ", ".join(r["title"] for r in rows))
+            message = "Обновление исследования " + mount.project_id if whole_tree else "Карточки: " + ", ".join(r["title"] for r in rows)
+            created = run("commit-tree", tree, "-p", head, "-m", message)
             _git(cwd, "update-ref", "HEAD", created, head)
-            _git(cwd, "update-ref", "refs/researchos/card-sync/" + mount.git_sync_branch, created)
-            _git(cwd, "update-ref", "refs/researchos/card-sync/" + mount.git_sync_branch + "-base", state["remote"])
             _git(cwd, "reset", "-q", created, "--", *paths)
             head = created
     elif not state["ahead"]:

@@ -9470,15 +9470,15 @@ function gitPanelHtml(row, hasResult) {
   }
   const check = `<div class="git-selection-tools"><button type="button" class="btn" data-git-action="review" ${busy ? "disabled" : ""}>Проверить изменения</button></div>`;
   let html = "";
-  if (panel.outgoing.length || panel.commits.length) {
-    const reason = blocked || (panel.history_blocked ? "Отправка остановлена: удалённая база карточек не подтверждена." : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
+  if (panel.outgoing.length || panel.commits.length || panel.history_problem) {
+    const reason = blocked || (panel.history_blocked ? escapeHtml(panel.history_problem || "Проверьте историю дерева.") : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
     html += `<section class="git-request"><h3>Отправить в Git</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><label><input type="checkbox" data-git-select ${gitSelection.size === panel.outgoing.length ? "checked" : ""} ${busy ? "disabled" : ""}>Выбрать все</label><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
       <ul>${panel.outgoing.map(item => entry(item, true)).join("")}</ul>
       ${panel.commits.length ? `<p>В отправку входят сохранённые коммиты</p><ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
       ${reason ? `<p>${reason}</p>` : ""}${button("push", row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
   }
   if (panel.behind) {
-    const reason = blocked;
+    const reason = blocked || escapeHtml(panel.incoming_problem || panel.history_problem || "");
     html += `<section class="git-request"><h3>Получить из Git</h3><p>${escapeHtml(panel.authors.join(", "))}</p><ul>${panel.incoming.map(item => entry(item, false)).join("")}</ul>${reason ? `<p role="status">${reason}</p>` : ""}${button("pull", "Получить все · " + (panel.incoming.length || panel.behind), busy || reason)}</section>`;
   }
   if (!html && hasResult && !blocked) return check;

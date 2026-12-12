@@ -671,3 +671,50 @@ def test_pull_with_local_edits_keeps_backup_and_asks_about_conflict(tree):
     assert (mount.koi_root / "untracked.txt").read_text() == "Keep this\n"
     assert git(mount.repo_root, "rev-parse", "HEAD") == git(remote, "rev-parse", "koi/research")
     assert git(mount.repo_root, "ls-files", "-u") == ""
+
+
+def test_sync_external_research_commit_and_new_report(tree):
+    mount, remote = tree
+    repo = mount.repo_root
+    (mount.koi_root / "project.md").write_text("Local card\n")
+    git(repo, "commit", "-am", "external research")
+    (mount.koi_root / "report.md").write_text("Results\n")
+    (repo / "outside.txt").write_text("staged code\n")
+    git(repo, "add", "outside.txt")
+    chat = notice(mount)
+    reply = command(chat, "можно разрешить конфликты и сделать синхронизацию?")
+    assert "отправлены" in reply["answer"]
+    assert git(remote, "show", "koi/research:koi-structure/report.md") == "Results"
+    assert git(remote, "show", "koi/research:outside.txt") == "outside"
+    assert git(repo, "diff", "--cached", "--name-only") == "outside.txt"
+
+
+def test_mixed_commit_even_if_reverted_blocks_push(tree):
+    mount, remote = tree
+    repo = mount.repo_root
+    before = git(remote, "rev-parse", "koi/research")
+    (repo / "outside.txt").write_text("code\n")
+    (mount.koi_root / "project.md").write_text("card\n")
+    git(repo, "commit", "-am", "mixed")
+    git(repo, "revert", "--no-edit", "HEAD")
+    assert "outside.txt" in command(notice(mount), "git push")["answer"]
+    assert git(remote, "rev-parse", "koi/research") == before
+
+
+def test_pull_blocks_incoming_code(tree):
+    mount, remote = tree
+    before = git(mount.repo_root, "rev-parse", "HEAD")
+    colleague_commit(mount, remote, "foreign code", "../outside.txt")
+    assert "outside.txt" in command(notice(mount), "pull")["answer"]
+    assert git(mount.repo_root, "rev-parse", "HEAD") == before
+
+
+def test_sync_merges_independent_updates_and_excludes_widget_code(tree):
+    mount, remote = tree
+    colleague_commit(mount, remote, "Incoming change\n")
+    (mount.koi_root / "results.md").write_text("Local results\n")
+    (mount.koi_root / "widget.js").write_text("private code\n")
+    assert "отправлены" in command(notice(mount), "Синхронизируй дерево")["answer"]
+    assert git(remote, "show", "koi/research:koi-structure/project.md") == "Incoming change"
+    assert git(remote, "show", "koi/research:koi-structure/results.md") == "Local results"
+    assert "widget.js" not in git(remote, "ls-tree", "-r", "koi/research")
