@@ -33,6 +33,8 @@ def _host_probe(run_id, timeout=1.5):
         while True:
             registry_started = time.monotonic()
             with research._db() as db:
+                # Heartbeat acknowledgement needs a writer slot, even in WAL mode.
+                db.execute('BEGIN IMMEDIATE')
                 row = db.execute('SELECT * FROM tool_requests WHERE id=?', (probe_id,)).fetchone()
             # Project operations hold this SQLite lock too. Time spent waiting
             # for it says nothing about whether the host is serving requests.
@@ -61,6 +63,27 @@ def perform(run_id, operation, args):
         if run is None:
             raise KeyError(run_id)
         metadata = json.loads(run["metadata"])
+        from koi.agent_chat.conversations import find
+        if operation not in ("view", "read_report", "contract"):
+            chat = find(run["conversation_id"]) or {}
+            area = chat.get("kind")
+            if area in ("knowledge", "paper", "literature_chat", "literature", "canvas"):
+                raise ValueError("Из этого чата исследовательское дерево доступно только для чтения")
+            board_id, card_id = chat.get("board_id"), chat.get("card_id")
+            if board_id:
+                if args.get("board_id") != board_id or (card_id and args.get("card_id") != card_id):
+                    raise ValueError("Операция выходит за область чата")
+                allowed = {"write_report", "complete_subtask", "publish_image"}
+                if (area == "report" and card_id and args == {
+                    "board_id": board_id, "card_id": card_id, "column_id": "done",
+                }):
+                    allowed.add("update_card")
+                if area != "report":
+                    allowed.update(("update_card", "conclusion"))
+                    if not card_id:
+                        allowed.add("create_card")
+                if operation not in allowed:
+                    raise ValueError("Операция недоступна в этой области чата")
         skill_scope = metadata.get("skill_execution_scope")
         if skill_scope and skill_scope["level"] != "tree" and operation in ("scope", "meta"):
             raise ValueError("A skill cannot expand its execution level or edit tree settings")

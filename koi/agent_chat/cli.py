@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 
 from koi.adapters.paths import koi_root, code_root, research_json
@@ -87,6 +88,31 @@ def build_research_database(project) -> list[dict]:
     return records
 
 
+def code_checkout(project_id: str) -> dict:
+    from koi.adapters.project_mount import get_mount, is_under_tree
+    mount = get_mount(project_id)
+    missing = {"code_root": None, "code_branch": None,
+               "code_action_required": "При запросе на работу с кодом попроси указать рабочую папку репозитория."}
+    if not mount:
+        return missing
+    directory = mount.code_root
+    if directory == mount.koi_root.parent and is_under_tree(mount.koi_root):
+        return missing
+    try:
+        top = subprocess.check_output(["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
+                                      stderr=subprocess.DEVNULL, text=True).strip()
+        if Path(top).resolve() not in (directory.resolve(), mount.repo_root.resolve()):
+            return missing
+        branch = subprocess.run(["git", "-C", str(directory), "symbolic-ref", "--short", "-q", "HEAD"],
+                                capture_output=True, text=True, check=False)
+    except (OSError, subprocess.CalledProcessError):
+        return missing
+    if branch.returncode:
+        return {"code_root": str(directory), "code_branch": None,
+                "code_action_required": "Перед работой с кодом попроси выбрать ветку в рабочей папке."}
+    return {"code_root": str(directory), "code_branch": branch.stdout.strip()}
+
+
 def build_context(item_id: str) -> dict:
     from koi.adapters.agent_chat_queue import attachment_context
 
@@ -139,6 +165,27 @@ def build_context(item_id: str) -> dict:
             "card_link_instructions": CARD_LINK_INSTRUCTIONS,
         }
 
+    from koi.agent_chat.conversations import find
+    chat = find(item["conversation_id"]) if item.get("conversation_id") else item
+    chat_scope = {key: chat[key] for key in ("project_id", "board_id", "card_id", "kind", "knowledge_paths",
+                                             "review_id", "literature_run_id", "morphology_run_id", "paper_slug", "document_removed") if chat and chat.get(key)}
+    access = {**code_checkout(item["project_id"]), "chat_scope": chat_scope,
+              "scope_instructions": "Работай на уровне chat_scope. Менять можно эту сущность и её потомков. "
+              "Другие доступные материалы можно читать. По запросу на работу с кодом используй code_root. "
+              "Перед каждым изменением или запуском проверь текущую ветку в этой папке. "
+              "При detached HEAD запроси выбор ветки, при отсутствии папки запроси путь."}
+
+    if chat_scope.get("card_id"):
+        access["report_edit_instructions"] = (
+            "Для чтения и сохранения отчёта используй операции read_report и write_report "
+            "инструмента ResearcherOS с board_id и card_id из chat_scope. "
+            "Для закрытия карточки по запросу пользователя вызови tool_commands.project из engine_root "
+            "с JSON на stdin: run_id текущего запуска, operation=update_card, args с board_id, "
+            "card_id из chat_scope и column_id=done. Хост проверит условия закрытия и сохранит "
+            "переход в project.md. При отказе сообщи конкретную причину. "
+            "Черновые копии для сравнения храни во временном каталоге."
+        )
+
     if item.get("paper_slug"):
         from koi.agent_chat.conversations import messages
         from koi.paper.catalog import get_paper_slot_dir, read_paper_meta, find_pdf
@@ -154,7 +201,7 @@ def build_context(item_id: str) -> dict:
                 with tex.open(encoding="utf-8", errors="replace") as stream:
                     paper["source_excerpt"] = stream.read(32000)
         return {
-            "queue_id": item_id, "project_id": item["project_id"], "paper": paper,
+            **access, "queue_id": item_id, "project_id": item["project_id"], "paper": paper,
             "user_question": item["question"], "purpose": item.get("purpose", "agent"),
             "history": [{"user": turn["question"], "assistant": turn.get("answer")}
                         for turn in reversed(messages(item["conversation_id"])[:20])
@@ -236,7 +283,7 @@ def build_context(item_id: str) -> dict:
         "project_id": project.id,
         "project_title": project.title,
         "research_root": str(koi_root(project.id)),
-        "code_root": str(code_root(project.id)),
+        **access,
         "history": interview.get("history", [
             {"user": h["question"], "assistant": h.get("answer"),
              **({"attachments": attachment_context(h)} if h.get("attachments") else {}),

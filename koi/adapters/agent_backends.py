@@ -50,6 +50,7 @@ from functools import lru_cache
 from collections.abc import Callable
 from pathlib import Path
 
+from koi.agent_chat.filesystem_scope import command as scoped_command, writable_directories, uses_macos_scope, codex_launch
 from koi.adapters.agent_process import run_json
 from koi.adapters.workspace import get_workspace
 
@@ -186,6 +187,7 @@ def run_codex_exec(
         return None
 
     # The paper worker already has OS protection; macOS forbids nested Seatbelt.
+    externally_sandboxed = externally_sandboxed or uses_macos_scope()
     sandbox_mode = "danger-full-access" if externally_sandboxed else ("workspace-write" if allow_edits else "read-only")
     with tempfile.NamedTemporaryFile(prefix="koi-codex-", suffix=".txt", delete=False) as tmp:
         output_path = Path(tmp.name)
@@ -223,20 +225,27 @@ def run_codex_exec(
         run_dir = get_workspace().run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
         extra += ["--add-dir", str(run_dir.resolve())]
+    if allow_edits and not externally_sandboxed:
+        for path in writable_directories():
+            extra += ["--add-dir", str(path)]
     extra += os.environ.get("KOI_CODEX_ARGS", "").split()
     extra += list(mcp_args)
     if extra:
         cmd[2:2] = extra
     try:
-        if on_event is not None:
-            cmd.insert(2, "--json")
-            returncode = run_json(cmd, prompt, cwd=cwd, timeout=timeout,
-                                  on_event=on_event, is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
-            stdout = ""
-        else:
-            proc = subprocess.run(cmd, input=prompt, capture_output=True,
-                                  text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=mcp_env)
-            stdout, returncode = proc.stdout, proc.returncode
+        with codex_launch(allow_edits, output_path, mcp_env) as child_env:
+            if on_event is not None:
+                cmd.insert(2, "--json")
+                with tempfile.TemporaryFile() as errors:
+                    returncode = run_json(cmd, prompt, cwd=cwd, timeout=timeout, on_event=on_event,
+                                          is_cancelled=is_cancelled, on_started=on_started, env=child_env, stderr=errors)
+                    errors.seek(max(0, errors.tell() - 4096))
+                    diagnostic = errors.read().decode(errors="replace") if returncode else ""
+                stdout = ""
+            else:
+                proc = subprocess.run(scoped_command(cmd), input=prompt, capture_output=True,
+                                      text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=child_env)
+                stdout, returncode, diagnostic = proc.stdout, proc.returncode, proc.stderr or ""
         if output_path.exists():
             text = output_path.read_text(encoding="utf-8").strip()
             if text:
@@ -244,6 +253,8 @@ def run_codex_exec(
         if returncode == 0:
             text = (stdout or "").strip()
             return text or None
+        if "failed to initialize in-process app-server client: Operation not permitted" in diagnostic:
+            raise AgentBackendError("Codex не смог запустить локальный сервис: macOS отклонила операцию при инициализации.")
         return None
     except subprocess.TimeoutExpired:
         if raise_on_timeout:
@@ -387,7 +398,7 @@ def run_claude_code(
                             on_event=receive, is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
             return answer if code == 0 and not failed and answer else None
         proc = subprocess.run(
-            cmd,
+            scoped_command(cmd),
             input=prompt,
             capture_output=True,
             text=True,

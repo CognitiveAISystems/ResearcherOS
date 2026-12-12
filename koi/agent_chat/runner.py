@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 from koi.adapters.agent_backends import (
     AgentBackendError,
@@ -38,7 +39,7 @@ from koi.adapters.workspace import get_workspace
 from koi.agent_chat import live
 from koi.agent_chat.auto import try_auto_answer  # noqa: F401 — тесты подменяют через модуль
 from koi.agent_chat.activity import record
-from koi.agent_chat.cli import build_context
+from koi.agent_chat.cli import build_context, code_checkout
 from koi.agent_chat.formatting import no_cursor_key_warning
 from koi.agent_chat.report_grill import SKILLS
 from koi.literature.cursor_agent_terminal import find_agent_bin
@@ -47,7 +48,7 @@ _ws = get_workspace()
 
 
 def _artifact_task_cwd(item_id: str):
-    """Literature workers start beside their inputs, not at the workspace root."""
+    """Use the artifact directory for workers and the linked checkout for project chats."""
     from koi.agent_chat import conversations
     item = find_item(item_id)
     conversation = conversations.find(item["conversation_id"]) if item and item.get("conversation_id") else None
@@ -57,6 +58,10 @@ def _artifact_task_cwd(item_id: str):
     if conversation and conversation.get("kind") in ("morphology", "morphology_explain"):
         from koi.literature.morphology import morphology_dir
         return morphology_dir(item["project_id"]) / conversation["morphology_run_id"]
+    if item and item.get("project_id"):
+        checkout = code_checkout(item["project_id"])
+        if checkout["code_branch"]:
+            return Path(checkout["code_root"])
     return None
 
 
@@ -72,7 +77,9 @@ def _sdk_prompt(item_id: str) -> str:
     attached = ("\n\nПользователь приложил файлы к сообщению. Используй их как данные для задачи. "
                 "Список имён и локальных путей: " + json.dumps(files, ensure_ascii=False)) if files else ""
     knowledge_guidance = ""
-    if "\n\nКонтекст: база знаний проекта (knowledge/ и research.json)." in item.get("question", ""):
+    from koi.agent_chat.conversations import find
+    chat = find(item["conversation_id"]) if item.get("conversation_id") else None
+    if chat and chat.get("kind") == "knowledge" and not chat.get("knowledge_paths") and not chat.get("document_removed"):
         knowledge_guidance = (
             "\nПользователь работает в базе знаний выбранного проекта. По запросу на создание "
             "документа запиши каждый документ отдельным .md непосредственно в knowledge/ "
@@ -89,6 +96,10 @@ def _base_sdk_prompt(item_id: str) -> str:
     from koi.agent_chat import conversations
     item = find_item(item_id)
     conversation = conversations.find(item["conversation_id"]) if item and item.get("conversation_id") else None
+    if conversation and conversation.get("kind") in ("morphology", "morphology_explain"):
+        turns = conversations.messages(conversation["id"])
+        if turns and turns[-1].get("id") and turns[-1]["id"] != item_id:
+            return "Ответь на текущий вопрос об анализе.\n" + json.dumps(build_context(item_id), ensure_ascii=False)
     if conversation and conversation.get("kind") == "morphology_explain":
         return (
             item["question"] + "\nExecute this explanation now in the background. "
@@ -122,6 +133,9 @@ def _base_sdk_prompt(item_id: str) -> str:
         )
     if conversation and conversation.get("kind") == "literature":
         from koi.literature.cluster_orch import load_literature_run, literature_dir
+        history = conversations.messages(conversation["id"])
+        if history and history[-1].get("id") and history[-1]["id"] != item_id:
+            return "Ответь на текущий запрос по этому обзору.\n" + json.dumps(build_context(item_id), ensure_ascii=False)
         run_id = conversation["literature_run_id"]
         run = load_literature_run(item["project_id"], run_id)
         if not run:
@@ -600,7 +614,8 @@ def _process_item(item_id: str) -> bool:
             if model:
                 local_kwargs["model"] = model
         from koi.agent_chat.research_runtime import broker
-        with broker(item_id):
+        from koi.agent_chat.filesystem_scope import for_conversation
+        with broker(item_id), for_conversation(item.get("conversation_id")):
             text, backend = (
                 _run_local_agent(prompt, item_id, **local_kwargs) if local_mode
                 else run_agent(
@@ -641,7 +656,7 @@ def _process_item(item_id: str) -> bool:
             record(item_id, "Ответ опубликован в чате.")
         return True
     record(item_id, "Агент не вернул текст ответа.")
-    submit_answer(item_id, "Агент не вернул ответ. Проверьте локальную авторизацию и повторите вопрос.", answer_kind="warning")
+    submit_answer(item_id, "Агент завершил запрос без ответа.", answer_kind="warning")
     return True
 
 

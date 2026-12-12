@@ -126,11 +126,13 @@ def execute(run_id, task, *, timeout=1800):
         def receive(message):
             if message:
                 research.update(agent_id, 'running', message)
-        result, _ = run_agent(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, backend=backend,
-                              delegation=(run_id, agent_id),
-                              on_started=lambda pid: research.attach_handle(agent_id, pid, group_owner=True),
-                              on_event=lambda event: receive(_message(event)),
-                              is_cancelled=lambda: research.participant_cancelled(run_id, parent_id))
+        from koi.agent_chat.filesystem_scope import for_conversation
+        with for_conversation(run["conversation_id"]):
+            result, _ = run_agent(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, backend=backend,
+                                  delegation=(run_id, agent_id),
+                                  on_started=lambda pid: research.attach_handle(agent_id, pid, group_owner=True),
+                                  on_event=lambda event: receive(_message(event)),
+                                  is_cancelled=lambda: research.participant_cancelled(run_id, parent_id))
         if research.participant_cancelled(run_id, parent_id):
             raise AgentCancelled
         if not result:

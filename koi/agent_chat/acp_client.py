@@ -162,7 +162,8 @@ async def _run(cid, item_id, prompt, cwd, backend, timeout, *, transient=False, 
                 cancel(cid)
             watcher = asyncio.create_task(watch_cancel())
         async with asyncio.timeout(timeout):
-            proc = await asyncio.create_subprocess_exec(*command, cwd=str(cwd),
+            from koi.agent_chat.filesystem_scope import command as scoped_command
+            proc = await asyncio.create_subprocess_exec(*scoped_command(command), cwd=str(cwd),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, limit=4 * 1024 * 1024,
                 start_new_session=os.name != "nt")

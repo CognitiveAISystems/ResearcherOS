@@ -278,3 +278,110 @@ def test_progress_rejects_wrong_section_and_inactive_card(progress_card, tmp_pat
     project.boards[0].cards[0].column_id = 'done'
     with pytest.raises(ValueError, match='running'):
         research_tools.perform(run, 'complete_subtask', {**ref, 'task': 'Prepare'})
+
+
+def test_report_chat_can_only_write_its_own_report(context, monkeypatch):
+    from koi.agent_chat import conversations
+    run, _ = context
+    monkeypatch.setattr(conversations, 'find', lambda _: {'kind': 'report', 'board_id': 'b', 'card_id': 'c'})
+    with pytest.raises(ValueError, match='за область'):
+        research_tools.perform(run, 'write_report', {'board_id': 'b', 'card_id': 'another'})
+    with pytest.raises(ValueError, match='недоступна'):
+        research_tools.perform(run, 'update_card', {'board_id': 'b', 'card_id': 'c'})
+    assert research_tools.perform(run, 'view', {})['id'] == 'demo'
+
+
+def test_report_chat_closes_only_its_ready_card(progress_card, monkeypatch):
+    from koi.agent_chat import conversations
+    run, project, ref = progress_card
+    monkeypatch.setattr(conversations, 'find', lambda _: {'kind': 'report', **ref})
+    close = {**ref, 'column_id': 'done'}
+    with pytest.raises(ValueError, match='за область'):
+        research_tools.perform(run, 'update_card', {**close, 'card_id': 'other'})
+    with pytest.raises(ValueError, match='недоступна'):
+        research_tools.perform(run, 'update_card', {**close, 'title': 'Renamed'})
+    with pytest.raises(ValueError, match='subtasks'):
+        research_tools.perform(run, 'update_card', close)
+    for task in ('Prepare', 'Evaluate'):
+        research_tools.perform(run, 'complete_subtask', {**ref, 'task': task})
+    research_tools.perform(run, 'update_card', close)
+    assert project.boards[0].cards[0].column_id == 'done'
+
+
+def test_cli_can_read_sibling_document_and_only_write_selected_document(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    from koi.agent_chat import filesystem_scope
+    if sys.platform != 'darwin' and not (sys.platform.startswith('linux') and shutil.which('bwrap')):
+        pytest.skip("native filesystem sandbox unavailable")
+    selected, sibling = tmp_path / 'selected.md', tmp_path / 'other.md'
+    selected.write_text('old')
+    sibling.write_text('source')
+    token = filesystem_scope._active.set(({tmp_path.resolve()}, [selected.resolve()]))
+    try:
+        command = filesystem_scope.command([sys.executable, '-c',
+            'import pathlib,sys; a,b=map(pathlib.Path,sys.argv[1:]); a.write_text(b.read_text()); b.write_text("forbidden")',
+            str(selected), str(sibling)])
+        result = subprocess.run(command, capture_output=True, text=True)
+    finally:
+        filesystem_scope._active.reset(token)
+    assert result.returncode != 0
+    assert selected.read_text() == 'source', result.stderr
+    assert sibling.read_text() == 'source'
+
+
+@pytest.mark.parametrize("editor", [True, False], ids=["editor", "critic"])
+def test_macos_scoped_codex_reads_index_and_respects_report_scope(tmp_path, monkeypatch, editor):
+    import sys
+    if sys.platform != "darwin":
+        pytest.skip("macOS Seatbelt")
+    from koi.adapters import agent_backends
+    from koi.agent_chat import filesystem_scope
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    report = reports / "selected.md"
+    sibling = reports / "other.md"
+    index = reports / "index.json"
+    index.write_text('{"selected":"selected.md"}')
+    report.write_text("draft")
+    sibling.write_text("other")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside")
+    cli_home = tmp_path / "cli-home"
+    cli_home.mkdir()
+    (cli_home / "installation_id").write_text("test")
+    monkeypatch.setenv("CODEX_HOME", str(cli_home))
+    binary = tmp_path / "codex-test"
+    binary.write_text(f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+assert sys.argv[sys.argv.index("-s") + 1] == "danger-full-access"
+report = Path("reports") / json.loads(Path("reports/index.json").read_text())["selected"]
+assert report.read_text() == "draft"
+cli_home = Path(os.environ["CODEX_HOME"])
+with (cli_home / "installation_id").open("r+"):
+    pass
+blocked = [cli_home / "config.toml", cli_home / "auth.json", Path("reports/other.md"), Path("outside.txt"), Path("reports/index.json")]
+if {editor}:
+    report.write_text("edited")
+else:
+    blocked.append(report)
+for path in blocked:
+    try:
+        path.write_text("unexpected")
+    except PermissionError:
+        continue
+    raise AssertionError(path)
+Path(sys.argv[sys.argv.index("-o") + 1]).write_text("verified")
+""")
+    binary.chmod(0o755)
+    monkeypatch.setattr(agent_backends, "_codex_bin", lambda: str(binary))
+    token = filesystem_scope._active.set(({reports.resolve()}, [report.resolve()]))
+    try:
+        assert agent_backends.run_codex_exec("check", cwd=tmp_path, allow_edits=editor,
+                                             on_event=lambda _: None) == "verified"
+    finally:
+        filesystem_scope._active.reset(token)
+    assert report.read_text() == ("edited" if editor else "draft")
