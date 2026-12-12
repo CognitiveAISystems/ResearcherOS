@@ -12682,10 +12682,9 @@ function bindNewPaperTab() {
     for (const control of form.elements) control.disabled = true;
     status.textContent = "Создание статьи…";
     try {
-      const entry = await KoiApi.createPaperDraft(projectId, title, requestId);
+      const paper = await createNeuripsDraft(projectId, title, requestId);
       dialog.close();
       if (scope !== paperState.listRequest || !isPaperModalOpen()) return;
-      const paper = { ...entry, project_id: projectId };
       paperState.papers.push(paper);
       activatePaperTab(paperTabKey(paper));
       document.querySelector('#paper-tabs [aria-selected="true"]')?.focus();
@@ -14614,40 +14613,37 @@ async function refreshPaperStatus({ quiet = false } = {}) {
   }
 }
 
-async function requestPaperGeneration() {
+async function createNeuripsDraft(projectId, title, requestId) {
+  const entry = await KoiApi.createPaperDraft(projectId, title, requestId);
+  try {
+    const pdf = await KoiApi.compilePaper(projectId, entry.slug);
+    return { ...entry, ...pdf, pdf_exists: true, project_id: projectId };
+  } catch (err) {
+    showPaperToast(`Шаблон создан. Ошибка сборки PDF: ${err.message}`, { variant: "error" });
+    return { ...entry, project_id: projectId };
+  }
+}
+
+async function createPaperTemplate() {
   const scope = paperState.listRequest;
-  const entry = activePaperEntry();
-  const projectId = entry?.project_id || paperScopeProjectIds()[0];
-  if (!projectId) return;
-  const slug = entry?.slug || "default";
+  const projectId = activePaperEntry()?.project_id || paperScopeProjectIds()[0];
   const els = paperEls();
+  if (!projectId || els.generate.disabled) return;
   els.generate.disabled = true;
   els.status.textContent = "";
-  showPaperLoader("Запуск генерации…");
-  setPaperViewerVisible({ split: false, empty: false });
+  showPaperLoader("Создание шаблона NeurIPS…");
   try {
-    const res = await KoiApi.generatePaper(projectId, slug);
-    if (res?.inbox_message && isInboxAgentMode() && !isPaperInboxConfigured()) {
-      lastPaperInboxMessage = res.inbox_message;
-      paperInboxBootstrapCopied = false;
-      updatePaperInboxNotice();
-      void copyPaperInboxBootstrap(document.getElementById("paper-inbox-message-status"));
-    }
+    const title = state.lab?.projectsById?.[projectId]?.title || state.project.title;
+    const paper = await createNeuripsDraft(projectId, title, crypto.randomUUID());
     if (scope !== paperState.listRequest || !isPaperModalOpen()) return;
-    // A failed first run can disappear from the catalog before the first poll.
-    if (!entry) {
-      paperState.papers.push({ ...res.status, project_id: projectId, slug });
-    }
-    paperState.activeKey = paperTabKey({ project_id: projectId, slug });
-    renderPaperTabs();
+    paperState.papers.push(paper);
+    activatePaperTab(paperTabKey(paper));
   } catch (err) {
+    if (scope !== paperState.listRequest || !isPaperModalOpen()) return;
     hidePaperLoader();
-    setPaperViewerVisible({ split: false, empty: true });
-    els.status.textContent = `Не удалось запустить генерацию: ${err.message}`;
+    els.status.textContent = `Не удалось создать шаблон: ${err.message}`;
     els.generate.disabled = false;
-    return;
   }
-  void refreshPaperStatus();
 }
 
 function openPaperModal() {
@@ -14713,7 +14709,7 @@ function initPaper() {
   bindPaperTexEditor();
   document.getElementById("btn-paper")?.addEventListener("click", openPaperModal);
   document.getElementById("btn-paper-generate")?.addEventListener("click", () => {
-    void requestPaperGeneration();
+    void createPaperTemplate();
   });
   bindPaperSelectionActions({
     input: paperEls().texInput, mirror: paperEls().texMirror,
