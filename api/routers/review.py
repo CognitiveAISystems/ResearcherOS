@@ -49,12 +49,30 @@ def post_project_paper_review(project_id: str, body: ProjectPaperReviewBody) -> 
     return create_project_paper_review(project_id, query, results)
 
 
+def _run_literature_chat(project_id, title, run, **kwargs):
+    from koi.adapters import agent_chat_queue as queue
+    from koi.agent_chat import activity, conversations
+    chat = conversations.create(project_id, title=title, kind="literature_chat")
+    item = queue.enqueue_question(project_id, title, conversation_id=chat["id"],
+                                  purpose="literature_task", owned_by_current_worker=True)
+    try:
+        result = run(project_id, progress=lambda message: activity.record(item["id"], message), **kwargs)
+        if result.get("run_id"):
+            conversations.update(chat["id"], review_id=result["run_id"])
+        answer = result.get("report_markdown") or f"Обработано публикаций: {result['count']}. Отчёт: {result['cluster_report']}"
+        queue.submit_answer(item["id"], answer)
+    except Exception as exc:
+        queue.submit_answer(item["id"], str(exc) or "Не удалось завершить анализ.", answer_kind="warning")
+        raise
+    return {**result, "conversation_id": chat["id"]}
+
+
 @router.post("/projects/{project_id}/review-agent")
 def post_project_review_agent(project_id: str, body: ReviewAgentBody) -> dict[str, object]:
     parse_project(project_id)
     try:
-        return run_review_agent(
-            project_id,
+        return _run_literature_chat(
+            project_id, body.query or "Обзор литературы", run_review_agent,
             query=body.query.strip() if body.query else None,
             limit=body.limit,
             force_refresh=body.refresh,
@@ -74,8 +92,8 @@ def post_project_paper_question_agent(
 ) -> dict[str, object]:
     parse_project(project_id)
     try:
-        return run_paper_question_agent(
-            project_id,
+        return _run_literature_chat(
+            project_id, body.question, run_paper_question_agent,
             question=body.question.strip(),
             limit=body.limit,
             force_refresh=body.refresh,
@@ -95,8 +113,8 @@ def post_project_literature_cluster(
 ) -> dict[str, object]:
     parse_project(project_id)
     try:
-        return run_literature_cluster(
-            project_id,
+        return _run_literature_chat(
+            project_id, body.question, run_literature_cluster,
             question=body.question.strip(),
             selected_results=body.papers,
             force_refresh=body.refresh,

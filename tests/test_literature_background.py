@@ -40,6 +40,7 @@ def test_literature_launch_uses_main_chat_worker(monkeypatch, tmp_path):
 
 
 def test_literature_prompt_uses_absolute_data_and_bundled_skill(monkeypatch, tmp_path):
+    monkeypatch.setattr("koi.adapters.glossary.koi_root", lambda _: tmp_path)
     from koi.agent_chat import runner, conversations
     from koi.literature import cluster_orch
     monkeypatch.setattr(runner, "find_item", lambda _: {"project_id": "demo", "conversation_id": "chat-1"})
@@ -285,6 +286,7 @@ def test_paper_analysis_badge_uses_ready_runs_and_current_project():
 
 
 def test_literature_worker_stays_in_run_directory(monkeypatch, tmp_path):
+    monkeypatch.setattr("koi.adapters.glossary.koi_root", lambda _: tmp_path)
     from koi.agent_chat import runner, conversations
     from koi.literature import cluster_orch
     monkeypatch.setattr(runner, "find_item", lambda _: {"project_id": "demo", "conversation_id": "chat-1"})

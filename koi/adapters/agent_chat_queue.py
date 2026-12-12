@@ -194,6 +194,7 @@ def enqueue_question(
     git_selection: Optional[list[str]] = None,
     git_snapshot: Optional[str] = None,
     git_notice_version: Optional[int] = None,
+    owned_by_current_worker: bool = False,
     attachments: list[tuple[str, bytes]] | None = None,
 ) -> AgentChatItem:
     text = question.strip()
@@ -232,6 +233,8 @@ def enqueue_question(
                 item["codex_effort"] = codex_effort
         if cli_model:
             item["cli_model"] = cli_model
+    if owned_by_current_worker:
+        item.update(status="processing", processing_at=item["enqueued_at"], processing_pid=os.getpid())
     items.append(item)
     items = _prune_project(items, project_id)
     if attachments:

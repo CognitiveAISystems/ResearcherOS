@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 
 from koi.adapters.agent_backends import editable_backend
+from koi.adapters import agent_chat_queue as queue
+from koi.agent_chat import conversations, activity
 from koi.adapters.workspace import RUN_DIR
 from koi.paper.collaboration.ids import room_id
 from koi.paper.collaboration.materializer import atomic_write_text
@@ -218,7 +220,11 @@ def _run(task: dict, backend: str | None) -> dict:
 def _work(project_id: str, slug: str, task_id: str, backend: str | None) -> None:
     try:
         task = get(project_id, slug, task_id)
+        activity.record(task["chat_item_id"], "Агент работает с копией main.tex.")
         result = _run(task, backend)
+        if result.get("backend"):
+            conversations.update(task["conversation_id"], backend=result["backend"])
+        activity.record(task["chat_item_id"], "Проверяем изменения и готовим предложение для автора.")
         with _lock:
             task.update(status="draft", answer=result.get("answer", ""), backend=result.get("backend"))
             _save(task)
@@ -237,6 +243,12 @@ def _work(project_id: str, slug: str, task_id: str, backend: str | None) -> None
     finally:
         with _lock:
             _running.discard(task_id)
+            if task.get("chat_item_id"):
+                summary = {"review": "Предложенная правка готова к проверке.",
+                           "unchanged": "Текст статьи остался без изменений."}.get(task["status"], "")
+                message = "\n\n".join(filter(None, [task.get("answer"), summary, task.get("error")]))
+                queue.submit_answer(task["chat_item_id"], message or "Работа завершена.",
+                                    answer_kind="warning" if task.get("error") else "normal")
 
 
 def launch(project_id: str, slug: str, slot: Path, prompt: str, *, backend: str | None = None,
@@ -245,10 +257,17 @@ def launch(project_id: str, slug: str, slot: Path, prompt: str, *, backend: str 
         raise ValueError("Неизвестный агент")
     with _lock:
         task = begin(project_id, slug, slot, prompt, comment_id=comment_id)
+        chat = conversations.create(project_id, title=prompt.splitlines()[0], backend=backend,
+                                    kind="paper", paper_slug=slug)
+        item = queue.enqueue_question(project_id, prompt, conversation_id=chat["id"], paper_slug=slug,
+                                      cli_agent=backend, purpose="paper_edit", owned_by_current_worker=True)
+        task.update(conversation_id=chat["id"], chat_item_id=item["id"])
         try:
             sandbox_command([], slot, _path(project_id, slug, task["id"]))
         except RuntimeError as exc:
-            task.update(status="error", error=str(exc)); _save(task)
+            task.update(status="error", error=str(exc))
+            _save(task)
+            queue.submit_answer(item["id"], str(exc), answer_kind="warning")
             raise
         _running.add(task["id"])
         task["status"] = "running"

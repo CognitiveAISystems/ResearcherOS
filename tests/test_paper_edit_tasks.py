@@ -17,6 +17,9 @@ from koi.paper.collaboration.text_ops import merge_proposal
 
 @pytest.fixture
 def paper(monkeypatch, tmp_path):
+    monkeypatch.setattr(edit_tasks.conversations, "PATH", tmp_path / "chats.json")
+    monkeypatch.setattr(edit_tasks.queue, "QUEUE_PATH", tmp_path / "queue.json")
+    monkeypatch.setattr("koi.adapters.agent_chat_activity.ACTIVITY_DIR", tmp_path / "activity")
     slot = tmp_path / "paper"
     slot.mkdir()
     (slot / "main.tex").write_text("Intro\n\nMethods\n\nResults\n")
@@ -180,6 +183,12 @@ def test_comment_worker_creates_real_review_and_reply(paper, monkeypatch):
     monkeypatch.setattr(edit_tasks, "sandbox_command", lambda *args: [])
     monkeypatch.setattr(edit_tasks.threading, "Thread", lambda target, args, **kw: SimpleNamespace(start=lambda: target(*args)))
     comment_agent.launch("demo", "paper", comment["id"], "Clarify intro", slot)
+    chat = edit_tasks.conversations.find(seen["conversation_id"])
+    assert chat["unread"] and chat["kind"] == "paper" and chat["paper_slug"] == "paper"
+    turns = edit_tasks.conversations.messages(chat["id"])
+    assert len(turns) == 1 and turns[0]["question"] == "Clarify intro"
+    assert "Clarified" in turns[0]["answer"]
+    assert edit_tasks.activity.read(turns[0]["id"])
     assert seen["source"] != seen["workspace"]
     assert comment_agent.status("demo", "paper", comment["id"])["status"] == "done"
     assert session.proposal is not None
