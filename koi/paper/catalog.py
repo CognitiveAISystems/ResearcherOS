@@ -248,7 +248,7 @@ def list_project_papers(project_id: str) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    if dir_has_paper_artifacts(root):
+    if dir_has_paper_artifacts(root) or _is_running(read_paper_status(root)):
         entries.append(paper_entry(project_id, DEFAULT_PAPER_SLUG, root))
         seen.add(DEFAULT_PAPER_SLUG)
 
@@ -257,7 +257,7 @@ def list_project_papers(project_id: str) -> list[dict[str, Any]]:
             continue
         if child.name in seen:
             continue
-        if dir_has_paper_artifacts(child):
+        if dir_has_paper_artifacts(child) or _is_running(read_paper_status(child)):
             entries.append(paper_entry(project_id, child.name, child))
             seen.add(child.name)
 

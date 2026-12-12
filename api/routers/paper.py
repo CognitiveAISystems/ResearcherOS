@@ -34,6 +34,8 @@ from koi.paper.generator import (
     PDF_NAME,
     TEX_NAME,
     compile_paper_slot,
+    STY_NAME,
+    STY_SOURCE,
     draft_tex,
     generate_paper,
     paper_status,
@@ -141,10 +143,11 @@ def create_paper_draft(project_id: str, body: PaperDraftBody) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     slot = root / slug
     if not slot.exists():
-        # Publish both files together so readers never see a partial draft.
+        # Publish all files together so readers never see a partial draft.
         with TemporaryDirectory(dir=root, prefix=".new-paper-") as tmp:
             staging = Path(tmp)
             (staging / TEX_NAME).write_text(draft_tex(title), encoding="utf-8")
+            shutil.copyfile(STY_SOURCE, staging / STY_NAME)
             write_paper_meta(staging, {"title": title})
             try:
                 staging.rename(slot)

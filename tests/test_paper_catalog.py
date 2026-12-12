@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,7 +68,19 @@ class PaperCatalogTests(unittest.TestCase):
             self.assertEqual(papers[0]["slug"], "talking-heads-operator")
             self.assertEqual(papers[0]["title"], "TalkingHeads Operator")
 
-    def test_status_only_dir_is_not_listed(self) -> None:
+    def test_first_generation_visible_before_tex_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "status.json").write_text(json.dumps({
+                "state": "running", "started_at": datetime.now(timezone.utc).isoformat(),
+            }))
+            with patch("koi.paper.catalog.paper_dir", return_value=root):
+                paper, = list_project_papers("demo")
+            self.assertEqual(paper["slug"], DEFAULT_PAPER_SLUG)
+            self.assertEqual(paper["state"], "running")
+            self.assertFalse(paper["tex_exists"])
+
+    def test_stale_status_only_dir_is_not_listed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paper_root = Path(tmp) / "paper"
             paper_root.mkdir()

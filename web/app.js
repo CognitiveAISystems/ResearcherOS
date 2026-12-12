@@ -14615,6 +14615,7 @@ async function refreshPaperStatus({ quiet = false } = {}) {
 }
 
 async function requestPaperGeneration() {
+  const scope = paperState.listRequest;
   const entry = activePaperEntry();
   const projectId = entry?.project_id || paperScopeProjectIds()[0];
   if (!projectId) return;
@@ -14632,8 +14633,12 @@ async function requestPaperGeneration() {
       updatePaperInboxNotice();
       void copyPaperInboxBootstrap(document.getElementById("paper-inbox-message-status"));
     }
-    await loadProjectPapers();
-    if (res?.slug) paperState.activeKey = `${projectId}:${res.slug}`;
+    if (scope !== paperState.listRequest || !isPaperModalOpen()) return;
+    // A failed first run can disappear from the catalog before the first poll.
+    if (!entry) {
+      paperState.papers.push({ ...res.status, project_id: projectId, slug });
+    }
+    paperState.activeKey = paperTabKey({ project_id: projectId, slug });
     renderPaperTabs();
   } catch (err) {
     hidePaperLoader();

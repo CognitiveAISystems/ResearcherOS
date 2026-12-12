@@ -58,6 +58,8 @@ def test_create_paper_tab_and_retry(files_api):
     slug = response.json()["slug"]
     tex = root / slug / "main.tex"
     assert r"\title{Сравнение A \& B}" in tex.read_text()
+    assert r"\usepackage[preprint]{neurips_2025}" in tex.read_text()
+    assert (tex.parent / "neurips_2025.sty").stat().st_size > 0
     tex.write_text("User edits")
     assert client.post(endpoint, json=payload).json()["slug"] == slug
     assert tex.read_text() == "User edits"

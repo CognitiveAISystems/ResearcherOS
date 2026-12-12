@@ -392,14 +392,12 @@ def latex_escape(text: str) -> str:
 
 
 def draft_tex(title: str) -> str:
-    lines = [r"\documentclass{article}"]
+    lines = [PREAMBLE]
     if re.search(r"[А-Яа-яЁё]", title):
         lines.extend((
-            r"\usepackage{iftex}",
             r"\ifPDFTeX",
-            r"  \usepackage[T2A]{fontenc}",
+            r"  \usepackage[T1,T2A]{fontenc}",
             r"\else",
-            r"  \usepackage{fontspec}",
             r"  \IfFontExistsTF{DejaVu Serif}{\setmainfont{DejaVu Serif}}{}",
             r"\fi",
         ))
