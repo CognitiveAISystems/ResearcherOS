@@ -4386,7 +4386,9 @@ async function init() {
     setInterval(() => {
       if (!document.hidden) void refreshLiteratureHistory();
     }, LITERATURE_CLUSTER_POLL_MS);
-    await restoreRelatedWorkOnLoad();
+    const review = new URLSearchParams(location.search).get("review");
+    if (review) await openLiteratureHistoryRun(review);
+    else await restoreRelatedWorkOnLoad();
   } catch (err) {
     setLiteratureStatus(`Ошибка загрузки: ${err.message}`, true);
   }

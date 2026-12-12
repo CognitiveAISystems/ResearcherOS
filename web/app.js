@@ -9591,7 +9591,7 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
         }
       }
       return (
-        `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}">` +
+        `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}" data-answered-at="${escapeHtml(item.answered_at || "")}">` +
         (item.purpose === "git_notice" ? "" : `<div class="agent-chat-q-row">` +
         `<p class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : escapeHtml(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</p>` +
         agentChatDeliveryHtml(item) +
@@ -9611,9 +9611,25 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
     for (const detail of log.querySelectorAll("[data-git-detail]")) detail.open = expandedGitDetails.has(detail.dataset.gitDetail);
     bindGitPanel(log, mainConversations.row);
   }
+  const notice = mainConversations?.notification;
+  if (notice) {
+    const source = notificationSource(mainConversations.row);
+    const line = document.createElement("p");
+    line.textContent = source.title + " ";
+    if (source.href) {
+      const link = document.createElement("a");
+      link.href = source.href; link.textContent = source.action; line.append(link);
+    }
+    log.prepend(line);
+  }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });
   refreshInlineLoaderHints(log);
-  if (completedId) {
+  const target = notice?.focusPending && log.querySelector(`[data-id="${CSS.escape(notice.answerId)}"] .agent-chat-reply`);
+  if (target) {
+    log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    notice.focusPending = false;
+    mainConversations.scheduleRead();
+  } else if (completedId) {
     log.querySelector(`[data-id="${CSS.escape(completedId)}"] .git-operation-result`)?.scrollIntoView({block: "nearest"});
   } else if (stickToBottom) {
     log.scrollTop = log.scrollHeight;
@@ -10315,14 +10331,45 @@ let agentBellUnread = 0;
 let agentBellRequest = 0;
 const agentBellHistory = new Map();
 
+const notificationObjectTitles = new Map();
+
+function notificationSource(row) {
+  const project = state.lab?.projectsById?.[row.project_id];
+  const board = getBoard(project, row.board_id);
+  const path = row.document_path || row.knowledge_paths?.[0];
+  const review = row.review_id || row.literature_run_id;
+  const params = new URLSearchParams({project: row.project_id || ""});
+  let area = "Дерево", object = "", action = "Открыть дерево", page = location.pathname;
+  if (row.card_id || row.board_id) {
+    area = row.card_id ? "Отчёт" : "Канбан";
+    action = row.card_id ? "Открыть отчёт" : "Открыть канбан";
+    params.set("board", row.board_id);
+    if (row.card_id) params.set("card", row.card_id);
+    object = row.card_id ? board?.cards?.find(c => c.id === row.card_id)?.title : project?.nodes?.find(n => n.id === board?.owner_node_id)?.title;
+  } else if (row.kind === "canvas") {
+    area = "Холст"; action = "Открыть холст"; params.set("canvas", "1");
+  } else if (row.kind === "knowledge") {
+    area = "Знания"; action = path ? "Открыть документ" : "Открыть знания"; params.set("knowledge", "1");
+    if (path) { params.set("path", path); object = path.split("/").pop().replace(/\.md$/i, ""); }
+  } else if (row.kind === "paper") {
+    area = "Статья"; action = "Открыть статью"; object = row.paper_slug; params.set("paper", row.paper_slug);
+  } else if (["literature_chat", "literature", "morphology", "morphology_explain"].includes(row.kind)) {
+    area = "Литература"; action = review ? "Открыть обзор" : "Открыть литературу"; page = "literature.html";
+    if (review) { params.set("review", review); object = row.review_title || review; }
+  } else if (row.kind === "git_sync") area = "Синхронизация Git";
+  const tree = mainConversations.titleForScope?.(row) || project?.title || row.project_id;
+  return {title: row.project_id ? ["Агент в " + tree, area, notificationObjectTitles.get(row.id) || object].filter(Boolean).join(" · ") : "Агент в общем чате",
+    href: row.project_id ? page + "?" + params : null, action};
+}
+
 async function refreshAgentMessageBell(includeHistory = false) {
   const request = ++agentBellRequest;
   const list = document.getElementById("rq-bell-list");
   const empty = document.getElementById("rq-bell-empty");
   try {
-    const [{ items = [] }] = await Promise.all([KoiApi.listConversations(), restoreArchivedTrees()]);
+    const { items = [] } = await KoiApi.listConversations();
     if (request !== agentBellRequest) return;
-    const visible = items.filter(row => !row.archived && isMonitorProjectAllowed(row.project_id));
+    const visible = items.filter(row => !row.archived);
     agentBellUnread = visible.reduce((sum, row) => sum + (row.unread_count ?? Number(Boolean(row.unread))), 0);
     updateRqBellBadge();
     if (!includeHistory || !rqBellPanelOpen) return;
@@ -10335,7 +10382,7 @@ async function refreshAgentMessageBell(includeHistory = false) {
         const history = cached?.messages || [];
         const latest = history.some(({ id }) => id === row.latest_answer_id);
         const preview = !latest ? [{
-          answered_at: row.latest_answer_at,
+          id: row.latest_answer_id, answered_at: row.latest_answer_at,
           answer: row.last_message_role === "assistant" ? row.last_message_preview : "Открыть переписку",
         }] : [];
         return [...history, ...preview].map((item) => ({ row, item }));
@@ -10346,7 +10393,7 @@ async function refreshAgentMessageBell(includeHistory = false) {
         if (item.answered_at > (row.read_through || "")) li.classList.add("is-unread");
         const card = document.createElement("article");
         renderMessageCard(card, {
-          title: row.project_id ? `Агент в tree/${row.project_id}` : row.title || "Общий чат",
+          title: notificationSource(row).title,
           author: String(item.cli_agent || row.backend || "Агент"),
           text: item.answer,
           date: item.answered_at,
@@ -10354,12 +10401,12 @@ async function refreshAgentMessageBell(includeHistory = false) {
           decision: item.priority === "decision",
           openChat: async () => {
             if (!mainConversations) return;
-            if (mainConversations.contextScope && await researchChatNavigation?.leaveContext() === false) return;
             setRqBellPanelOpen(false);
-            await mainConversations.select(row);
+            await mainConversations.openNotification(row, item.id);
             await refreshAgentMessageBell();
           },
         });
+        card.onclick = event => { if (!event.target.closest("button")) card.querySelector("button")?.click(); };
         li.append(card);
         return li;
       }));
@@ -10368,6 +10415,23 @@ async function refreshAgentMessageBell(includeHistory = false) {
       empty.classList.toggle("hidden", Boolean(messages.length) && !failed);
     };
     renderMessages(false, true);
+    const projects = new Set(chats.map(row => row.project_id).filter(Boolean));
+    await Promise.allSettled([...projects].flatMap(project => {
+      const rows = chats.filter(row => row.project_id === project);
+      const requests = [];
+      if (rows.some(row => row.paper_slug)) requests.push(KoiApi.listProjectPapers(project).then(({papers}) => {
+        for (const row of rows.filter(row => row.paper_slug)) {
+          notificationObjectTitles.set(row.id, papers?.find(p => p.slug === row.paper_slug)?.title);
+        }
+      }));
+      if (rows.some(row => row.review_id || row.literature_run_id)) requests.push(KoiApi.listLiteratureRuns(project).then(({runs}) => {
+        for (const row of rows.filter(row => row.review_id || row.literature_run_id)) {
+          notificationObjectTitles.set(row.id, runs?.find(r => (r.run_id || r.query_hash) === (row.review_id || row.literature_run_id))?.question);
+        }
+      }));
+      return requests;
+    }));
+    if (request !== agentBellRequest || !rqBellPanelOpen) return;
     let failed = false;
     for (let i = 0; i < chats.length; i += 6) {
       const results = await Promise.allSettled(chats.slice(i, i + 6).map(async (row) => {
@@ -11035,8 +11099,10 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
       }
     }
     if (!knowledge.classList.contains("hidden")) hideModal("knowledge-modal");
+    const leavingLiterature = !literature.hidden;
     literature.hidden = true;
     updateSelection();
+    if (leavingLiterature) void syncWorkspaceChatContext();
   }
   dock.addEventListener("click", event => {
     const button = event.target.closest(".workspace-dock__item");
@@ -11051,6 +11117,12 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     event.preventDefault();
     openLiterature();
   }, true);
+  window.addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== literature.contentWindow ||
+        event.data?.type !== "literature-scope" || event.data.project !== literature.dataset.projectId) return;
+    literature.dataset.reviewId = event.data.review || "";
+    if (!literature.hidden) void syncWorkspaceChatContext();
+  });
   function openLiterature() {
     const url = new URL(related.href);
     url.searchParams.set("embedded", "1");
@@ -11064,6 +11136,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     }
     literature.hidden = false;
     updateSelection();
+    void syncWorkspaceChatContext();
   }
   for (const section of document.querySelectorAll(".conversation-rail")) {
     section.addEventListener("click", event => {
@@ -11110,10 +11183,8 @@ function initUnifiedNavigation() {
   const panel = document.getElementById("agent-chat-panel");
   workspace.prepend(panel);
   const layout = panel.querySelector(".conversation-layout");
-    const leavingLiterature = !literature.hidden;
   layout.prepend(layout.querySelector(".conversation-rail"), sidebar);
   const toolbar = document.querySelector(".topbar-row > .toolbar");
-    if (leavingLiterature) void syncWorkspaceChatContext();
   const chatToggle = document.getElementById("btn-agent-chat");
   chatToggle.setAttribute("aria-controls", "agent-chat-panel");
   chatToggle.classList.remove("btn-chat-toggle");
@@ -11128,12 +11199,6 @@ function initUnifiedNavigation() {
   const dock = document.querySelector(".workspace-dock");
   const treeLink = document.createElement("a");
   treeLink.className = "workspace-dock__item";
-  window.addEventListener("message", event => {
-    if (event.origin !== location.origin || event.source !== literature.contentWindow ||
-        event.data?.type !== "literature-scope" || event.data.project !== literature.dataset.projectId) return;
-    literature.dataset.reviewId = event.data.review || "";
-    if (!literature.hidden) void syncWorkspaceChatContext();
-  });
   treeLink.href = "#mindmap-viewport";
   treeLink.title = "Деревья";
   treeLink.setAttribute("aria-label", "Деревья");
@@ -11143,7 +11208,6 @@ function initUnifiedNavigation() {
   dock.prepend(treeLink);
   mountResearchWorkspace(workspace, dock, treeLink);
   dock.setAttribute("aria-label", "Рабочие области");
-    void syncWorkspaceChatContext();
   toolbar.before(dock);
   document.getElementById("agent-chat-panel").classList.remove("hidden");
   syncWorkspaceSidebarToggle(true);
@@ -11201,6 +11265,14 @@ function initUnifiedNavigation() {
       return switchProject(id);
     },
     leaveContext: async () => {
+      const canvas = workspace.querySelector(".project-canvas[open]");
+      if (canvas && !await canvas.leaveCanvas()) return false;
+      const literature = document.getElementById("literature-workspace");
+      if (literature && !literature.hidden) treeLink.click();
+      if (!document.getElementById("paper-modal").classList.contains("hidden")) {
+        document.querySelector("#paper-modal .modal-close")?.click();
+        if (!document.getElementById("paper-modal").classList.contains("hidden")) return false;
+      }
       if (!document.getElementById("card-report-modal").classList.contains("hidden")) {
         await closeReportModal();
         if (!document.getElementById("card-report-modal").classList.contains("hidden")) return false;
@@ -11262,14 +11334,6 @@ function initUnifiedNavigation() {
     event.stopImmediatePropagation();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-researcheros-tree', title.dataset.archiveTreeId);
-      const canvas = workspace.querySelector(".project-canvas[open]");
-      if (canvas && !await canvas.leaveCanvas()) return false;
-      const literature = document.getElementById("literature-workspace");
-      if (literature && !literature.hidden) treeLink.click();
-      if (!document.getElementById("paper-modal").classList.contains("hidden")) {
-        document.querySelector("#paper-modal .modal-close")?.click();
-        if (!document.getElementById("paper-modal").classList.contains("hidden")) return false;
-      }
     title.classList.add('is-dragging'); sidebar.classList.add('is-tree-dragging');
     mainConversations.dragging = true;
   }, true);
@@ -11299,10 +11363,13 @@ function initUnifiedNavigation() {
   });
 }
 
+window.addEventListener("project-canvas-context", () => void syncWorkspaceChatContext());
+
 async function syncWorkspaceChatContext() {
   if (isHubMode() || !usesChatNavigation() || !mainConversations) return;
   const visible = id => !document.getElementById(id).classList.contains("hidden");
   let scope = null, title = "";
+  const frame = document.getElementById("literature-workspace");
   const paper = visible("paper-modal") && activePaperEntry();
   const canvas = document.querySelector(".project-canvas[open]");
   if (canvas) {
@@ -11356,13 +11423,10 @@ function renderUnifiedNavigation(controller = mainConversations) {
   for (const title of list.querySelectorAll(".project-list__btn")) {
     const row = title.closest(".project-list__row");
     const item = row.parentElement;
-window.addEventListener("project-canvas-context", () => void syncWorkspaceChatContext());
-
     item.classList.add("conversation-group");
     const composite = composites.find(c => c.id === title.dataset.compositeId);
     const pid = title.dataset.projectId || title.dataset.branchId || (composite?.member_ids?.length === 1 ? composite.member_ids[0] : null);
     const key = title.dataset.compositeId ? "composite:" + title.dataset.compositeId : pid;
-  const frame = document.getElementById("literature-workspace");
     if (!title.querySelector(".unified-tree-title")) {
       const text = document.createElement("span"); text.className = "unified-tree-title";
       text.textContent = title.textContent.trim().replace(/^[⎇↳]\s*/, "");
@@ -11502,7 +11566,9 @@ function initAgentChat() {
   void refreshCliAgents();
   document.getElementById("btn-chat-collapse")?.addEventListener("click", () => {
     document.getElementById("workspace").classList.remove("is-chat-list-hidden");
+    mainConversations.closeNotification();
     toggleAgentChatPanel(false);
+    void refreshAgentChat();
     if (knowledgeChatContext) {
       const trigger = knowledgeChatContext.trigger;
       (trigger?.isConnected ? trigger : document.querySelector("#knowledge-modal .modal-close"))?.focus();
@@ -11844,6 +11910,7 @@ async function openKnowledgeModal() {
   knowledgeState.tab = "index";
   knowledgeState.docPath = null;
   showModal("knowledge-modal");
+  syncKnowledgeDocumentChats();
   await loadKnowledgeTab();
 }
 
@@ -11910,7 +11977,6 @@ function paperCommentQuoteHtml(snippet) {
   return `<blockquote class="paper-comment-card__quote">${snippet}</blockquote>`;
 }
 
-  syncKnowledgeDocumentChats();
 function markPaperCopyButton(btn, copied = true) {
   if (!btn) return;
   const iconEl = btn.querySelector(".paper-comment-btn__icon");
@@ -14879,7 +14945,13 @@ async function init() {
       if (cardParams.has("path")) await openKnowledgeDocumentPage(requestedProjectId, cardParams.get("path"), false);
       if (cardParams.has("discuss")) void openKnowledgeChat({projectId: requestedProjectId, path: cardParams.get("discuss")});
     }
+    if (cardParams.has("canvas")) await openActiveProjectCanvas();
     if (cardParams.has("card")) await openChatCard(cardParams);
+    else if (cardParams.has("board")) {
+      const board = getBoard(state.project, cardParams.get("board"));
+      const node = state.project?.nodes.find(n => n.id === board?.owner_node_id);
+      if (node) openKanbanModal(node);
+    }
   } catch (err) {
     console.error("ResearcherOS init failed:", err);
     setStatus(

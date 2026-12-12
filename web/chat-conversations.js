@@ -275,6 +275,7 @@ export class ChatConversations {
   setContext(scope) {
     if (JSON.stringify(scope) === JSON.stringify(this.contextScope)) return false;
     this.rememberDraft();
+    this.closeNotification();
     this.contextSelections.set(JSON.stringify(this.contextScope), this.row);
     this.contextScope = scope;
     this.currentProjectOnly = Boolean(scope);
@@ -319,7 +320,24 @@ export class ChatConversations {
     this.attachmentList.hidden = !files.length;
   }
 
+  closeNotification() {
+    if (!this.notification) return;
+    this.rememberDraft();
+    this.row = this.notification.previous;
+    this.notification = null;
+    this.live = null;
+    this.epoch++;
+    this.restoreDraft();
+  }
+
+  async openNotification(row, answerId) {
+    const previous = this.notification ? this.notification.previous : this.row;
+    this.notification = {id: row.id, answerId, previous, focusPending: true};
+    await this.select(row);
+  }
+
   acceptsScope(scope) {
+    if (this.notification && scope?.id === this.notification.id) return true;
     const context = this.main && this.contextScope;
     if (context?.paper_slug && scope?.paper_slug !== context.paper_slug) return false;
     if (context?.document_path && scope?.document_path !== context.document_path && !scope?.knowledge_paths?.includes(context.document_path)) return false;
@@ -332,6 +350,7 @@ export class ChatConversations {
 
   async select(row) {
     if (!row || !this.acceptsScope(row)) return;
+    if (this.notification && row.id !== this.notification.id) this.closeNotification();
     this.showNavigation(false);
     if (this.row?.id === row.id) { if (this.main) await this.changed(); this.input.focus(); return; }
     this.rememberDraft();
@@ -377,6 +396,7 @@ export class ChatConversations {
   }
 
   reset() {
+    this.closeNotification();
     this.rememberDraft();
     this.row = null;
     this.live = null; this.syncSendButton();
@@ -403,7 +423,7 @@ export class ChatConversations {
     if (epoch !== this.epoch || scopeKey !== JSON.stringify(this.scope())) return null;
     this.rows = data.items || [];
     this.rows = this.rows.filter(row => this.acceptsScope(row));
-    if (this.row && !this.rows.some(r => r.id === this.row.id)) {
+    if (this.row && !this.notification && !this.rows.some(r => r.id === this.row.id)) {
       this.rememberDraft(); this.row = null; this.input.value = ""; this.setAttachments([]);
     }
     if (!this.row && this.rows.length) {
@@ -555,27 +575,30 @@ export class ChatConversations {
   }
 
   visibleReply() {
+    if (this.main && this.layout.closest(".unified-navigation") && !this.layout.closest(".is-chat-open")) return null;
     if (!this.row?.unread || !this.log || document.hidden || !document.hasFocus() || getComputedStyle(this.log).visibility !== 'visible') return null;
-    const reply = this.log.querySelector(`[data-id="${CSS.escape(this.row.latest_answer_id || '')}"] .agent-chat-reply`);
+    const answerId = this.notification?.answerId || this.row.latest_answer_id;
+    const reply = this.log.querySelector(`[data-id="${CSS.escape(answerId || '')}"] .agent-chat-reply`);
     if (!reply) return null;
+    const answeredAt = reply.closest("[data-id]")?.dataset.answeredAt;
+    if (answeredAt && answeredAt <= (this.row.read_through || "")) return null;
     const area = this.log.getBoundingClientRect(), rect = reply.getBoundingClientRect();
     const exposed = document.elementFromPoint((area.left + area.right) / 2, Math.min(rect.bottom, area.bottom) - 2);
-    return area.height > 0 && rect.bottom <= area.bottom + 2 && rect.bottom > area.top && this.log.contains(exposed) ? this.row.latest_answer_id : null;
+    return area.height > 0 && rect.top < area.bottom && rect.bottom > area.top && this.log.contains(exposed) ? answerId : null;
   }
 
   scheduleRead() {
     const id = this.visibleReply(), cid = this.row?.id;
     const previous = this.controls.querySelector('.conversation-new-reply');
-    const offscreen = this.row?.unread && !id && this.log && getComputedStyle(this.log).visibility === 'visible' && this.log.getBoundingClientRect().height > 0;
+    const offscreen = this.row?.unread && (!id || id !== this.row.latest_answer_id) && this.log && getComputedStyle(this.log).visibility === 'visible' && this.log.getBoundingClientRect().height > 0;
     if (offscreen && !previous) {
       const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'btn conversation-new-reply';
       jump.textContent = 'Новый ответ ↓';
-      jump.onclick = () => { this.log.scrollTop = this.log.scrollHeight; this.scheduleRead(); };
+      jump.onclick = () => { if (this.notification) this.notification.answerId = this.row.latest_answer_id; this.log.scrollTop = this.log.scrollHeight; this.scheduleRead(); };
       this.controls.append(jump);
     } else if (!offscreen) previous?.remove();
     const candidate = id ? `${cid}/${id}` : null;
     if (candidate && candidate === this.readCandidate && this.readTimer) return;
-    if (this.main && this.layout.closest(".unified-navigation") && !this.layout.closest(".is-chat-open")) return null;
     clearTimeout(this.readTimer);
     this.readCandidate = candidate;
     if (!id || !this.api.markConversationRead) return;
