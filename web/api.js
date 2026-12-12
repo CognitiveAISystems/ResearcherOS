@@ -244,6 +244,9 @@ export const KoiApi = {
       body: JSON.stringify({ query, limit, papers }),
     }),
   listProjects: () => api("/projects"),
+  renameTree: (tree_id, name) => api("/projects/tree-name", {
+    method: "POST", body: JSON.stringify({ tree_id, name }),
+  }),
   listProjectsGrouped: () => api("/projects/grouped"),
   undoTreeMove: (token) => api(`/programs/move-tree/${encodeURIComponent(token)}/undo`, { method: "POST" }),
   moveProgramTree: (treeId, sourceId, destinationId, beforeId) =>

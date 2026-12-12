@@ -361,13 +361,14 @@
   cursor: pointer;
 }
 .tree-context__trail .liquid-icon { width: 16px; height: 16px; }
-.tree-context__trail .tree-context__program {
+.tree-context__trail :is(.tree-context__program, .tree-context__name) {
   display: block;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.tree-context__trail .tree-context__name { flex-shrink: 0; max-width: 52%; }
 .tree-context__trail > [hidden] { display: none; }
 .tree-context__trail button[aria-current] { color: var(--shell-text); font-weight: 700; }
 .tree-context__trail button:hover, .tree-context__control:hover { background: var(--shell-workspace); }
@@ -1055,7 +1056,17 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .lab-project-fram
   left: 22px;
   color: var(--shell-muted, var(--muted));
   font: 600 22px/1.2 "ResearchOS Inter", system-ui, sans-serif;
-  pointer-events: none;
+  pointer-events: auto;
+  max-width: calc(100% - 180px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:is(.lab-project-frame__label, .tree-context__name)[contenteditable] {
+  min-width: 8ch;
+  cursor: text;
+  user-select: text;
+  outline: 2px solid var(--shell-accent);
 }
 
 /* Canvas click focus does not frame the entire workspace. */

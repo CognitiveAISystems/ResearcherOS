@@ -274,6 +274,12 @@ def grouped_projects() -> dict[str, Any]:
 def _grouped_projects() -> dict[str, Any]:
     from koi.projects.composites import list_composites_summary
 
+    from koi.adapters.tree_names import tree_names
+
+    try:
+        names = tree_names()
+    except (OSError, ValueError):
+        names = {}
     all_projects = {p["id"]: p for p in list_project_summaries()}
     composites = list_composites_summary()
     programs, orders = _program_index()
@@ -316,6 +322,7 @@ def _grouped_projects() -> dict[str, Any]:
         "composites": composites,
         "groups": groups,
         "ungrouped": ungrouped,
+        "tree_names": names,
     }
 
 

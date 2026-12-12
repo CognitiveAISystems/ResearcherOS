@@ -2712,7 +2712,7 @@ function labNavigationSnapshot() {
   const groupEntries = (group) => programLayoutItems(group, state.lab.hiddenMemberIds)
     .map(({ id, title }) => {
       const archived = isTreeArchived(id);
-      return { id, title: state.lab.projectsById[id]?.title || title, archived, hidden: archived || isLabTreeHidden(id) };
+      return { id, name: grouped.tree_names?.[id], title: state.lab.projectsById[id]?.title || title, archived, hidden: archived || isLabTreeHidden(id) };
     });
   const directoryPrograms = (grouped.groups || []).map((group) => ({ id: group.id, title: group.title || "Без программы", entries: groupEntries(group) }));
   if (grouped.ungrouped?.length) {
@@ -3176,7 +3176,11 @@ async function loadLab() {
 
 function wireMapNodeTitle(el, node, open, activate = () => {}, selectOnClick = false, saveTitle = next => patchNodeFields(node.id, { title: next })) {
   const title = el.querySelector(".node-title");
-  let clickTimer;
+  wireInlineTitle(el, title, node, open, activate, selectOnClick, saveTitle, "Имя узла");
+}
+
+function wireInlineTitle(el, title, node, open, activate, selectOnClick, saveTitle, label, allowEmpty = false) {
+  let original, clickTimer;
   let editing = false;
   const finish = async (cancel = false, restoreFocus = false) => {
     if (!editing) return;
@@ -3185,11 +3189,11 @@ function wireMapNodeTitle(el, node, open, activate = () => {}, selectOnClick = f
     title.removeAttribute("contenteditable");
     title.removeAttribute("role");
     title.removeAttribute("aria-label");
-    title.textContent = displayTitle(node);
-    if (!cancel && next && next !== node.title) {
+    title.textContent = original;
+    if (!cancel && (next || allowEmpty) && next !== node.title) {
       activate();
       await saveTitle(next);
-      if (el.isConnected && node.title === next) title.textContent = next;
+      if (!allowEmpty && el.isConnected && node.title === next) title.textContent = next;
     }
     if (restoreFocus && el.isConnected) el.focus();
   };
@@ -3206,11 +3210,12 @@ function wireMapNodeTitle(el, node, open, activate = () => {}, selectOnClick = f
     event.stopPropagation();
     clearTimeout(clickTimer);
     if (editing) return;
+    original = title.textContent;
     editing = true;
     title.textContent = node.title;
     title.contentEditable = "plaintext-only";
     title.setAttribute("role", "textbox");
-    title.setAttribute("aria-label", "Имя узла");
+    title.setAttribute("aria-label", label);
     title.focus();
     const selection = window.getSelection();
     selection.selectAllChildren(title);
@@ -3224,6 +3229,25 @@ function wireMapNodeTitle(el, node, open, activate = () => {}, selectOnClick = f
     }
   });
   title.addEventListener("blur", () => void finish());
+}
+
+function wireTreeName(title, getId, open) {
+  title.title = "Дважды щёлкните, чтобы изменить имя дерева";
+  const model = { get title() { return state.lab?.grouped.tree_names?.[getId()] || ""; } };
+  wireInlineTitle(title, title, model, open, () => {}, false, async next => {
+    const id = getId();
+    if (!id || !state.lab) return;
+    try {
+      const { name } = await KoiApi.renameTree(id, next);
+      const grouped = state.lab.grouped;
+      (grouped.tree_names ??= {})[id] = name;
+      populateTreeContext(grouped, state.project?.id);
+      renderLabMindmap({ preserveCamera: true });
+      scheduleLabNavigationRender();
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  }, "Имя дерева", true);
 }
 
 function bindCanvasDrag(el, getElements, save, preview) {
@@ -3470,7 +3494,9 @@ function renderLabMindmap(options = {}) {
     const row = fullLayout.programs[region.row];
     const name = document.createElement("span");
     name.className = "lab-project-frame__label";
-    name.textContent = `${row.title} · дерево ${region.column + 1}`;
+    const treeName = state.lab.grouped.tree_names?.[placement.project.id];
+    name.textContent = `${row.title} · ${treeName || `дерево ${region.column + 1}`}`;
+    if (!isHubMode()) wireTreeName(name, () => placement.project.id, () => frame.click());
     frame.append(name);
     frame.setAttribute("aria-label", `Проект: ${region.title}`);
     frame.addEventListener("click", (e) => {
@@ -8602,7 +8628,9 @@ function populateTreeContext(grouped, currentId) {
     for (const tree of programLayoutItems(group, hidden)) {
       if (isTreeArchived(tree.id)) continue;
       const number = options.childElementCount + 1;
-      const option = new Option(`Дерево ${number} — ${tree.title}`, tree.id);
+      const name = grouped.tree_names?.[tree.id];
+      const option = new Option(`${name || `Дерево ${number}`} — ${tree.title}`, tree.id);
+      option.dataset.name = name || "";
       option.dataset.number = number;
       options.append(option);
     }
@@ -8621,7 +8649,7 @@ function syncTreeContext(id) {
   const program = path.querySelector(".tree-context__program");
   program.textContent = program.title = option?.parentElement.label || "";
   const tree = path.querySelector(".tree-context__name");
-  tree.textContent = option ? `дерево ${option.dataset.number}` : "";
+  tree.textContent = option ? option.dataset.name || `дерево ${option.dataset.number}` : "";
   tree.title = option?.textContent || "";
   for (const element of [program, tree, ...path.querySelectorAll(".tree-context__trail > span")]) {
     element.hidden = !option;
@@ -11038,8 +11066,10 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
 
   const select = document.getElementById("tree-context-select");
   const path = select.closest("nav");
-  path.addEventListener("click", async event => {
-    const level = event.target.closest("[data-path-level]")?.dataset.pathLevel;
+  const treeLabel = path.querySelector(".tree-context__name");
+  if (!isHubMode()) wireTreeName(treeLabel, () => select.value, () => openLevel("tree"));
+  path.addEventListener("click", event => openLevel(event.target.closest("[data-path-level]")?.dataset.pathLevel));
+  async function openLevel(level) {
     if (!level) return;
     if (activeTool() !== treeLink) {
       if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
@@ -11049,7 +11079,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
       if (activeTool() !== treeLink) return;
     }
     labNavigation?.goToLevel(level);
-  });
+  }
   select.addEventListener("change", async () => {
     const target = select.value;
     syncTreeContext(state.project?.id);

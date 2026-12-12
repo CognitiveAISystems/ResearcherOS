@@ -199,7 +199,7 @@ export class LabNavigation {
         const title = document.createElement("strong");
         title.textContent = entry.title;
         const number = document.createElement("small");
-        number.textContent = entry.archived ? "В архиве" : `Дерево ${index + 1}`;
+        number.textContent = entry.archived ? "В архиве" : entry.name || `Дерево ${index + 1}`;
         text.append(title, number);
         const makeAction = (icon, label) => {
           const button = document.createElement("button");
@@ -375,7 +375,7 @@ export class LabNavigation {
       }
       const row = programs.find((program) => program.entries.some((entry) => entry.id === location?.id));
       const index = row?.entries.findIndex((entry) => entry.id === location.id);
-      this.mapStatus.textContent = row ? `Текущее: ${row.title} · дерево ${index + 1}` : "Центр холста вне дерева";
+      this.mapStatus.textContent = row ? `Текущее: ${row.title} · ${row.entries[index].name || `дерево ${index + 1}`}` : "Центр холста вне дерева";
       this.mapStatus.title = this.mapStatus.textContent;
     }
   }
@@ -384,7 +384,7 @@ export class LabNavigation {
     this.crumbs.replaceChildren();
     for (const [key, label, current] of [
       ["home", "⌂", mode === "chief"],
-      ...(projectId ? [["program", programTitle, mode === "teamlead"], ["tree", `дерево ${treeIndex + 1}`, mode === "researcher"]] : []),
+      ...(projectId ? [["program", programTitle, mode === "teamlead"], ["tree", entries[treeIndex]?.name || `дерево ${treeIndex + 1}`, mode === "researcher"]] : []),
     ]) {
       if (this.crumbs.childElementCount) this.crumbs.append(this.separator());
       const button = document.createElement("button");
@@ -409,7 +409,7 @@ export class LabNavigation {
       if (!target) continue;
       const row = programs.find((program) => program.entries.includes(target));
       button.dataset.projectId = target.id;
-      button.textContent = `${{ L: "←", R: "→", U: "↑", D: "↓" }[dir]} ${row.title} · дерево ${row.entries.indexOf(target) + 1}: ${target.title}`;
+      button.textContent = `${{ L: "←", R: "→", U: "↑", D: "↓" }[dir]} ${row.title} · ${target.name || `дерево ${row.entries.indexOf(target) + 1}`}: ${target.title}`;
       button.title = button.textContent;
     }
     const visiblePrograms = programs.flatMap((program, i) =>
@@ -420,7 +420,7 @@ export class LabNavigation {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.projectId = entry.id;
-      button.title = `Дерево ${i + 1}: ${entry.title}`;
+      button.title = `${entry.name || `Дерево ${i + 1}`}: ${entry.title}`;
       button.setAttribute("aria-label", button.title);
       if (entry.id === projectId) button.setAttribute("aria-current", "location");
       button.disabled = entry.hidden;

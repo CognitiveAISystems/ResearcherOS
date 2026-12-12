@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
+
+from koi.adapters.tree_names import set_tree_name
 
 from api.schemas import CreateProgramBody, MoveProgramTreeBody
 from koi.laboratory.programs import (
@@ -42,6 +44,15 @@ def post_program(body: CreateProgramBody) -> dict:
 @router.get("/projects/grouped")
 def projects_grouped() -> dict:
     return grouped_projects()
+
+
+@router.post("/projects/tree-name")
+def rename_tree(tree_id: str = Body(min_length=1), name: str = Body(max_length=100)) -> dict:
+    try:
+        set_tree_name(tree_id, name)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Не удалось сохранить имя. Проверьте tree/tree-names.json.") from exc
+    return {"name": name.strip()}
 
 
 @router.post("/programs/move-tree")
