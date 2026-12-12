@@ -32,7 +32,7 @@ async def smoke(url):
     runner._run_local_agent = reply
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={'width':1440, 'height':900}, timezone_id='America/New_York')
+        page = await browser.new_page(locale='ru-RU', viewport={'width':1440, 'height':900}, timezone_id='America/New_York')
         page.set_default_timeout(10000)
         errors = []
         creations = []
@@ -181,9 +181,9 @@ async def smoke(url):
         assert await quick.is_visible()
         quick_box = await quick.bounding_box()
         rail_box = await page.locator('#agent-chat-panel .conversation-rail').bounding_box()
-        theme_box = await page.locator('#btn-theme').bounding_box()
+        assert await page.locator('#btn-theme').count() == 0
         assert quick_box['x'] >= rail_box['x'] and quick_box['x'] + quick_box['width'] <= rail_box['x'] + rail_box['width']
-        assert quick_box['y'] >= theme_box['y'] + theme_box['height']
+        assert quick_box['y'] >= rail_box['y']
         assert await quick.evaluate("el=>el.parentElement.classList.contains('conversation-rail') && el.parentElement.lastElementChild===el")
         before_global = len(creations)
         await quick.click()

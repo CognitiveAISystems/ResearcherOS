@@ -289,8 +289,8 @@
   display: grid;
   --area-button-width: 44px;
   /* Keep the switcher centered over the available work pane. */
-  --header-sidebar: clamp(42px, var(--workspace-chat-edge, 0px), calc(100% - 5 * var(--area-button-width) - 16px));
-  grid-template-columns: var(--header-sidebar) minmax(0, 1fr) auto minmax(0, 1fr);
+  --header-sidebar: clamp(42px, var(--workspace-chat-edge, 0px), calc(100% - 5 * var(--area-button-width) - 108px));
+  grid-template-columns: var(--header-sidebar) minmax(0, 1fr) auto minmax(92px, 1fr);
   grid-template-areas: "brand . tools .";
   align-items: center;
   min-height: 39px;
@@ -298,7 +298,7 @@
 }
 
 [data-app-variant="quick"] .unified-workspace .topbar-start { grid-area: brand; }
-[data-app-variant="quick"] .unified-workspace .topbar-row > .toolbar { position: absolute; }
+[data-app-variant="quick"] .unified-workspace .topbar-row > .toolbar { grid-area: 1 / 4; justify-self: end; }
 [data-app-variant="quick"] .unified-workspace .topbar .tagline { display: none; }
 
 [data-app-variant="quick"] .unified-workspace .topbar .logo {

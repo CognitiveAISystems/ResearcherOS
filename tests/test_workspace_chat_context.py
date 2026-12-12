@@ -15,14 +15,14 @@ async def smoke(url):
     runner._run_local_agent = lambda *args, **kwargs: ('Ответ тестового CLI', 'codex')
     async with async_playwright() as p:
         browser=await p.chromium.launch()
-        page=await browser.new_page(viewport={'width':1440,'height':900})
+        page=await browser.new_page(locale='ru-RU', viewport={'width':1440,'height':900})
         errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
         await page.route('https://**/*',lambda route:route.abort())
         await page.goto(url+'?desktop=1',wait_until='networkidle')
         out=fixture.ROOT/'.run/ui-screenshots/workspace-context';out.mkdir(parents=True,exist_ok=True)
         assert not await page.locator('.topbar').is_visible()
         assert await page.locator('#btn-rq-bell').is_visible()
-        assert await page.locator('#agent-chat-panel .conversation-rail #btn-theme').is_visible()
+        assert await page.locator('#btn-theme').count() == 0
         assert (await page.locator('#workspace').bounding_box())['y'] == 0
         await page.locator('#btn-rq-bell').click()
         await page.locator('#rq-bell-panel').wait_for(state='visible')

@@ -212,7 +212,8 @@ def coordinator_prompt(item, context, *, resume_id=None):
         checkpoint = {'run': original, 'budget': dict(budget) if budget else None,
                       'participants': [a for a in agents if a['run_id'] == run_id]}
     engine = Path(__file__).resolve().parents[2]
-    skill = engine / 'agents' / 'skills' / 'koi-arbor-autoresearch' / 'SKILL.md'
+    from koi.agent_chat.language import localized
+    skill = localized(engine / 'agents' / 'skills' / 'koi-arbor-autoresearch' / 'SKILL.md', item)
     ideation = engine / 'agents' / 'skills' / 'arbor-agent-ideate' / 'SKILL.md'
     return (ideation.read_text(encoding='utf-8') + '\n\n'
             + skill.read_text(encoding='utf-8')) + '\n\n' + json.dumps({

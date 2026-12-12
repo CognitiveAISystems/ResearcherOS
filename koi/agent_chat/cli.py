@@ -114,9 +114,18 @@ def code_checkout(project_id: str) -> dict:
 
 
 def build_context(item_id: str) -> dict:
+    from koi.agent_chat.language import adapt_context
+    item = find_item(item_id)
+    ctx = _build_context(item_id, item)
+    if item.get("language") == "en":
+        ctx["language"] = "en"
+        adapt_context(ctx)
+    return ctx
+
+
+def _build_context(item_id: str, item) -> dict:
     from koi.adapters.agent_chat_queue import attachment_context
 
-    item = find_item(item_id)
     if item is None:
         raise SystemExit(f"Queue item not found: {item_id}")
 

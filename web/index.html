@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -18,12 +18,6 @@
       document.write('<link rel="stylesheet" href="/static/hub-overrides.css?v=17">');
     })();
   </script>
-  <script>
-    (function () {
-      var t = localStorage.getItem("koi-theme");
-      if (t !== "dark") document.documentElement.setAttribute("data-theme", "light");
-    })();
-  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -36,6 +30,7 @@
 <link rel="stylesheet" href="cli-install-dialog.css" />
   <script type="module" src="cli-install-start.js"></script>
   <link rel="stylesheet" href="./knowledge-dashboard.css">
+  <link rel="stylesheet" href="language.css" />
 </head>
 <body>
   <header class="topbar">
@@ -47,6 +42,11 @@
         </div>
       </div>
       <div class="toolbar">
+        <div class="language-switch" role="group" aria-label="Язык интерфейса">
+          <button type="button" lang="ru" aria-label="Русский">RU</button>
+          <span aria-hidden="true">|</span>
+          <button type="button" lang="en" aria-label="English">EN</button>
+        </div>
         <div class="rq-bell-wrap">
           <button
             type="button"
@@ -69,10 +69,6 @@
             <p id="rq-bell-empty" class="rq-bell-empty">Пока нет открытий — они появятся, когда в research.json появятся новые ответы (локально или после sync).</p>
           </div>
         </div>
-        <button type="button" id="btn-theme" class="btn btn-theme" title="Включить тёмную тему" aria-label="Включить тёмную тему">
-          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 15.4A8.5 8.5 0 0 1 8.6 3.7 8.5 8.5 0 1 0 20.3 15.4Z"/></svg>
-        </button>
         <button type="button" id="btn-agent-chat" class="btn btn-chat-toggle" aria-label="Открыть чат" title="Открыть чат" aria-expanded="false" aria-controls="agent-chat-panel">
           <span class="liquid-icon liquid-icon--ChatPencil" aria-hidden="true"></span>
         </button>
@@ -911,5 +907,7 @@
   <script type="module" src="app.js?v=20261101node-actions"></script>
   <script type="module" src="tooltips.js"></script>
 
+  <script src="english.js"></script>
+  <script src="language.js"></script>
 </body>
 </html>

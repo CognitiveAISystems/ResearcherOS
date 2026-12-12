@@ -19,8 +19,8 @@
       if (data?.type === "canvas-init" && !editor) {
         createRoot(document.getElementById("editor")).render(createElement(Excalidraw, {
           initialData: { ...data.scene, scrollToContent: true },
-          langCode: "ru-RU",
-          theme: data.theme === "light" ? "light" : "dark",
+          langCode: data.language === "en" ? "en" : "ru-RU",
+          theme: "light",
           excalidrawAPI: (api) => { editor = api; },
           onChange: (elements, appState, files) => {
             if (appState.isLoading) return;

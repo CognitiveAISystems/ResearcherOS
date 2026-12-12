@@ -107,7 +107,16 @@ def _run_private_agent(prompt: str, item_id: str) -> str:
 
 
 def _writer_prompt(context: dict, feedback: str = "") -> str:
-    skill = (SKILLS / "koi-grill-experiment" / "SKILL.md").read_text(encoding="utf-8")
+    from koi.agent_chat.language import localized
+    skill = localized(SKILLS / "koi-grill-experiment" / "SKILL.md", context).read_text(encoding="utf-8")
+    if context.get("language") == "en":
+        return ("Write the cumulative experiment setup in English. Do not answer the user or edit files. "
+                "Use the latest turn, history and document. Each reply answers the previous question. "
+                "A pending_question recommendation is unconfirmed. Prefer user answers to the draft, "
+                "retain agreed details, mark uncertainties open and never fabricate facts. Omit internal "
+                "IDs, paths, status and chat history. Return only one fenced report-setup block with JSON "
+                "string fields goal, setup and tasks. Use a single Markdown string of - [ ] lines for tasks. "
+                f"\nRules:\n{skill}\nFeedback:\n{feedback}\nContext:\n{json.dumps(context, ensure_ascii=False)}")
     return (
         context.get("glossary", {}).get("instructions", "") + "\n"
         + context.get("project_skill_instructions", "") + "\n"
@@ -134,7 +143,10 @@ def _writer_prompt(context: dict, feedback: str = "") -> str:
 
 def _replace_sections(source: str, proposal: dict[str, str]) -> str:
     result = source
-    for heading, key in (("Цель", "goal"), ("Постановка эксперимента", "setup"), ("Задачи", "tasks")):
+    headings = ("Goal", "Experiment setup", "Tasks") if re.search(
+        r"(?m)^## (Goal|Experiment setup|Tasks)$", source
+    ) else ("Цель", "Постановка эксперимента", "Задачи")
+    for heading, key in zip(headings, ("goal", "setup", "tasks")):
         pattern = rf"(?ms)^## {re.escape(heading)}\s*\n.*?(?=^## |\Z)"
         replacement = f"## {heading}\n\n{proposal[key].strip()}\n\n"
         if re.search(pattern, result):
@@ -145,7 +157,7 @@ def _replace_sections(source: str, proposal: dict[str, str]) -> str:
 
 
 def _setup_would_shrink(source: str, proposal: dict[str, str]) -> bool:
-    match = re.search(r"(?ms)^## Постановка эксперимента\s*\n(.*?)(?=^## |\Z)", source)
+    match = re.search(r"(?ms)^## (?:Постановка эксперимента|Experiment setup)\s*\n(.*?)(?=^## |\Z)", source)
     old = re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
     new = re.sub(r"\s+", " ", proposal["setup"]).strip()
     return len(old) > 200 and len(new) < len(old) * 0.75
@@ -169,7 +181,10 @@ def _process(key: str, item_id: str) -> None:
     card = next((c for c in board.cards if c.id == item["card_id"]), None) if board else None
     if not card:
         return
-    current = read_report(project, board.id, card.id, card.title)["content"]
+    document = read_report(project, board.id, card.id, card.title)
+    current = document["content"]
+    if item.get("language") == "en" and document.get("source") == "template":
+        current = "## Goal\n\n## Experiment setup\n\n## Tasks\n\n## Experiments\n\n## Results\n"
     context = build_context(item_id)
     context["current_document"] = current
     context["history"] = [*context.get("history", []), {"user": item["question"], "assistant": None}]
@@ -199,7 +214,7 @@ def _process(key: str, item_id: str) -> None:
         if not _latest(key, item_id):
             return
         latest_content = read_report(project, board.id, card.id, card.title)["content"]
-        if latest_content != current:
+        if latest_content != document["content"]:
             # Another writer or the human changed the document; a newer turn will retry.
             record(item_id, "Документ изменился во время подготовки; постановка не заменена.")
             return

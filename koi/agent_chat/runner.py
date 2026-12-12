@@ -39,6 +39,7 @@ from koi.adapters.workspace import get_workspace
 from koi.agent_chat import live
 from koi.agent_chat.auto import try_auto_answer  # noqa: F401 — тесты подменяют через модуль
 from koi.agent_chat.activity import record
+from koi.agent_chat.language import ENGLISH, SKILL_POLICY, adapt_context, localized
 from koi.agent_chat.cli import build_context, code_checkout
 from koi.agent_chat.formatting import no_cursor_key_warning
 from koi.agent_chat.report_grill import SKILLS
@@ -70,6 +71,9 @@ def _sdk_prompt(item_id: str) -> str:
     skills = context(item["project_id"], method_id=item.get("method_id"),
                      board_id=item.get("board_id"), card_id=item.get("card_id"), question=item.get("question", "")) if item.get("project_id") else {
                          "skill_creator_path": str(CREATOR), "project_skill_instructions": POLICY}
+    english = item.get("language") == "en"
+    if english:
+        adapt_context(skills)
     files = attachment_context(item)
     attached = ("\n\nПользователь приложил файлы к сообщению. Используй их как данные для задачи. "
                 "Список имён и локальных путей: " + json.dumps(files, ensure_ascii=False)) if files else ""
@@ -85,8 +89,9 @@ def _sdk_prompt(item_id: str) -> str:
             "В ответе кратко перечисли названия обычным текстом. Локальные пути и ссылки "
             "на файлы, карточки и отчёты добавляй только по явной просьбе пользователя.\n"
         )
-    return (prompt(item.get("project_id")) + "\n\n" + POLICY + "\n"
-            + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id) + knowledge_guidance)
+    return (prompt(item.get("project_id")) + "\n\n" + (SKILL_POLICY if english else POLICY) + "\n"
+            + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id) + knowledge_guidance
+            + ("\n" + ENGLISH if english else ""))
 
 
 def _base_sdk_prompt(item_id: str) -> str:
@@ -104,6 +109,7 @@ def _base_sdk_prompt(item_id: str) -> str:
             raise ValueError("Обзор литературы не найден")
         root = literature_dir(item["project_id"]) / run_id
         skill = _ws.engine_root / "agents/skills/literature-cluster-orchestrator/SKILL.md"
+        skill = localized(skill, item)
         if not skill.exists():
             skill = _ws.engine_root / ".cursor/skills/literature-cluster-orchestrator/SKILL.md"
         return (
@@ -161,7 +167,7 @@ def _base_sdk_prompt(item_id: str) -> str:
                "(даже если подходит только одно). После выбора исходный запрос продолжится "
                "через координатора Arbor. До выбора не запускай исследование и не создавай карточки.\n"
                if arbor_request else "")
-            + "Ответь по-русски.\n\nКонтекст:\n" + json.dumps(ctx, ensure_ascii=False, indent=2)
+            + ("Answer in English.\n\nContext:\n" if ctx.get("language") == "en" else "Ответь по-русски.\n\nКонтекст:\n") + json.dumps(ctx, ensure_ascii=False, indent=2)
         )
     if ctx.get("purpose") in ("report_grill", "grill_me"):
         from koi.agent_chat.report_grill import build_prompt
@@ -205,6 +211,10 @@ def _base_sdk_prompt(item_id: str) -> str:
             f"Контекст:\n{json.dumps(ctx, ensure_ascii=False, indent=2)}"
         )
     if ctx.get("purpose") == "question":
+        if ctx.get("language") == "en":
+            return ("Answer the question about the selected project and card. Check research_database "
+                    "first, then the report and related materials as needed. Do not modify files. "
+                    "State when evidence is insufficient.\n" + json.dumps(ctx, ensure_ascii=False))
         return (
             "Ответь на вопрос по выбранному проекту и карточке. Сначала проверь "
             "research_database, затем при необходимости текущий отчёт и другие "
@@ -212,6 +222,20 @@ def _base_sdk_prompt(item_id: str) -> str:
             "скажи об этом прямо. Ответь по-русски.\n\n"
             f"Контекст:\n{json.dumps(ctx, ensure_ascii=False, indent=2)}"
         )
+    if ctx.get("language") == "en":
+        return (
+            "Act as the ResearcherOS project researcher. Handle the requested question, analysis or "
+            "authorized edit within this project. Read AGENTS.md and relevant skills before editing. "
+            "For results check research_database then linked reports. For planning use koi-grill-experiment, "
+            "koi-report-review and koi-prose-style. When asked to prepare or revise a card setup, save an "
+            "initial working draft in its report under research_root after reading the card and context. "
+            "Update after reviewing evidence, decisions and feedback. Preserve confirmed details, existing "
+            "results and concurrent edits. Reread before writing. Flag open questions. Never fabricate "
+            "answers, parameters or results. Planning must not start runs or change status. Keep drafts "
+            "labelled until all reviewers pass. Immediately report each saved draft with its sequential "
+            "number, review in progress and final verified save in separate setup-progress fenced blocks. "
+            "Only claim completed actions. Name changed files and checks, or ask one clarifying question "
+            "if necessary.\nContext:\n" + json.dumps(ctx, ensure_ascii=False, indent=2))
     return (
         "Ты агент исследовательского проекта в ResearcherOS. Выполни запрос человека: "
         "это может быть вопрос, анализ, правка файла или другая работа в проекте. "
@@ -440,8 +464,9 @@ def _run_local_agent(
 def _review_grill_proposal(item_id: str, proposal: dict[str, str], *, local_mode: bool, log_activity: bool = True, evidence: dict | None = None) -> tuple[bool, str]:
     """One read-only reviewer checks setup, then prose, before an update."""
     draft = json.dumps(proposal, ensure_ascii=False, indent=2)
-    setup_skill = (SKILLS / "koi-report-review" / "SKILL.md").read_text(encoding="utf-8")
-    prose_skill = (SKILLS / "koi-prose-style" / "SKILL.md").read_text(encoding="utf-8")
+    item = find_item(item_id) or {}
+    setup_skill = localized(SKILLS / "koi-report-review" / "SKILL.md", item).read_text(encoding="utf-8")
+    prose_skill = localized(SKILLS / "koi-prose-style" / "SKILL.md", item).read_text(encoding="utf-8")
     prompt = (
         "Ты отдельный readonly агент-рецензент. Не редактируй файлы и не отвечай человеку. "
         "Это накопленный черновик редактора карточки с полями Цель, Постановка эксперимента, Задачи. "
@@ -465,7 +490,8 @@ def _review_grill_proposal(item_id: str, proposal: dict[str, str], *, local_mode
         f"{json.dumps({'history': (evidence or {}).get('history', []), 'pending_question': (evidence or {}).get('pending_question')}, ensure_ascii=False, indent=2)}"
     )
     from koi.adapters.glossary import prompt as vocabulary_prompt
-    item = find_item(item_id) or {}
+    if item.get("language") == "en":
+        prompt = prompt.replace("естественный русский язык", "natural English") + "\n" + ENGLISH
     prompt = vocabulary_prompt(item.get("project_id")) + "\n\n" + prompt
     if evidence:
         prompt += ("\n\n" + evidence.get("project_skill_instructions", "") + "\n"

@@ -164,6 +164,16 @@ function createWindow(url) {
   }
 }
 
+const languagePath = () => path.join(app.getPath('userData'), 'language.txt');
+ipcMain.on('researchos:language', event => {
+  let language;
+  try { language = fs.readFileSync(languagePath(), 'utf8').trim(); } catch {}
+  event.returnValue = { language, systemLanguage: app.getPreferredSystemLanguages()[0] || app.getLocale() };
+});
+ipcMain.handle('researchos:set-language', (_, language) => {
+  if (language === 'en' || language === 'ru') fs.writeFileSync(languagePath(), language);
+});
+
 ipcMain.handle('researchos:choose-directory', async (_event, purpose) => {
   const selectingRepo = purpose === 'repository';
   const result = await dialog.showOpenDialog(mainWindow, {

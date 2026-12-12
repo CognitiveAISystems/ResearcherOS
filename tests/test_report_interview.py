@@ -156,7 +156,8 @@ def test_report_starts_with_empty_human_sections():
     assert text.splitlines() == ["## Цель", "", "## Постановка эксперимента", "", "## Задачи", "", "## Эксперименты", "", "## Результаты"]
 
 
-def test_two_turn_interview_queues_latest_summary_without_exposing_draft(isolated_queue, monkeypatch):
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_two_turn_interview_queues_latest_summary_without_exposing_draft(isolated_queue, monkeypatch, language):
     from koi.agent_chat import setup_pipeline
     project = SimpleNamespace(id="demo", title="Demo", nodes=[], boards=[SimpleNamespace(id="b", owner_node_id=None, cards=[SimpleNamespace(id="c")])])
     for module in (agents, cli):
@@ -174,18 +175,21 @@ def test_two_turn_interview_queues_latest_summary_without_exposing_draft(isolate
     monkeypatch.setattr(runner, "load_env_file", lambda: None)
     proposal = {"goal":"Claim", "setup":"Protocol", "tasks":"- [ ] Evaluate"}
     prompts = []
-    def agent(prompt, item_id):
+    def agent(prompt, item_id, *, delegation):
         prompts.append(prompt)
         return (("Q1: Какая метрика? Рекомендация: SR." if len(prompts) == 1 else "Готово\n```report-setup\n" + json.dumps(proposal) + "\n```"), "test-agent")
     monkeypatch.setattr(runner, "_run_local_agent", agent)
     queued = []
     monkeypatch.setattr(setup_pipeline, "enqueue", queued.append)
     body = AgentChatBody(project_id="demo", board_id="b", card_id="c", purpose="report_grill", question="Идея", report_markdown="## Цель\n")
+    body = body.model_copy(update={"language": language})
     first = agents.post_agent_chat(body, BackgroundTasks())["item"]
     assert runner.process_item(first["id"])
     assert queue.find_item(first["id"])["proposal"] is None
     second = agents.post_agent_chat(body.model_copy(update={"question":"Выбираем SR"}), BackgroundTasks())["item"]
     assert runner.process_item(second["id"])
+    assert len(prompts) == 2
+    assert all(("reviewers.en.md" in prompt) == (language == "en") for prompt in prompts)
     assert "Какая метрика?" in prompts[1]
     assert "Выбираем SR" in prompts[1]
     response = agents.get_agent_chat("demo", board_id="b", card_id="c")

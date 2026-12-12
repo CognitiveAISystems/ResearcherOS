@@ -55,6 +55,7 @@ class AgentChatItem(TypedDict, total=False):
     review_passed: bool
     cli_agent: Optional[str]
     cli_model: Optional[str]
+    language: str
     conversation_id: Optional[str]
     paper_slug: Optional[str]
     context_suggestions: Optional[dict]
@@ -112,6 +113,7 @@ def _normalize(item: dict) -> AgentChatItem:
     out: AgentChatItem = {
         "id": str(item["id"]),
         "project_id": str(item["project_id"]) if item["project_id"] is not None else None,
+        "language": "en" if item.get("language") == "en" else "ru",
         "question": str(item["question"]),
         "enqueued_at": str(item["enqueued_at"]),
         "research_scope": item.get("research_scope") or None,
@@ -189,6 +191,7 @@ def enqueue_question(
     cli_model: Optional[str] = None,
     codex_profile: Optional[str] = None,
     codex_effort: Optional[str] = None,
+    language: str = "ru",
     conversation_id: Optional[str] = None,
     paper_slug: Optional[str] = None,
     git_selection: Optional[list[str]] = None,
@@ -209,6 +212,7 @@ def enqueue_question(
         "git_selection": git_selection,
         "git_snapshot": git_snapshot,
         "git_notice_version": git_notice_version,
+        "language": language,
         "question": text,
         "purpose": purpose,
         "board_id": board_id,

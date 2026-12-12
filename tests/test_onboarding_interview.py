@@ -112,7 +112,7 @@ def test_missing_method_is_asked_before_agent_proposes_one(repo, tmp_path, monke
         state = answer(client, repo, 'Хочу изучить адаптивное мышление агента.')
         assert not state['complete']
         assert state['question']['kind'] == 'method'
-        assert state['messages'][-1]['text'] == 'Есть ли у тебя подход или метод, с которого хочешь начать?'
+        assert state['messages'][-1]['text'] == '**Есть ли у тебя подход или метод, с которого хочешь начать?**'
         done = answer(client, repo, 'Пока идей нет, предложи подход.')
         assert done['complete'] and done['nodes'][-1]['node_type'] == 'method'
 
@@ -638,7 +638,7 @@ def test_repository_answer_keeps_agents_contextual_clarification(repo, tmp_path,
         answer(client, repo, 'Платформа взаимодействия агента и оператора')
         state = answer(client, repo, 'посмотри в репозитории')
         assert state['question']['kind'] == 'clarification'
-        assert state['messages'][-1]['text'].endswith(followup['question']['text'])
+        assert state['messages'][-1]['text'].endswith(f"**{followup['question']['text']}**")
         assert state['question']['alternatives'] == []
         assert state['brief']['repository_method']['answer'] == followup['brief']['repository_method']['answer']
         assert not state['complete']
@@ -654,7 +654,7 @@ def test_repeated_generic_method_question_requests_repair(repo, tmp_path, monkey
         start(client, repo, tmp_path / 'research')
         answer(client, repo, 'Описание')
         state = answer(client, repo, 'Посмотри в репозитории')
-        assert state['messages'][-1]['text'].endswith(specific['question']['text'])
+        assert state['messages'][-1]['text'].endswith(f"**{specific['question']['text']}**")
         assert state['question_count'] == 3
     assert len(prompts) == 3
     assert 'Этот вопрос уже задан' in prompts[-1]
@@ -665,7 +665,7 @@ def test_freeform_question_keeps_context_and_limits_message_length():
     value = reply(question={'kind': 'clarification', 'target_id': 'method', 'text': 'Этот подход относится к твоей задаче?'}, status='unknown')
     value['message'] = 'В репозитории нашёл обучение с учётом риска. Этот подход относится к твоей задаче?'
     interview._apply_reply(state, value)
-    assert state['messages'][-1]['text'] == value['message']
+    assert state['messages'][-1]['text'] == 'В репозитории нашёл обучение с учётом риска.\n\n**Этот подход относится к твоей задаче?**'
     assert state['nodes'][-1]['id'] == 'method'
     value['question']['text'] = 'Один. Два. Три. Что дальше?'
     value['message'] = value['question']['text']
@@ -718,3 +718,13 @@ def test_codex_unsupported_model_in_interview(tmp_path, monkeypatch, stream):
     with pytest.raises(interview.InterviewError, match='example-model.*ChatGPT') as error:
         interview._ask_agent('test', tmp_path, cli_agent='codex', observe_timeout=stream)
     assert 'internal details' not in str(error.value)
+
+
+def test_english_interview_uses_current_skill_and_keeps_markup():
+    state = dict(language="en", nodes=[], messages=[], question_count=1, confirmation_count=0)
+    assert "Write all user-facing fields" in interview._prompt(state, "")
+    interview._apply_reply(state, reply(method=False))
+    assert state["messages"][-1]["text"] == "**Do you have an approach or method you would like to start with?**"
+    assert state["messages"][-1]["brief"][0]["title"] == "Task type"
+    assert "[direction]" in state["messages"][-1]["tree_text"]
+    assert {row[0] for row in interview.EN_BRIEF_FIELDS} == {row[0] for row in interview.BRIEF_FIELDS}

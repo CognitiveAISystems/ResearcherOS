@@ -26,7 +26,7 @@ async function post(url, payload) {
   try {
     response = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload), signal: AbortSignal.timeout(280000),
+      body: JSON.stringify({ ...payload, language: document.documentElement.lang }), signal: AbortSignal.timeout(280000),
     });
   } catch (problem) {
     if (problem.name === 'TimeoutError' || problem.name === 'AbortError') throw new Error('Не удалось дождаться ответа агента. Повтори отправку или выбери другого агента.');

@@ -2,6 +2,10 @@ import { marked } from "./vendor-marked.mjs";
 
 export const EMPTY_REPORT = "## Цель\n\n## Постановка эксперимента\n\n## Задачи\n\n## Эксперименты\n\n## Результаты\n";
 
+export function emptyReport(language) {
+  return language === "en" ? "## Goal\n\n## Experiment setup\n\n## Tasks\n\n## Experiments\n\n## Results\n" : EMPTY_REPORT;
+}
+
 // Preserve raw Markdown, including code fences, tables and unknown legacy blocks.
 export function reportBlocks(source) {
   const blocks = [];
@@ -20,7 +24,9 @@ export function reportBlocks(source) {
 }
 
 export function applySetup(source, proposal) {
-  const names = { "Цель": proposal.goal, "Постановка эксперимента": proposal.setup, "Задачи": proposal.tasks };
+  const names = /^## (Goal|Experiment setup|Tasks)$/m.test(source)
+    ? { Goal: proposal.goal, "Experiment setup": proposal.setup, Tasks: proposal.tasks }
+    : { "Цель": proposal.goal, "Постановка эксперимента": proposal.setup, "Задачи": proposal.tasks };
   const blocks = reportBlocks(source);
   const sections = [];
   let section = { title: null, raw: "" };
@@ -45,7 +51,7 @@ export function setupWouldShrink(source, proposal) {
   for (const block of reportBlocks(source)) {
     const heading = block.type === "heading" && block.raw.match(/^##\s+(.+?)\s*\n/);
     if (heading) {
-      inSetup = heading[1] === "Постановка эксперимента";
+      inSetup = ["Постановка эксперимента", "Experiment setup"].includes(heading[1]);
     } else if (inSetup) {
       existing += block.raw;
     }

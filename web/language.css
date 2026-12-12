@@ -1,0 +1,21 @@
+.language-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.language-switch button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+  font: 600 12px/1.4 Outfit, sans-serif;
+  border-radius: 6px;
+}
+.language-switch button[aria-pressed="true"] { color: var(--text); background: var(--surface-muted-btn-hover); }
+.language-switch button:focus-visible { outline: 2px solid var(--purple); }
+.language-switch button:hover { color: var(--purple); }

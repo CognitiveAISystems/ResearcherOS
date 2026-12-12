@@ -2,7 +2,7 @@ import { attachReportChatResize } from "./report-chat-resize.js";
 import { syncChatStop } from "./chat-stop.js";
 import { createPaperEditPanel } from "./paper-edit-tasks.js";
 import { attachSkillMenu, reportChatCommand } from "./chat-skills.js";
-import { ReportEditor, EMPTY_REPORT, applySetup, setupWouldShrink } from "./report-editor.js";
+import { ReportEditor, emptyReport, applySetup, setupWouldShrink } from "./report-editor.js";
 import {
   bindCardLiveModal,
   bindLiveInspectButtons,
@@ -141,7 +141,6 @@ function applyHubReadonlyChrome() {
   document.body.classList.add("hub-readonly");
   for (const id of [
     "btn-sync",
-    "btn-theme",
     "btn-widgets",
     "btn-new-project",
     "btn-agent-chat",
@@ -3644,7 +3643,7 @@ async function openCardReport(card, board) {
     } else {
       setStatus("");
     }
-    editor.value = content || EMPTY_REPORT;
+    editor.value = !content || data.source === "template" ? emptyReport(document.documentElement.lang) : content;
     reportLastSyncedContent = editor.value;
     state.reportRelativePath = data.relative_path || null;
     const fnameEl = document.getElementById("card-report-filename");
@@ -9082,7 +9081,6 @@ async function deleteAgentChatItem(itemId) {
   }
 }
 
-const THEME_STORAGE_KEY = "koi-theme";
 
 const BRAND_TAGLINES = [
   "Discovery through collaboration across minds",
@@ -9110,45 +9108,6 @@ function initTaglineRotation() {
       el.classList.remove("is-fading");
     }, TAGLINE_FADE_MS);
   }, TAGLINE_ROTATE_MS);
-}
-
-function getTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light"
-    ? "light"
-    : "dark";
-}
-
-function updateThemeControl(theme) {
-  const button = document.getElementById("btn-theme");
-  if (!button) return;
-  const label = theme === "light" ? "Включить тёмную тему" : "Включить светлую тему";
-  button.title = label;
-  button.setAttribute("aria-label", label);
-}
-
-function setTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
-  if (next === "light") {
-    document.documentElement.setAttribute("data-theme", "light");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
-  localStorage.setItem(THEME_STORAGE_KEY, next);
-  updateThemeControl(next);
-}
-
-function initTheme() {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  const theme = stored === "dark" ? "dark" : "light";
-  if (theme === "light") {
-    document.documentElement.setAttribute("data-theme", "light");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
-  updateThemeControl(theme);
-  document.getElementById("btn-theme")?.addEventListener("click", () => {
-    setTheme(getTheme() === "light" ? "dark" : "light");
-  });
 }
 
 /* ------------------------- База знаний проекта ------------------------- */
@@ -12313,7 +12272,6 @@ async function init() {
     initKnowledge();
     initPaper();
   }
-  initTheme();
   initTaglineRotation();
   if (!hubMode) {
     initSync();

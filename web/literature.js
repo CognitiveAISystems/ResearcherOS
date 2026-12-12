@@ -7,7 +7,6 @@ import {
 } from "./koi-loader.js";
 import { renderMarkdown } from "./markdown.js";
 
-const THEME_STORAGE_KEY = "koi-literature-theme";
 const RW_SETTINGS_KEY = "koi-rw-settings";
 
 const BRAND_TAGLINES = [
@@ -471,46 +470,6 @@ function initTaglineRotation() {
       el.classList.remove("is-fading");
     }, TAGLINE_FADE_MS);
   }, TAGLINE_ROTATE_MS);
-}
-
-function getTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-}
-
-function updateThemeButton(theme) {
-  const btn = document.getElementById("btn-theme");
-  if (!btn) return;
-  const isLight = theme === "light";
-  btn.title = isLight ? "Тёмная тема" : "Светлая тема";
-  btn.setAttribute("aria-label", btn.title);
-}
-
-function setTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
-  if (next === "light") document.documentElement.setAttribute("data-theme", "light");
-  else document.documentElement.removeAttribute("data-theme");
-  localStorage.setItem(THEME_STORAGE_KEY, next);
-  updateThemeButton(next);
-  window.dispatchEvent(new CustomEvent("koi-theme-change", { detail: { theme: next } }));
-}
-
-function initTheme() {
-  if (document.documentElement.classList.contains("embedded-literature")) {
-    const shell = window.parent.document.documentElement;
-    const sync = () => { document.documentElement.dataset.theme = shell.dataset.theme || "dark"; };
-    sync();
-    new MutationObserver(sync).observe(shell, { attributes: true, attributeFilter: ["data-theme"] });
-    document.getElementById("btn-theme").hidden = true;
-    document.querySelector(".rw-library-header-tools").append(document.getElementById("btn-rw-settings"));
-    return;
-  }
-  const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  const theme = stored === "dark" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", theme);
-  updateThemeButton(theme);
-  document.getElementById("btn-theme")?.addEventListener("click", () => {
-    setTheme(getTheme() === "light" ? "dark" : "light");
-  });
 }
 
 function setLiteratureStatus(msg, isError = false) {
@@ -3614,13 +3573,10 @@ function mountClusterVennDiagram(run, rootEl) {
       ? new ResizeObserver(() => queueDraw())
       : null;
   ro?.observe(chartEl);
-  const onTheme = () => queueDraw();
-  window.addEventListener("koi-theme-change", onTheme);
 
   clusterVennCleanup = () => {
     ro?.disconnect();
     chartEl.removeEventListener("rw-venn-reveal", onReveal);
-    window.removeEventListener("koi-theme-change", onTheme);
     tipEl?.classList.add("hidden");
     chartEl.innerHTML = "";
     if (legendEl) legendEl.innerHTML = "";
@@ -4269,7 +4225,9 @@ function bindLiteratureUiEvents() {
 }
 
 async function init() {
-  initTheme();
+  if (document.documentElement.classList.contains("embedded-literature")) {
+    document.querySelector(".rw-library-header-tools").append(document.getElementById("btn-rw-settings"));
+  }
   initTaglineRotation();
   applySettingsToDom();
   setWorkspaceSplit(false);

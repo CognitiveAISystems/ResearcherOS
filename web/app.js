@@ -18,7 +18,7 @@ import { bindPaperResizers } from "./paper-resize.js";
 import { createPaperFiles } from "./paper-files.js";
 import { attachSkillMenu, reportChatCommand } from "./chat-skills.js";
 import { confirmResearchScope, isResearchStart } from "./research-scope.js";
-import { ReportEditor, EMPTY_REPORT, applySetup, setupWouldShrink } from "./report-editor.js";
+import { ReportEditor, emptyReport, applySetup, setupWouldShrink } from "./report-editor.js";
 import {
   bindCardLiveModal,
   bindLiveInspectButtons,
@@ -157,7 +157,6 @@ function applyHubReadonlyChrome() {
   document.body.classList.add("hub-readonly");
   for (const id of [
     "btn-sync",
-    "btn-theme",
     "btn-widgets",
     "btn-new-project",
     "btn-agent-chat",
@@ -4570,7 +4569,7 @@ async function openCardReport(card, board) {
     } else {
       setStatus("");
     }
-    editor.value = content || EMPTY_REPORT;
+    editor.value = !content || data.source === "template" ? emptyReport(document.documentElement.lang) : content;
     reportLastSyncedContent = editor.value;
     state.reportRelativePath = data.relative_path || null;
     const fnameEl = document.getElementById("card-report-filename");
@@ -11256,9 +11255,6 @@ function initUnifiedNavigation() {
   chatToggle.classList.add("conversation-icon-button");
   layout.querySelector(".conversation-nav-toggle").remove();
   layout.querySelector(".conversation-rail").prepend(chatToggle);
-  const themeToggle = document.getElementById("btn-theme");
-  themeToggle.classList.add("conversation-icon-button");
-  layout.querySelector(".conversation-rail").append(themeToggle);
   layout.querySelector(".conversation-rail").append(document.getElementById("btn-app-variant"));
   chatToggle.after(toolbar.querySelector(".rq-bell-wrap"));
   const dock = document.querySelector(".workspace-dock");
@@ -11362,7 +11358,7 @@ function initUnifiedNavigation() {
   manage.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>'; manage.title = "Управление деревьями"; manage.setAttribute("aria-label", "Управление деревьями");
   manage.setAttribute("aria-pressed", "false");
   manage.onclick = () => document.getElementById("btn-app-variant").click();
-  layout.querySelector(".conversation-rail").insertBefore(manage, themeToggle);
+  layout.querySelector(".conversation-rail").insertBefore(manage, document.getElementById("btn-app-variant"));
   if (researchChatNavigation.quick) document.getElementById("btn-app-variant").replaceChildren(manage.firstElementChild.cloneNode(true));
   const chatHeader = panel.querySelector(".agent-chat-header");
   const back = document.getElementById("btn-chat-collapse"); back.setAttribute("aria-label", "Вернуться к чатам"); back.title = "Вернуться к чатам";
@@ -11678,7 +11674,6 @@ function initAgentChat() {
   document.getElementById("agent-chat-tab-activity")?.addEventListener("click", () => showAgentChatTab(document.getElementById("agent-chat-activity").classList.contains("hidden") ? "activity" : "chat"));
 }
 
-const THEME_STORAGE_KEY = "koi-theme";
 
 const BRAND_TAGLINES = [
   "Discovery through collaboration across minds",
@@ -11706,45 +11701,6 @@ function initTaglineRotation() {
       el.classList.remove("is-fading");
     }, TAGLINE_FADE_MS);
   }, TAGLINE_ROTATE_MS);
-}
-
-function getTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light"
-    ? "light"
-    : "dark";
-}
-
-function updateThemeControl(theme) {
-  const button = document.getElementById("btn-theme");
-  if (!button) return;
-  const label = theme === "light" ? "Включить тёмную тему" : "Включить светлую тему";
-  button.title = label;
-  button.setAttribute("aria-label", label);
-}
-
-function setTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
-  if (next === "light") {
-    document.documentElement.setAttribute("data-theme", "light");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
-  localStorage.setItem(THEME_STORAGE_KEY, next);
-  updateThemeControl(next);
-}
-
-function initTheme() {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY);
-  const theme = document.documentElement.dataset.appVariant !== "quick" && stored === "dark" ? "dark" : "light";
-  if (theme === "light") {
-    document.documentElement.setAttribute("data-theme", "light");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
-  updateThemeControl(theme);
-  document.getElementById("btn-theme")?.addEventListener("click", () => {
-    setTheme(getTheme() === "light" ? "dark" : "light");
-  });
 }
 
 /* ------------------------- База знаний проекта ------------------------- */
@@ -14822,7 +14778,6 @@ async function init() {
     document.getElementById("btn-project-canvas")?.addEventListener("click", openActiveProjectCanvas);
     initPaper();
   }
-  initTheme();
   initTaglineRotation();
   if (!hubMode) {
     initSync();

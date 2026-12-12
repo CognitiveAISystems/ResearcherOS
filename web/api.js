@@ -588,7 +588,7 @@ export const KoiApi = {
       { method: "DELETE" }
     ),
   sendAgentQuestion: (body) =>
-    api("/agent-chat", { method: "POST", body: JSON.stringify(body) }),
+    api("/agent-chat", { method: "POST", body: JSON.stringify({ ...body, language: globalThis.document?.documentElement?.lang === "en" ? "en" : "ru" }) }),
   getAgentBackends: () => installedAgentStatus(() => api("/agent/backends")),
   getAgentModels: (agentId) => api(`/agent/backends/${encodeURIComponent(agentId)}/models`),
   listConversations: (scope = {}) => api(`/agent-conversations?${new URLSearchParams(Object.entries(scope).filter(([, v]) => v != null))}`),

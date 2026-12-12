@@ -80,20 +80,25 @@ def execute(run_id, task, *, timeout=1800):
     metadata = json.loads(run['metadata'])
     arbor = not metadata.get('delegation') and bool(task.get('card_id'))
     from koi.agent_chat.project_skills import context as skill_context, POLICY as SKILL_POLICY
+    from koi.adapters.agent_chat_queue import find_item
+    from koi.agent_chat.language import localized, ENGLISH, adapt_context, SKILL_POLICY as english_policy
+    item = find_item(run['item_id']) or {}
     scope = task
     if not any(task.get(key) for key in ('method_id', 'board_id', 'card_id')):
         if metadata.get('delegation'):
-            from koi.adapters.agent_chat_queue import find_item
-            scope = find_item(run['item_id']) or {}
+            scope = item
         else:
             scope = metadata.get('research_scope', {})
     project_skills = skill_context(run['project_id'], method_id=scope.get('method_id'),
                                    board_id=scope.get('board_id'), card_id=scope.get('card_id'))
+    if item.get('language') == 'en':
+        adapt_context(project_skills)
+        SKILL_POLICY = english_policy + '\n' + ENGLISH
     if metadata.get('skill_execution_scope'):
         project_skills['skill_execution_scope'] = metadata['skill_execution_scope']
         project_skills['selected_project_skill'] = metadata.get('selected_project_skill')
     prompt = (
-        ((SKILLS / 'koi-arbor-autoresearch' / 'SKILL.md').read_text(encoding='utf-8')
+        (localized(SKILLS / 'koi-arbor-autoresearch' / 'SKILL.md', item).read_text(encoding='utf-8')
         + '\n\nРоль: ИСПОЛНИТЕЛЬ. Не меняй общее дерево. '
         'Веди свою карточку через research_tools: после КАЖДОЙ выполненной подзадачи '
         'вызови complete_subtask ДО следующей работы или ожидания job, не в конце эксперимента. '

@@ -30,7 +30,7 @@ async def smoke(url):
     screenshots.mkdir(parents=True, exist_ok=True)
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={'width': 1440, 'height': 900})
+        page = await browser.new_page(locale='ru-RU', viewport={'width': 1440, 'height': 900})
         page.set_default_timeout(12000)
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
@@ -473,7 +473,7 @@ async def smoke(url):
         await page.screenshot(path=str(screenshots / 'header-dark.png'), animations='disabled')
         await page.evaluate("document.documentElement.dataset.theme = 'light'")
         # The option persists on the server, including for a fresh browser context.
-        second = await browser.new_context()
+        second = await browser.new_context(locale='ru-RU')
         fresh = await second.new_page()
         await fresh.route('https://**/*', lambda route: route.abort())
         await fresh.goto(url + '?desktop=1', wait_until='networkidle')

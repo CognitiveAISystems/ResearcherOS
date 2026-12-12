@@ -206,6 +206,7 @@ class AgentChatAttachment(BaseModel):
 
 
 class AgentChatBody(BaseModel):
+    language: Literal["ru", "en"] = "ru"
     research_scope: Optional[Literal["tree", "method"]] = None
     project_id: Optional[str] = Field(default=None, min_length=1)
     question: str = Field(min_length=1)

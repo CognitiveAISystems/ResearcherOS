@@ -17,7 +17,14 @@ export function reportChatCommand(text) {
   if (!match) return {purpose: 'agent', question: text};
   const name = match[1].toLowerCase();
   const purpose = name === 'grill-me' ? 'grill_me' : name;
-  const defaults = {compress: 'Сожми отчёт этой карточки до читабельного для человека формата.', grill_me: 'Пройди постановку этой задачи.', prose: 'Проверь и улучши текст карточки и отчёта.', question: 'Ответь на вопрос по этой карточке.', run: 'Выполни эту карточку по системному процессу.', make_report: 'Собери отчёт по этой задаче.'};
+  const defaults = globalThis.document?.documentElement?.lang === 'en' ? {
+    compress: 'Rewrite this report for clarity and concision.',
+    grill_me: 'Walk me through the experiment setup.',
+    prose: 'Review and improve the card and report text.',
+    question: 'Answer the question about this card.',
+    run: 'Execute this card using the standard workflow.',
+    make_report: 'Prepare the report for this task.',
+  } : {compress: 'Сожми отчёт этой карточки до читабельного для человека формата.', grill_me: 'Пройди постановку этой задачи.', prose: 'Проверь и улучши текст карточки и отчёта.', question: 'Ответь на вопрос по этой карточке.', run: 'Выполни эту карточку по системному процессу.', make_report: 'Собери отчёт по этой задаче.'};
   return {purpose, question: match[2].trim() || defaults[purpose]};
 }
 
@@ -81,6 +88,7 @@ export function attachSkillMenu(input, { getProjectId, getCardId = () => true, g
     filtered.forEach((skill, index) => {
       const row = document.createElement('button');
       row.type = 'button';
+      row.translate = false;
       row.id = `${list.id}-${index}`;
       row.setAttribute('role', 'option');
       row.tabIndex = -1;
@@ -114,8 +122,12 @@ export function attachSkillMenu(input, { getProjectId, getCardId = () => true, g
     status.hidden = true;
     if (!project) { filtered = []; render('Сначала выберите дерево'); return; }
     const builtins = level === 'card' ? CARD_SKILLS : RESEARCH_SKILLS;
+    const local = row => document.documentElement.lang === 'en' ? {
+      ...row, name: window.koiEnglish?.[row.name] || row.name,
+      description: window.koiEnglish?.[row.description] || row.description,
+    } : row;
     const matches = row => `${row.command} ${row.name} ${row.description}`.toLocaleLowerCase().includes(term.toLocaleLowerCase());
-    filtered = builtins.filter(matches);
+    filtered = builtins.map(local).filter(matches);
     render();
     const requestedProject = project, requestedLevel = level;
     try {
@@ -124,7 +136,8 @@ export function attachSkillMenu(input, { getProjectId, getCardId = () => true, g
       const result = await response.json();
       if (version !== request || requestedProject !== getProjectId() || requestedLevel !== currentLevel() || query() !== term || document.activeElement !== input) return;
       const commands = new Set(builtins.map(row => row.command));
-      filtered = [...builtins, ...result.items.filter(row => !commands.has(row.command))].filter(matches);
+      filtered = [...builtins.map(local), ...result.items.filter(row => !commands.has(row.command))
+        .map(row => row.command === 'run-monitor' ? local(row) : row)].filter(matches);
       active = Math.min(active, Math.max(0, filtered.length - 1));
       render();
       status.hidden = !result.errors?.length;
@@ -137,6 +150,7 @@ export function attachSkillMenu(input, { getProjectId, getCardId = () => true, g
       position();
     }
   }
+  window.addEventListener('languagechange', () => { if (open()) void refresh(); });
   input.addEventListener('input', refresh);
   input.addEventListener('click', refresh);
   input.addEventListener('focus', () => { project = null; void refresh(); });

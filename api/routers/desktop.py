@@ -57,6 +57,7 @@ class DesktopConnectBody(BaseModel):
 
 
 class DesktopInterviewReplyBody(BaseModel):
+    language: Literal["ru", "en"] = "ru"
     repo_path: str | None = None
     answer: str = Field(default="", max_length=12000)
     decision: str = "answer"
@@ -72,6 +73,7 @@ class DesktopInterviewReplyBody(BaseModel):
 
 
 class TreeInterviewStartBody(BaseModel):
+    language: Literal["ru", "en"] = "ru"
     restart: bool = False
     repo_path: str | None = None
     workspace_root: str | None = None
@@ -180,6 +182,7 @@ def post_start_interview(body: TreeInterviewStartBody) -> dict:
             session_id=body.session_id,
             onboarding=body.onboarding,
             restart=body.restart,
+            language=body.language,
         )
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -206,7 +209,7 @@ def post_interview_reply(body: DesktopInterviewReplyBody) -> dict:
             return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch,
                                    phase=body.phase, session_id=body.session_id, cli_agent=body.cli_agent,
                                    cli_model=body.cli_model, node_payload=body.node,
-                                   attachment_paths=paths, codex_options=codex)
+                                   attachment_paths=paths, codex_options=codex, language=body.language)
 
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc

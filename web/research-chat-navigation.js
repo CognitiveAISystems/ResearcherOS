@@ -29,7 +29,7 @@ export class ResearchChatNavigation {
     this.programs = document.createElement('nav');
     this.programs.className = 'research-programs';
     this.programs.setAttribute('aria-label', 'Научные программы');
-    rail.insertBefore(this.programs, rail.querySelector('#btn-theme'));
+    rail.insertBefore(this.programs, rail.querySelector('#btn-app-variant'));
     const compose = document.createElement('button');
     compose.type = 'button'; compose.className = 'btn btn-primary research-global-compose';
     compose.innerHTML = navIcon('compose');

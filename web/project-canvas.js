@@ -160,7 +160,7 @@ export function openProjectCanvas(projectId, title) {
         revision = stored.revision;
         const scene = stored.scene === null ? null : JSON.parse(stored.scene);
         frame.contentWindow?.postMessage({
-          type: "canvas-init", scene, theme: document.documentElement.dataset.theme,
+          type: "canvas-init", scene, language: document.documentElement.lang,
         }, "*");
       } catch (error) {
         clearTimeout(loadTimer);

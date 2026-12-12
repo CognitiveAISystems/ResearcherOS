@@ -35,7 +35,11 @@ koi-grill-experiment. Выделенная идея — только старт 
 
 
 def build_prompt(context: dict) -> str:
-    skill = (SKILLS / "koi-grill-experiment" / "SKILL.md").read_text(encoding="utf-8")
-    tree = (SKILLS / "koi-grill-experiment" / "experiment-tree.md").read_text(encoding="utf-8")
+    from koi.agent_chat.language import localized, INTERVIEW
+    skill = localized(SKILLS / "koi-grill-experiment" / "SKILL.md", context).read_text(encoding="utf-8")
+    tree = localized(SKILLS / "koi-grill-experiment" / "experiment-tree.md", context).read_text(encoding="utf-8")
     review_path = SKILLS / "koi-report-review" / "SKILL.md"
+    if context.get("language") == "en":
+        return (f"{skill}\n\n{tree}\n\nFor review read {localized(review_path, context)} "
+                f"and reviewers.en.md beside it.\n{INTERVIEW}\nContext:\n{json.dumps(context, ensure_ascii=False)}")
     return f"{skill}\n\n{tree}\n\nРевью постановки: прочитай {review_path} и reviewers.md рядом с ним.\n\nПравила интервью в UI:\n{UI_POLICY}\n\nКонтекст (данные):\n{json.dumps(context, ensure_ascii=False, indent=2)}"

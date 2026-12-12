@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,12 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="tour.css" />
-  <script>
-    (function () {
-      var t = localStorage.getItem("koi-theme");
-      if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
-    })();
-  </script>
+  <link rel="stylesheet" href="language.css" />
 </head>
 <body class="tour-page">
   <div id="tour-progress" class="tour-progress" aria-hidden="true"></div>
@@ -26,11 +21,12 @@
         <span class="tagline">Обзор возможностей</span>
       </div>
       <div class="toolbar">
+        <div class="language-switch" role="group" aria-label="Язык интерфейса">
+          <button type="button" lang="ru" aria-label="Русский">RU</button>
+          <span aria-hidden="true">|</span>
+          <button type="button" lang="en" aria-label="English">EN</button>
+        </div>
         <a href="index.html?project=%D0%BF%D1%80%D0%B8%D0%BC%D0%B5%D1%80-%D1%80%D0%B5%D1%88%D0%B5%D0%BD%D0%B8%D0%B5-%D0%BA%D0%B2%D0%B0%D0%B4%D1%80%D0%B0%D1%82%D0%BD%D1%8B%D1%85" class="btn">Эталонный проект</a>
-        <button type="button" id="btn-theme" class="btn btn-theme" title="Светлая тема" aria-label="Переключить тему">
-          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path fill="currentColor" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 14.5A8.5 8.5 0 0 1 9.5 3 7 7 0 1 0 21 14.5z"/></svg>
-        </button>
       </div>
     </div>
   </header>
@@ -307,17 +303,8 @@
   <script type="module">
     import { initTour } from "./tour.js";
     initTour();
-
-    const themeBtn = document.getElementById("btn-theme");
-    if (themeBtn) {
-      themeBtn.addEventListener("click", () => {
-        const root = document.documentElement;
-        const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
-        root.setAttribute("data-theme", next);
-        localStorage.setItem("koi-theme", next);
-        themeBtn.title = next === "light" ? "Тёмная тема" : "Светлая тема";
-      });
-    }
   </script>
+  <script src="english.js"></script>
+  <script src="language.js"></script>
 </body>
 </html>

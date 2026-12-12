@@ -41,9 +41,9 @@ def parse_run_report(text: str) -> ReportClaim:
             continue
         identifiers = _BACKTICK.findall(line)
         lowered = line.lower()
-        if "гипотеза" in lowered and identifiers:
+        if ("гипотеза" in lowered or "hypothesis" in lowered) and identifiers:
             claim.cause_id = identifiers[0]
-        elif ("метод" in lowered or "карточка" in lowered) and identifiers:
+        elif identifiers and ("метод" in lowered or "карточка" in lowered or "method / card" in lowered):
             claim.method_id = identifiers[0]
             if len(identifiers) > 1:
                 claim.card_id = identifiers[1]
