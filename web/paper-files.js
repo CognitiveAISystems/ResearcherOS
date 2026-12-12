@@ -14,6 +14,7 @@ export function createPaperFiles(api, onMainCreated) {
     const el = document.createElement("button");
     el.type = "button";
     el.dataset.file = path;
+    el.disabled = !entry.tex_exists;
     el.title = path;
     el.textContent = label;
     el.setAttribute("aria-pressed", String(path === current));
@@ -52,6 +53,7 @@ export function createPaperFiles(api, onMainCreated) {
   }
 
   async function select(path) {
+    if (!entry?.tex_exists) return;
     const active = entry;
     current = path;
     if (!opened.includes(path)) opened.push(path);
