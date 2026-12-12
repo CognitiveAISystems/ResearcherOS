@@ -31,6 +31,7 @@ whisper_assets="$("$build_venv/bin/python" -c 'import faster_whisper, pathlib; p
   --add-data "$whisper_assets:faster_whisper/assets" \
   --add-data "$repo_root/web:web" \
   --add-data "$repo_root/koi/widgets:koi/widgets" \
+  --add-data "$repo_root/koi/paper/templates:koi/paper/templates" \
   --add-data "$repo_root/agents:agents" \
   --add-data "$repo_root/docs:docs" \
   api/desktop_server.py

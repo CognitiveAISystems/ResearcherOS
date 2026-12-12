@@ -38,7 +38,7 @@ def main() -> None:
         "--collect-all", "faster_whisper", "--collect-all", "ctranslate2",
         "--collect-all", "av", "--collect-all", "onnxruntime",
     ]
-    for name in ("web", "koi/widgets", "agents", "docs"):
+    for name in ("web", "koi/widgets", "koi/paper/templates", "agents", "docs"):
         source = docs_copy if name == "docs" else root / name
         command.extend(("--add-data", f"{source}{os.pathsep}{name}"))
     whisper_spec = importlib.util.find_spec("faster_whisper")

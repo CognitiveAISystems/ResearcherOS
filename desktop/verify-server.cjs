@@ -19,7 +19,10 @@ function get(url) {
 }
 
 async function verify(executable) {
-  const vadAsset = path.join(path.dirname(path.resolve(executable)), '_internal', 'faster_whisper', 'assets', 'silero_vad_v6.onnx');
+  const internal = path.join(path.dirname(path.resolve(executable)), '_internal');
+  const style = path.join(internal, 'koi', 'paper', 'templates', 'neurips_2025.sty');
+  if (!fs.statSync(style, { throwIfNoEntry: false })?.size) throw new Error(`Bundled NeurIPS style missing: ${style}`);
+  const vadAsset = path.join(internal, 'faster_whisper', 'assets', 'silero_vad_v6.onnx');
   if (!fs.existsSync(vadAsset)) throw new Error(`Bundled speech asset missing: ${vadAsset}`);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'researchos-check-'));
   const child = spawn(path.resolve(executable), [], {
