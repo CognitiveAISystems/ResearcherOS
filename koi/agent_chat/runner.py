@@ -122,6 +122,10 @@ def _base_sdk_prompt(item_id: str) -> str:
             f"Conversation: {json.dumps([{'user': m['question'], 'assistant': m.get('answer')} for m in conversations.messages(conversation['id'])], ensure_ascii=False)}"
         )
     ctx = build_context(item_id)
+    if ctx.get("canvas_instructions"):
+        return ctx["canvas_instructions"] + "\n" + json.dumps(
+            {k: ctx[k] for k in ("research_root", "history", "attachments", "user_question") if k in ctx},
+            ensure_ascii=False)
     if ctx.get("paper"):
         return ("Обсуди с пользователем выбранную статью. Опирайся на её исходник и историю "
                 "этого диалога. При необходимости прочитай связанные файлы статьи по указанным путям. "

@@ -9572,6 +9572,19 @@ function knowledgeReplyText(answer) {
   return (answer || "").replace(/\[([^\]\n]+)\]\((?:\/|file:\/\/|sandbox:\/|[A-Za-z]:[\\/]|(?:knowledge|reports)\/)[^\n]*?\.md\)/gi, "$1");
 }
 
+function chatAttachmentNames(names, canvas) {
+  if (!canvas) return names;
+  const result = [];
+  for (let i = 0; i < names.length; i++) {
+    const match = names[i].match(/^(Выделение · \d+)\.png$/);
+    if (match && names[i + 1] === match[1] + ".json") {
+      result.push(match[1]);
+      i++;
+    } else result.push(names[i]);
+  }
+  return result;
+}
+
 function renderAgentChatLog({ scrollToBottom = false } = {}) {
   const log = document.getElementById("agent-chat-log");
   if (!log) return;
@@ -9579,11 +9592,12 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
   clearInlineLoaderHints(log);
   const stickToBottom = scrollToBottom || agentChatLogNearBottom(log);
   const prevScrollTop = log.scrollTop;
+  const canvas = activeChatCanvas();
   const gitChat = mainConversations?.row?.kind === "git_sync";
   const items = [...agentChatItems].reverse().filter(item =>
     !gitChat || item.purpose !== "git_notice" || item.git_notice_version >= 5);
   if (!items.length && !gitChat) {
-    const hint = (mainConversations?.row || mainConversations?.contextScope)?.kind === "paper"
+    const hint = canvas ? "Попросите агента нарисовать схему или изменить выделение." : (mainConversations?.row || mainConversations?.contextScope)?.kind === "paper"
       ? "Задайте вопрос по статье или попросите агента помочь с текстом." : "Обсудите проект или дайте агенту задачу.";
     log.innerHTML = `<div class="agent-chat-empty"><p>${hint}</p></div>`;
     return;
@@ -9602,7 +9616,16 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       const isWarning = item.answer_kind === "warning";
       const pendingLabel = agentChatPendingLabel(item);
       const knowledgeTurn = item.question?.includes(knowledgeChatMarker);
-      const reply = knowledgeTurn ? knowledgeReplyText(item.answer) : item.answer;
+      let reply = knowledgeTurn ? knowledgeReplyText(item.answer) : item.answer;
+      if (canvas && item.streaming) {
+        reply = reply?.split(/^```canvas\b/m)[0].trim() || "Готовлю рисунок…";
+      } else if (canvas && !pending && !isWarning) {
+        const drawing = reply?.match(/^```canvas[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/m);
+        if (drawing) {
+          canvas.applyDrawing(item.id, drawing[1]);
+          reply = reply.replace(drawing[0], "").trim() || "Рисунок для холста";
+        } else canvas.pendingDrawings.delete(item.id);
+      }
       let answerHtml;
       if (item.streaming) {
         answerHtml = `<div class="agent-chat-reply reply">${formatAgentChatReply(reply)}</div>`;
@@ -9632,7 +9655,7 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
         `<p class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : escapeHtml(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</p>` +
         agentChatDeliveryHtml(item) +
         `</div>`) +
-        (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${item.attachments.map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
+        (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${chatAttachmentNames(item.attachments, canvas).map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
         answerHtml +
         (pending && item.streaming ? agentChatTypingHtml() : "") +
         agentChatContextSuggestionsHtml(item) +
@@ -10173,7 +10196,7 @@ async function submitAgentQuestion(e) {
   try {
     const command = reportChatCommand(text);
     const epoch = mainConversations.epoch;
-    const attachments = await Promise.all(files.map(readChatAttachment));
+    const attachments = await Promise.all(files.flatMap(file => file.canvasFiles || [file]).map(readChatAttachment));
     const scope = mainConversations.row || mainConversations.contextScope;
     const boardId = scope?.board_id;
     const researchScope = isResearchStart(text)
@@ -10182,6 +10205,7 @@ async function submitAgentQuestion(e) {
     if (isResearchStart(text) && !researchScope) { setAgentChatFormStatus(""); return; }
     const conversation = await mainConversations.ensure();
     const cid = conversation.id;
+    const drawingCanvas = activeChatCanvas();
     const res = await KoiApi.sendAgentQuestion({
       project_id: conversation.project_id,
       conversation_id: cid,
@@ -10204,6 +10228,7 @@ async function submitAgentQuestion(e) {
       ...(attachments.length ? {attachments} : {}),
     });
     if (!res?.item?.id) throw new Error("Сервер не подтвердил отправку. Попробуйте ещё раз.");
+    drawingCanvas?.pendingDrawings.add(res.item.id);
     if (cid !== mainConversations.row?.id) {
       const saved = mainConversations.drafts.get(cid);
       if (saved) {
@@ -11401,6 +11426,12 @@ function initUnifiedNavigation() {
   });
 }
 
+function activeChatCanvas() {
+  const scope = mainConversations?.row || mainConversations?.contextScope;
+  const canvas = document.querySelector(".project-canvas[open]");
+  return scope?.kind === "canvas" && canvas?.dataset.projectId === scope.project_id ? canvas : null;
+}
+
 window.addEventListener("project-canvas-context", () => void syncWorkspaceChatContext());
 
 async function syncWorkspaceChatContext() {
@@ -11572,13 +11603,23 @@ function initAgentChat() {
       return;
     }
     const files = [...mainConversations.attachments, ...incoming];
-    if (files.length > 5 || files.reduce((bytes, file) => bytes + file.size, 0) > 10 * 1024 * 1024) {
+    if (files.flatMap(file => file.canvasFiles || [file]).length > 5 || files.reduce((bytes, file) => bytes + file.size, 0) > 10 * 1024 * 1024) {
       setAgentChatFormStatus("Можно прикрепить до 5 файлов общим размером до 10 МБ.", "error");
       return;
     }
     mainConversations.setAttachments(files);
     setAgentChatFormStatus("");
   }
+  document.addEventListener("canvas-files", async event => {
+    if (event.target !== activeChatCanvas()) return;
+    if (!mainConversations.row) await mainConversations.newChat(mainConversations.contextScope);
+    if (!mainConversations.row || event.target !== activeChatCanvas()) return;
+    toggleAgentChatPanel(true);
+    showAgentChatTab("chat");
+    const [png, json] = event.detail;
+    addChatFiles([{name: png.name.slice(0, -4), size: png.size + json.size, canvasFiles: [png, json]}]);
+    mainConversations.input.focus();
+  });
   chatFiles.addEventListener("change", () => {
     addChatFiles(chatFiles.files);
     chatFiles.value = "";

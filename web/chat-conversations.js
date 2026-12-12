@@ -314,6 +314,13 @@ export class ChatConversations {
         this.setAttachments(this.attachments.filter(attached => attached !== file));
         this.input.focus();
       };
+      if (file.canvasFiles) {
+        const preview = new Image(40, 32);
+        preview.alt = "";
+        preview.onload = preview.onerror = () => URL.revokeObjectURL(preview.src);
+        preview.src = URL.createObjectURL(file.canvasFiles[0]);
+        item.append(preview);
+      }
       item.append(name, remove);
       return item;
     }));

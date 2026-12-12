@@ -26,6 +26,7 @@ export function openProjectCanvas(projectId, title) {
   dialog.innerHTML = `
     <header class="project-canvas__toolbar">
       <h2 id="project-canvas-title"></h2>
+      <button type="button" class="btn" hidden>В чат</button>
       <img class="project-canvas__loader" src="./icons/onboarding-circle.svg" alt="" />
       <span role="status">Загрузка холста…</span>
     </header>
@@ -44,6 +45,21 @@ export function openProjectCanvas(projectId, title) {
   const loader = dialog.querySelector(".project-canvas__loader");
   const frame = dialog.querySelector("iframe");
   const prompt = dialog.querySelector("dialog");
+  const attach = dialog.querySelector("header button");
+  attach.onclick = () => {
+    attach.disabled = true;
+    frame.contentWindow.postMessage({type: "canvas-attach"}, "*");
+  };
+  // Only messages sent while this editor was open may change its scene.
+  dialog.pendingDrawings = new Set();
+  dialog.applyDrawing = (id, json) => {
+    if (!ready || leaving || !dialog.pendingDrawings.delete(id)) return;
+    try {
+      frame.contentWindow.postMessage({type: "canvas-draw", patch: JSON.parse(json)}, "*");
+    } catch {
+      status.textContent = "Агент вернул некорректное описание рисунка.";
+    }
+  };
   const listeners = new AbortController();
   let loaded = false;
   let ready = false;
@@ -160,6 +176,19 @@ export function openProjectCanvas(projectId, title) {
       version = message.version;
       if (!pending && !failure) status.textContent = "";
       if (!leaving) scheduleSave();
+    } else if (message?.type === "canvas-selection") {
+      attach.hidden = !message.count;
+      attach.textContent = "Прикрепить к чату · " + message.count;
+    } else if (message?.type === "canvas-files") {
+      attach.disabled = false;
+      const name = "Выделение · " + message.count;
+      dialog.dispatchEvent(new CustomEvent("canvas-files", {bubbles: true, detail: [
+        new File([message.png], name + ".png", {type: "image/png"}),
+        new File([message.json], name + ".json", {type: "application/json"}),
+      ]}));
+    } else if (message?.type === "canvas-problem") {
+      attach.disabled = false;
+      status.textContent = message.message;
     } else if (message?.type === "canvas-error") {
       clearTimeout(loadTimer);
       loader.hidden = true;
