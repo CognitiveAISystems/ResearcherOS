@@ -129,7 +129,13 @@ export class ResearchChatNavigation {
     return this.quick || this.followActive ? this.tree : null;
   }
 
+  get emptyPaper() {
+    const scope = this.controller.contextScope;
+    return scope?.kind === 'paper' && !scope.paper_slug;
+  }
+
   create() {
+    if (this.emptyPaper) return;
     if (this.controller.contextScope) return this.controller.newChat(this.controller.contextScope);
     if (this.selectedChatTree?.projectIds.length) return this.controller.newChat({project_id: this.tree.projectIds[0]});
     const scope = {project_id: null};
@@ -142,6 +148,7 @@ export class ResearchChatNavigation {
   }
 
   visibleRows(rows) {
+    if (this.emptyPaper) return [];
     rows = rows.filter(row => this.controller.acceptsScope(row));
     if (this.controller.contextScope) return rows;
     const group = this.groups().find(g => g.id === this.groupId);
@@ -179,6 +186,8 @@ export class ResearchChatNavigation {
     this.rail.querySelectorAll('.research-global-compose, .research-manage').forEach(button => button.disabled = Boolean(scope));
     document.querySelectorAll('#btn-new-project, #projects-archive-bar button').forEach(button => button.disabled = Boolean(scope));
     const create = this.createButton;
+    create.disabled = this.emptyPaper;
+    if (this.addButton) this.addButton.disabled = this.emptyPaper;
     create.title = scope?.kind === 'paper' ? 'Новый чат статьи' : scope?.card_id ? 'Новый чат карточки' : scope?.board_id ? 'Новый чат метода' : scope ? 'Новый чат проекта' : 'Новый чат';
     create.setAttribute('aria-label', create.title);
     const active = this.activeTree();

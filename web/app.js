@@ -11448,9 +11448,9 @@ async function syncWorkspaceChatContext() {
     scope = {project_id: frame.dataset.projectId, kind: "literature_chat"};
     if (frame.dataset.reviewId) scope.review_id = frame.dataset.reviewId;
     title = scope.review_id ? "Обзор литературы" : "Литература";
-  } else if (paper) {
-    scope = {project_id: paper.project_id, kind: "paper", paper_slug: paper.slug};
-    title = [paperTabLabel(paper), paperTabContext(paper)].filter(Boolean).join(" · ");
+  } else if (visible("paper-modal") && paperScopeProjectIds().length) {
+    scope = {project_id: paper?.project_id || paperScopeProjectIds()[0], kind: "paper", paper_slug: paper?.slug};
+    title = paper ? [paperTabLabel(paper), paperTabContext(paper)].filter(Boolean).join(" · ") : "Статья";
   } else if (visible("knowledge-modal") && knowledgeState.projectId) {
     scope = {project_id: knowledgeState.projectId, kind: "knowledge"};
     if (activeKnowledgeEditor && knowledgeState.docPath) scope.document_path = knowledgeState.docPath;
