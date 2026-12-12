@@ -71,6 +71,10 @@ def list_conversations(project_id=None, board_id=None, card_id=None):
                     "board_id": item.get("board_id"), "card_id": item.get("card_id"),
                     "title": item["question"][:80], "created_at": item["enqueued_at"],
                     "backend": item.get("cli_agent")}
+            # Older report editors saved card coordinates and the open report with the turn.
+            if (not rows[cid].get("kind") and rows[cid].get("card_id") and item.get("report_markdown")
+                    and (rows[cid].get("board_id"), rows[cid]["card_id"]) == (item.get("board_id"), item.get("card_id"))):
+                rows[cid]["kind"] = "report"
             # Earlier knowledge turns carried their context in a message suffix.
             marker = "\n\nКонтекст: база знаний проекта (knowledge/ и research.json)."
             if marker in item["question"] and not rows[cid].get("board_id") and rows[cid].get("kind") in (None, "knowledge"):
@@ -121,7 +125,7 @@ def find(cid):
 
 
 def create(project_id=None, board_id=None, card_id=None, title="Новый чат", backend=None,
-           *, program_id=None, focus_project_id=None, kind=None, document_path=None, paper_slug=None):
+           *, program_id=None, focus_project_id=None, kind=None, document_path=None, paper_slug=None, review_id=None):
     with LOCK:
         rows = _load()
         row = {"id": "chat-" + uuid4().hex, "project_id": project_id,
@@ -131,6 +135,8 @@ def create(project_id=None, board_id=None, card_id=None, title="Новый ча�
             row["kind"] = kind
         if kind == "knowledge":
             row["knowledge_paths"] = [document_path] if document_path else []
+        if review_id:
+            row["review_id"] = review_id
         if kind == "paper":
             row["paper_slug"] = paper_slug
         if program_id:
@@ -150,7 +156,8 @@ def move_document_chats(project_id, old_path, new_path):
             rows = _load()
             for row in rows:
                 if row["id"] in affected:
-                    row.update(kind="knowledge", knowledge_paths=affected[row["id"]])
+                    row.update(kind="knowledge", knowledge_paths=affected[row["id"]],
+                               document_removed=not affected[row["id"]])
             _save(rows)
 
 

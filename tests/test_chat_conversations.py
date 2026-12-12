@@ -718,3 +718,22 @@ def test_paper_chat_scope_survives_reload_and_selects_the_manuscript(state, monk
     assert context["paper"]["slug"] == "arxiv"
     assert context["paper"]["source_excerpt"] == "% arxiv"
     assert context["user_question"] == "Какой исходник открыт?"
+
+
+def test_checkout_uses_current_worktree_branch_and_handles_detached_head(state, monkeypatch):
+    import subprocess
+    from koi.agent_chat.cli import code_checkout
+    from koi.adapters import project_mount
+    repo = state / "code"
+    mount = SimpleNamespace(code_root=repo, repo_root=repo, koi_root=state / "tree" / "code" / "koi-structure")
+    monkeypatch.setattr(project_mount, "get_mount", lambda _: mount)
+    assert code_checkout("demo")["code_root"] is None
+    subprocess.run(["git", "init", "-qb", "beta", str(repo)], check=True)
+    assert code_checkout("demo")["code_branch"] == "beta"
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                    "commit", "-qm", "initial", "--allow-empty"], check=True)
+    subprocess.run(["git", "-C", str(repo), "switch", "-qc", "main"], check=True)
+    assert code_checkout("demo")["code_branch"] == "main"
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach"], check=True)
+    assert code_checkout("demo")["code_branch"] is None
+    assert "ветку" in code_checkout("demo")["code_action_required"]

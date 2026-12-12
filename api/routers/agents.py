@@ -78,7 +78,7 @@ def _check_scope(project_id, board_id=None, card_id=None):
 
 
 @router.get("/agent-conversations")
-def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper"] | None = None, document_path: str | None = None, paper_slug: str | None = None):
+def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper", "literature_chat", "report", "canvas"] | None = None, review_id: str | None = None, document_path: str | None = None, paper_slug: str | None = None):
     if (board_id or card_id) and not project_id:
         raise HTTPException(400, "Project required")
     if project_id:
@@ -88,10 +88,10 @@ def get_conversations(project_id: str | None = None, board_id: str | None = None
         conversations.ensure_git_chats(m.project_id for m in list_mounts()
                                        if not project_id or m.project_id == project_id)
     return {"items": [row for row in conversations.list_conversations(project_id, board_id, card_id)
-                      if (kind is None or row.get("kind") == kind)
+                      if (kind is None or row.get("kind") == kind or (kind == "literature_chat" and row.get("kind") in ("literature", "morphology", "morphology_explain")))
+                      and (review_id is None or (row.get("review_id") or row.get("literature_run_id")) == review_id)
                       and (document_path is None or document_path in row.get("knowledge_paths", []))
-                      and (paper_slug is None or row.get("paper_slug") == paper_slug)
-                      and row.get("kind") not in ("literature", "morphology", "morphology_explain")]}
+                      and (paper_slug is None or row.get("paper_slug") == paper_slug)]}
 
 
 @router.get("/projects/{project_id}/skills")
@@ -106,10 +106,21 @@ def create_conversation(body: ConversationCreateBody):
     _check_scope(body.project_id, body.board_id, body.card_id)
     if body.document_path and body.kind != "knowledge":
         raise HTTPException(400, "Привязка документа доступна в базе знаний.")
-    if body.kind and (not body.project_id or body.board_id or body.card_id or body.program_id):
+    if body.review_id and body.kind != "literature_chat":
+        raise HTTPException(400, "Обзор относится к литературе.")
+    if body.kind == "report" and not (body.board_id and body.card_id):
+        raise HTTPException(400, "Для отчёта требуется карточка.")
+    if body.kind and body.kind != "report" and (not body.project_id or body.board_id or body.card_id or body.program_id):
         raise HTTPException(400, "Для этого чата требуется отдельный проект.")
     if bool(body.paper_slug) != (body.kind == "paper"):
         raise HTTPException(400, "Для чата статьи требуется идентификатор статьи.")
+    if body.document_path:
+        from api.routers.knowledge import _resolve_project_markdown_path
+        _resolve_project_markdown_path(body.project_id, body.document_path)
+    if body.review_id:
+        from koi.literature.cluster_orch import load_literature_run
+        if not load_literature_run(body.project_id, body.review_id):
+            raise HTTPException(404, "Обзор не найден в этом дереве.")
     if body.kind == "paper":
         from koi.paper.catalog import get_paper_slot_dir
         if get_paper_slot_dir(body.project_id, body.paper_slug) is None:
@@ -124,7 +135,7 @@ def create_conversation(body: ConversationCreateBody):
     if body.backend and not any(r["id"] == body.backend and r["available"] for r in cli_agents()):
         raise HTTPException(400, "Агент недоступен")
     return {"item": conversations.create(body.project_id, body.board_id, body.card_id, body.title, body.backend,
-                                        program_id=body.program_id, focus_project_id=body.focus_project_id, kind=body.kind, document_path=body.document_path, paper_slug=body.paper_slug)}
+                                        program_id=body.program_id, focus_project_id=body.focus_project_id, kind=body.kind, document_path=body.document_path, paper_slug=body.paper_slug, review_id=body.review_id)}
 
 
 def _conversation(cid):
@@ -205,8 +216,8 @@ def mark_conversation_read(cid: str, body: ConversationReadBody):
 @_locked
 def move_conversation(cid: str, body: ConversationScopeBody):
     row = _conversation(cid)
-    if row.get("kind") == "paper":
-        raise HTTPException(409, "Чат привязан к статье этого дерева.")
+    if row.get("kind") in ("paper", "report", "knowledge", "literature_chat", "canvas"):
+        raise HTTPException(409, "Чат привязан к сущности этого дерева.")
     if row.get("kind") == "git_sync":
         raise HTTPException(409, "Чат изменений связан с Git этого дерева и не переносится.")
     _check_scope(body.project_id, body.board_id, body.card_id)
