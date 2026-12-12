@@ -7,6 +7,7 @@ export function conversationDisplayTitle(title) {
 }
 
 const ICONS = {
+  quote: '<path d="M10 6H4v6h5c0 3-1.5 5-4 6M10 6v6M21 6h-6v6h5c0 3-1.5 5-4 6M21 6v6"/>',
   compose: '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>',
   folder: '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8Z"/>',
@@ -104,6 +105,7 @@ export class ChatConversations {
     this.contextScope = null; this.contextSelections = new Map();
     this.layout = sidebar.closest(".conversation-layout");
     this.log = this.layout.querySelector('.agent-chat-log');
+    if (this.log) this.bindQuotes();
     this.attachmentList = this.input.form?.querySelector('.agent-chat-attachments');
     this.attachments = [];
     try { document.documentElement.dataset.chatBlink = localStorage.getItem('researchos-chat-blink') || 'on'; } catch { /* Private storage. */ }
@@ -268,6 +270,87 @@ export class ChatConversations {
     this.navigationTrigger?.setAttribute("title", open ? "Вернуться к разговору" : "Открыть список чатов");
     if (open) this.sidebar.querySelector("[data-new-chat]")?.focus();
     else if (restoreFocus) this.navigationTrigger?.focus();
+  }
+
+  selectedMessageText() {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return "";
+    const root = selection.getRangeAt(0).commonAncestorContainer;
+    const message = (root.nodeType === Node.TEXT_NODE ? root.parentElement : root)
+      ?.closest?.(".agent-chat-q, .agent-chat-reply:not(.agent-chat-reply--pending)");
+    return this.log.contains(message || null) ? selection.toString() : "";
+  }
+
+  selectingInLog() {
+    const selection = window.getSelection();
+    return this.draggingText || (selection && !selection.isCollapsed && this.log.contains(selection.anchorNode));
+  }
+
+  deferWhileSelecting(render) {
+    this.deferredRender = this.selectingInLog() ? render : null;
+    return Boolean(this.deferredRender);
+  }
+
+  bindQuotes() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chat-quote";
+    button.popover = "manual";
+    button.append(icon("quote"), "Цитировать");
+    this.log.after(button);
+    const hide = () => {
+      if (button.matches(":popover-open")) button.hidePopover();
+    };
+    const update = () => {
+      if (this.draggingText) return;
+      if (this.deferredRender && !this.selectingInLog()) {
+        const render = this.deferredRender;
+        this.deferredRender = null;
+        render();
+      }
+      if (this.input.disabled || !this.selectedMessageText().trim()) return hide();
+      const selection = window.getSelection();
+      const range = selection.getRangeAt(0).cloneRange();
+      range.collapse(selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset);
+      const end = range.getBoundingClientRect();
+      const area = this.log.getBoundingClientRect();
+      if (end.bottom <= area.top || end.top >= area.bottom || !area.width) return hide();
+      if (!button.matches(":popover-open")) button.showPopover();
+      const left = Math.min(end.left - button.offsetWidth / 2, area.right - button.offsetWidth - 6);
+      const above = end.top - button.offsetHeight - 6;
+      button.style.left = Math.max(area.left + 6, left) + "px";
+      button.style.top = (above >= area.top ? above : end.bottom + 6) + "px";
+    };
+    this.log.addEventListener("scroll", hide, { passive: true });
+    window.addEventListener("resize", hide);
+    // The browser can collapse the range during a drag, especially when reversing direction.
+    this.log.addEventListener("pointerdown", event => {
+      if (event.button === 0 && event.isPrimary) {
+        hide();
+        this.draggingText = true;
+      }
+    });
+    const finish = () => {
+      if (!this.draggingText) return;
+      this.draggingText = false;
+      update();
+    };
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", finish, true);
+    window.addEventListener("blur", finish);
+    document.addEventListener("selectionchange", update);
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => {
+      const text = this.selectedMessageText();
+      if (!text.trim()) return;
+      const input = this.input;
+      input.value += (input.value ? "\n\n" : "") + text.replace(/^/gm, "> ") + "\n\n";
+      window.getSelection().removeAllRanges();
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollTop = input.scrollHeight;
+    };
   }
 
   draftKey() { return this.main ? "new:" + JSON.stringify(this.contextScope || {}) : "new"; }

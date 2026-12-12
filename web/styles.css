@@ -16321,3 +16321,33 @@ button.kb-doc {
   --shell-border: #34363f;
   --shell-shadow: rgba(0, 0, 0, 0.25);
 }
+
+.agent-chat-q, .agent-chat-reply {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.chat-quote {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--shell-border, var(--border));
+  border-radius: 9px;
+  background: var(--shell-surface, var(--bg-elevated));
+  color: var(--shell-text, var(--text));
+  box-shadow: 0 2px 8px var(--shell-shadow, var(--shadow-heavy));
+  font: 500 13px/18px "Inter", sans-serif;
+  cursor: pointer;
+  user-select: none;
+}
+.chat-quote:popover-open { display: flex; align-items: center; gap: 6px; }
+.chat-quote:hover { background: var(--surface-muted-btn-hover); }
+.chat-quote svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}

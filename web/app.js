@@ -4171,6 +4171,7 @@ async function refreshReportInterviewActivity() {
   }
 }
 function renderReportInterview() {
+  if (reportInterviewItems.length && cardConversations?.deferWhileSelecting(renderReportInterview)) return;
   const log = document.getElementById("report-interview-log");
   const focusedCardLink = log.contains(document.activeElement) && document.activeElement.matches("[data-chat-card-link]") ? { id: document.activeElement.closest("article")?.dataset.id, href: document.activeElement.getAttribute("href") } : null;
   const nearBottom = agentChatLogNearBottom(log);
@@ -9586,6 +9587,7 @@ function chatAttachmentNames(names, canvas) {
 }
 
 function renderAgentChatLog({ scrollToBottom = false } = {}) {
+  if (agentChatItems.length && mainConversations?.deferWhileSelecting(renderAgentChatLog)) return;
   const log = document.getElementById("agent-chat-log");
   if (!log) return;
   const focusedCardLink = log.contains(document.activeElement) && document.activeElement.matches("[data-chat-card-link]") ? { id: document.activeElement.closest("article")?.dataset.id, href: document.activeElement.getAttribute("href") } : null;

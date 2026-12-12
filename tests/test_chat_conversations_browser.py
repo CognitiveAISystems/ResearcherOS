@@ -59,6 +59,22 @@ async def check():
           await main.refresh(); await card.refresh();
         }""")
         assert await page.locator('#agent-chat-conversations [data-conversation]').count() == 3
+        await page.evaluate("""() => {
+          main.input.value = 'Черновик';
+          main.log.innerHTML = '<article class="agent-chat-thread"><div class="agent-chat-reply">Проверим первую строку<br>и вторую вместе</div></article>';
+          const reply = main.log.querySelector('.agent-chat-reply');
+          getSelection().setBaseAndExtent(reply.firstChild, 9, reply.lastChild, 8);
+          if (!main.deferWhileSelecting(() => main.log.replaceChildren())) throw Error('lost selection');
+        }""")
+        quote = page.locator('#agent-chat-panel .chat-quote')
+        await quote.wait_for(state='visible', timeout=3000)
+        for theme in ('light', 'dark'):
+            await page.evaluate('(theme) => document.documentElement.dataset.theme = theme', theme)
+            await page.locator('#agent-chat-panel').screenshot(path=OUT / f'quote-{theme}.png')
+        await quote.click(timeout=2000)
+        await page.wait_for_function('!main.log.childElementCount', timeout=2000)
+        assert await page.evaluate('main.input.value') == 'Черновик\n\n> первую строку\n> и вторую\n\n'
+        await page.evaluate("main.input.value = ''")
         boxes=await page.evaluate("""() => {
           const panel=document.querySelector('#agent-chat-panel');
           return ['.conversation-content','.conversation-sidebar','.conversation-rail'].map(s=>{const r=panel.querySelector(s).getBoundingClientRect();return {x:r.x,right:r.right};});
@@ -124,13 +140,30 @@ async def check():
           document.getElementById('card-report-card-title').textContent='Проверка обучения агента';
           document.getElementById('card-report-preview').innerHTML='<h2>Цель</h2><p>Проверить устойчивость обучения на нескольких запусках.</p><h2>Постановка эксперимента</h2><p>Сравниваем базовый метод с новым на одинаковых данных.</p>';
         }""")
+        await page.evaluate("""card.log.innerHTML = '<article class="agent-chat-thread"><p class="agent-chat-q">Текст вопроса</p></article>'""")
+        question = page.locator('#report-interview-log .agent-chat-q')
+        await question.click(trial=True)
+        box = await question.bounding_box()
+        x, y = box['x'] + 16, box['y'] + box['height'] / 2
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        assert await page.evaluate('card.deferWhileSelecting(() => card.log.replaceChildren())')
+        for offset in (45, 0, 50):
+            await page.mouse.move(x + offset, y, steps=5)
+            assert await question.count() == 1
+        await page.mouse.up()
+        selected = await page.evaluate('getSelection().toString()')
+        assert selected.strip()
+        await page.locator('#report-interview .chat-quote').click(timeout=2500)
+        assert await page.evaluate('card.input.value') == f'> {selected}\n\n'
+        await page.evaluate("card.input.value = ''; card.log.replaceChildren()")
         # Closing the agent must release its entire grid column, including without a TOC.
         for width in (1440, 2560):
             await page.set_viewport_size({'width':width,'height':900})
             for toc_hidden in (False, True):
                 await page.locator('#report-toc').evaluate('(el,hidden)=>el.hidden=hidden',toc_hidden)
                 await page.locator('#report-interview').evaluate('(el)=>el.hidden=false')
-                opened=await page.locator('.report-document').bounding_box()
+                opened=await page.locator('#card-report-modal .report-document').bounding_box()
                 chat_box=await page.locator('#report-interview').bounding_box()
                 assert chat_box['x'] < opened['x']
                 if not toc_hidden:
@@ -140,10 +173,10 @@ async def check():
                 before_width=chat_box['width']
                 await handle.focus();await page.keyboard.press('ArrowRight')
                 assert (await page.locator('#report-interview').bounding_box())['width'] > before_width
-                await page.locator('.report-workspace').evaluate('(el)=>el.style.removeProperty("--report-chat-width")')
+                await page.locator('#card-report-modal .report-workspace').evaluate('(el)=>el.style.removeProperty("--report-chat-width")')
                 await page.locator('#report-interview').evaluate('(el)=>el.hidden=true')
-                closed=await page.locator('.report-document').bounding_box()
-                workspace=await page.locator('.report-workspace').bounding_box()
+                closed=await page.locator('#card-report-modal .report-document').bounding_box()
+                workspace=await page.locator('#card-report-modal .report-workspace').bounding_box()
                 assert closed['width'] > opened['width']+300,(width,opened,closed)
                 assert abs(closed['x']-workspace['x']) < 2
                 ear=await page.locator('#report-agent-fab').bounding_box()
@@ -159,7 +192,7 @@ async def check():
                     if width == 1440 and not toc_hidden:
                         await page.screenshot(path=str(OUT / f'card-closed-{theme}.png'))
                 await page.locator('#report-interview').evaluate('(el)=>el.hidden=false')
-                restored=await page.locator('.report-document').bounding_box()
+                restored=await page.locator('#card-report-modal .report-document').bounding_box()
                 assert abs(restored['width']-opened['width']) < 2
                 assert not await page.locator('#report-agent-fab').is_visible()
         await page.set_viewport_size({'width':1440,'height':900})
