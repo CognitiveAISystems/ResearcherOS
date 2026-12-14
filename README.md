@@ -1,122 +1,135 @@
 <h1 align="center">
-  <img src="docs/assets/readme-title.svg" alt="ResearcherOS" width="560">
+  <img src="docs/assets/readme-banner.gif" width="100%" alt="ResearcherOS — Every experiment should make the next one smarter.">
 </h1>
 
-<p align="center"><strong>Исследуйте вместе с AI-агентами. Сохраняйте путь от вопроса до вывода.</strong></p>
-
-ResearcherOS связывает дерево исследования, эксперименты, отчёты и базу знаний в одном рабочем пространстве. Подключите репозиторий проекта, сформулируйте вопрос и проведите первый эксперимент вместе с агентом.
+ResearcherOS helps your team test hypotheses with AI agents. Explore the research tree to see who’s working on each question and trace each finding back to the experiment report.
 
 <p align="center">
-  <a href="#возможности">Возможности</a> ·
-  <a href="#установка">Установка</a> ·
-  <a href="skills-instalation.md">Навыки для агентов</a> ·
-  <a href="#starterkit">StarterKit</a> ·
-  <a href="#новости-проекта">Новости</a>
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#project-news">News</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="skills-instalation.md">Agent skills</a> ·
+  <a href="#starterkit">StarterKit</a>
 </p>
 
-[![Смотреть видео о ResearcherOS на YouTube](docs/site/features/media/readme-preview.gif)](https://youtu.be/FZC6wRcdMI8)
+## How it works
 
-[Смотреть видео на YouTube](https://youtu.be/FZC6wRcdMI8)
+<p align="center"><strong>Question → Hypothesis → Test → Finding</strong></p>
 
-## Возможности
+Does the new version of your model make fewer mistakes on long documents? Decide how much the error rate needs to drop for the change to count as a success. Ask your agent to test both versions on the same documents, then review the results in the report.
 
-- **Дерево исследования.** Храните проблему, гипотезы и методы проверки вместе.
-- **Эксперименты.** Планируйте работу в канбане и сохраняйте отчёты по карточкам.
-- **База знаний.** Возвращайтесь к полученным выводам и отчётам, на которых они основаны.
-- **Научная литература.** Работайте со статьями из локальной библиотеки, arXiv и Zotero; готовьте тематический обзор.
-- **Подготовка статей.** Собирайте материалы исследования для совместной работы над публикацией.
-- **Git-синхронизация.** Сохраняйте дерево, отчёты и исследовательские материалы в Git.
+[Watch the demo on YouTube](https://youtu.be/FZC6wRcdMI8)
 
-## Установка
+## Features
 
-### ℹ️ Перед началом подготовьте
+- **Research tree.** Connect each question to the hypotheses and methods you want to test.
+- **Experiments.** Plan work on a Kanban board and keep each report with its experiment card.
+- **Knowledge base.** Find past conclusions and the reports that support them.
+- **Literature review.** Group papers from your local library, arXiv and Zotero by topic and draft a review.
+- **Paper writing.** Collect research materials and work on a manuscript with your team.
+- **Git sync.** Track changes to your tree, reports and research materials in Git.
 
-> - **Git 2.42.0 или новее** нужен для создания ветки исследования с отдельной историей (`git worktree add --orphan`). Проверьте версию командой `git --version`. [Скачать Git](https://git-scm.com/downloads).
-> - **Одного AI-агента** — установите и настройте [Codex CLI](https://developers.openai.com/codex/cli/), [Cursor CLI](https://cursor.com/docs/cli/installation), [Claude Code](https://www.anthropic.com/claude-code) или [OpenCode CLI](https://opencode.ai/docs/).
-> - **Проект** — локальный Git-репозиторий хотя бы с одним коммитом.
+## Project news
 
-### Скачайте подходящую версию ResearcherOS [↗](https://github.com/CognitiveAISystems/ResearcherOS/releases "Открыть GitHub Releases")
+![ResearcherOS roadmap — Alpha, Beta (current), Pre-prod and Prod](docs/assets/readme-roadmap.png)
 
-| Ваш компьютер | Что скачать | Что сделать |
-|---|---|---|
-| **Mac · Apple Silicon** (M1 и новее) | DMG с `arm64` в имени | Перенести приложение в «Программы» |
-| **Mac · Intel** | DMG с `x64` в имени | Перенести приложение в «Программы» |
-| **Windows** | `.exe` | Запустить установщик |
-| **Linux · x86_64** | `.AppImage` | Разрешить выполнение и открыть файл |
+**ResearcherOS is in beta.** Teams can save experiment results and share them through Git. Before release, we plan to test the reliability of the full workflow from question to finding. After release, we plan to add more ways to visualize results and expand the ResearcherOS Hub catalog.
 
-**Подробности для вашей системы:**
+| Date | Update |
+|------|--------|
+| 2026-11-10 | **Desktop installers.** Download ResearcherOS for macOS, Windows and Linux from GitHub Releases. |
+| 2026-11-10 | **Report editor.** Add and edit tables, checklists and equations directly in a report. |
+| 2026-11-10 | **Claude Code support.** Choose Claude Code alongside Cursor and Codex when creating a tree. The repository now includes `CLAUDE.md` and a hooks template for IDE users. |
 
 <details>
-<summary><strong>macOS — установка, первый запуск и скрипт</strong></summary>
+<summary>Earlier updates</summary>
 
-1. Откройте DMG для своего процессора и перенесите `ResearcherOS.app` в папку «Программы» (`Applications`). Если нет прав на общую папку, используйте `~/Applications`.
-2. Запустите приложение и пройдите первоначальную настройку.
-3. Если macOS блокирует первый запуск, откройте **Системные настройки → Конфиденциальность и безопасность** и разрешите запуск скачанного приложения.
+| Date | Update |
+|------|--------|
+| 2026-11-10 | **Project skills.** Write agent instructions for a card, a method or an entire tree. |
+| 2026-11-09 | **Agent connections.** An ACP-style interface lets you work with different agents in ResearcherOS chat. |
+| 2026-11-09 | **OpenCode integration.** Use OpenCode in chat or assign it research tasks. |
+| 2026-11-02 | **Engineering trees.** Record engineering decisions alongside methods and tasks. |
+| 2026-07-24 | **Widgets.** Add custom panels to your project workspace. |
+| 2026-07-22 | **Literature review.** Organize papers from your library, arXiv and Zotero by topic and draft a related work section. |
+| 2026-07-22 | **Hub skills catalog.** Share agent skill packages through public projects. |
 
-Сборки используют локальную ad-hoc-подпись без сертификата Developer ID и notarization Apple. Проверка запуска в CI не проверяет Gatekeeper после скачивания через браузер на отдельном Mac.
+</details>
 
-Для обновления закройте приложение и замените его новой версией из того же канала. Настройки и исследовательские данные хранятся отдельно; обновление поверх прежней установки ещё требует ручной проверки.
+## Installation
 
-**Альтернатива: установка скриптом.** Клонируйте репозиторий и запустите `installers/Установить ResearcherOS.command` двойным щелчком:
+### Prerequisites
+
+- **Git 2.42.0 or later.** ResearcherOS uses `git worktree add --orphan` to create a research branch with its own history. Check your version with `git --version` or [download Git](https://git-scm.com/downloads).
+- **One AI agent.** Install and configure [Codex CLI](https://developers.openai.com/codex/cli/), [Cursor CLI](https://cursor.com/docs/cli/installation), [Claude Code](https://www.anthropic.com/claude-code) or [OpenCode CLI](https://opencode.ai/docs/).
+- **A project.** Use a local Git repository with at least one commit.
+
+### ResearcherOS desktop app
+
+Open [GitHub Releases](https://github.com/CognitiveAISystems/ResearcherOS/releases), choose a release and download the file for your system under **Assets**.
+
+| macOS | Windows | Linux · x86_64 |
+|:---:|:---:|:---:|
+| [DMG for Apple Silicon (`arm64`) or Intel (`x64`)](https://github.com/CognitiveAISystems/ResearcherOS/releases) | [`.exe` installer](https://github.com/CognitiveAISystems/ResearcherOS/releases) | [`.AppImage` file](https://github.com/CognitiveAISystems/ResearcherOS/releases) |
+
+<details>
+<summary><strong>macOS — installation and first launch</strong></summary>
+
+1. Open the DMG for your processor and drag `ResearcherOS.app` into `/Applications`. If you lack write access, use `~/Applications`.
+2. Open the app and complete setup.
+3. If macOS blocks the first launch, verify that you downloaded the app from the project’s release page before allowing it to open under **System Settings → Privacy & Security**.
+
+The macOS builds use an ad hoc signature and lack Apple Developer ID signing and notarization. The automated launch test does not cover Gatekeeper checks after a browser download on another Mac.
+
+**Install from source**
+
+Clone the beta branch and open the installer folder.
 
 ```bash
-git clone --branch main https://github.com/CognitiveAISystems/ResearcherOS.git ReseachOS
-cd ReseachOS
+git clone --branch beta https://github.com/CognitiveAISystems/ResearcherOS.git ResearcherOS
+cd ResearcherOS
+open installers
 ```
 
-Скрипт загрузит зависимости и соберёт приложение в `~/Applications/ResearcherOS.app`; нужен интернет. Для обновления выполните `git pull` и снова запустите скрипт. Подробности: [установка на Mac](docs/site/start/mac.html).
+Double-click the `.command` file. The script needs an internet connection to download dependencies and builds the app at `~/Applications/ResearcherOS.app`. See the [Mac installation guide (in Russian)](docs/site/start/mac.html).
+
 </details>
 
 <details>
-<summary><strong>Windows — установка</strong></summary>
+<summary><strong>Windows — installation</strong></summary>
 
-1. Скачайте `.exe` выбранного релиза и запустите его.
-2. Следуйте шагам установщика, затем откройте ResearcherOS.
+1. Download and run the `.exe` installer for your release.
+2. Follow the installer prompts, then open ResearcherOS.
+
 </details>
 
 <details>
-<summary><strong>Linux — установка и требования</strong></summary>
+<summary><strong>Linux — installation and requirements</strong></summary>
 
-Сборка предназначена для Intel/AMD x86_64 с glibc 2.35 или новее (Ubuntu 22.04 и новее). Проверена на Pop!_OS 22.04; другие версии проверяются отдельно.
+The Linux build targets Intel and AMD x86_64 systems with glibc 2.35 or later, including Ubuntu 22.04 and later. We’ve tested it on Pop!_OS 22.04. Testing on other distributions is ongoing.
 
-1. Скачайте `.AppImage` выбранного релиза и в свойствах файла разрешите выполнение как программы.
-2. Запустите файл и пройдите первоначальную настройку ResearcherOS.
+1. Download the `.AppImage` file and enable execution in its file properties.
+2. Run the file and complete setup.
+
 </details>
 
 <details>
-<summary><strong>Обновление приложения</strong></summary>
+<summary><strong>Updating the desktop app</strong></summary>
 
-Закройте ResearcherOS и установите новую версию из того же канала. На macOS замените приложение в папке «Программы». Для установки скриптом выполните `git pull` и повторно запустите скрипт.
+Back up your research data before your first update. ResearcherOS stores settings and research data separately from the app, but in-place upgrades still need manual verification.
 
-Настройки и исследовательские данные хранятся отдельно от приложения. Перед первым обновлением сохраните копию данных: обновление поверх прежней установки ещё требует ручной проверки.
+Quit ResearcherOS and install the new version from the same release channel. On macOS, replace the app in your Applications folder. If you installed from source, run `git pull` in the repository and rerun the installer script.
+
+</details>
+
+<details>
+<summary><strong>Using your own IDE without the desktop app</strong></summary>
+
+[Install the research skills (instructions in Russian)](skills-instalation.md) in your project repository to work with your agent in your preferred IDE.
 
 </details>
 
 ## StarterKit
 
-[StarterKIT](https://github.com/ZoyaV/researcheros_starter_kit) — учебный набор, на котором можно познакомиться с возможностями ResearcherOS и попробовать их на практике.
-
-## Новости проекта
-
-| Дата | Новость |
-|------|---------|
-| 2026-11-10 | **Готовые установщики.** ResearcherOS можно скачать для macOS, Windows и Linux из GitHub Releases. |
-| 2026-11-10 | **Редактор отчётов.** Таблицы, списки задач и формулы можно добавлять и редактировать в интерфейсе. |
-| 2026-11-10 | **Claude в онбординге и построении дерева.** Claude Code можно выбрать в окне «Новое дерево» рядом с Cursor и Codex. Для IDE добавлены `CLAUDE.md` и шаблон hooks. |
-| 2026-11-10 | **Навыки проекта.** Инструкции для агента можно создавать и привязывать к карточке, методу или всему дереву. |
-
-
-<details>
-<summary>Предыдущие новости</summary>
-
-| Дата | Новость |
-|------|---------|
-| 2026-11-09 | **ACP-like подключение агентов.** Единый интерфейс для работы с агентами в чате ResearcherOS. |
-| 2026-11-09 | **Интеграция OpenCode.** OpenCode доступен как агент чата и исполнитель исследовательских задач. |
-| 2026-11-02 | **Инженерные деревья.** Инженерные решения можно представлять в дереве вместе с методами и задачами. |
-| 2026-07-24 | **Виджеты.** Собственные панели в рабочем пространстве проекта. |
-| 2026-07-22 | **Обзор литературы.** Статьи из локальной библиотеки, arXiv и Zotero; тематические группы и черновик раздела обзора связанных работ. |
-| 2026-07-22 | **Каталог навыков Hub.** Обмен пакетами навыков агента через публичные проекты. |
-
-</details>
-
+Try [StarterKit](https://github.com/ZoyaV/researcheros_starter_kit), a hands-on sample project for exploring ResearcherOS.
