@@ -4,10 +4,11 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 class Element {
   constructor(){ this.dataset={};this.style={};this.children=[];this.textContent='';this.value=''; }
-  set innerHTML(html){this.children=[...html.matchAll(/<button[^>]*data-(index|color)="([^"]+)"[^>]*>/g)].map(m=>{const e=new Element();e.dataset[m[1]]=m[2];return e;});}
+  set innerHTML(html){this.children=[...html.matchAll(/<button[^>]*data-(index|color)="([^"]+)"[^>]*>/g)].map(m=>{const e=new Element();e.dataset[m[1]]=m[2];e.parentElement=new Element();return e;});}
   get childElementCount(){return this.children.length;}
   querySelectorAll(){return this.children;}
   querySelector(selector){this.parts ||= {}; return this.parts[selector] ||= new Element();}
+  getAttribute(k){return this[k];}
   setAttribute(k,v){this[k]=v;}
   showModal(){this.open=true;}
   focus(){}
@@ -18,7 +19,7 @@ async function setup(){
  const elements=new Map(); const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const calls=[]; const deletions=[]; const project={id:'demo',card_tags:['alpha','beta','gamma'],boards:{b:{id:'b',cards:[{tags:['alpha','ALPHA']},{tags:['alpha','beta']}]}}};
  const ctx={document:{getElementById:get},state:{project},setTimeout,clearTimeout,CARD_TAG_NAME_RE:/^[a-zA-Z0-9_-]+$/,cardTagHue:()=>40,
- boardWriteProjectId:()=> 'demo',isHubMode:()=>false,saveKanbanDisabledTagFilters(){},syncLabProject(){},rerenderKanbanAfterFilters(){},reloadProjectView:async()=>project,
+ boardWriteProjectId:()=> 'demo',isHubMode:()=>false,saveKanbanSelectedTags(){},syncLabProject(){},rerenderKanbanAfterFilters(){},reloadProjectView:async()=>project,
  KoiApi:{deleteCardTag:async(pid,tag)=>{deletions.push(tag);},getProject:async()=>project,updateCardTag:async(pid,old,body)=>{calls.push({old,...body});if(body.name==='taken')throw Error('Already exists');}}};
  vm.createContext(ctx);const source=fs.readFileSync(require('node:path').join(__dirname,'../web/app.js'),'utf8');
  vm.runInContext(source.slice(source.indexOf('const TAG_COLOR_PALETTE =')),ctx);

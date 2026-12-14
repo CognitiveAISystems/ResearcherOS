@@ -42,7 +42,7 @@ import {
   hideKoiLoader,
 } from "./koi-loader.js";
 import { ProjectAttention, projectProximity } from "./project-attention.js";
-import { MindmapCamera } from "./lab-canvas.js?v=20260803b";
+import { MindmapCamera, openNodeMenu } from "./lab-canvas.js";
 import { LabNavigation } from "./lab-navigation.js";
 import { renderMarkdown } from "./markdown.js";
 import { initImageLightbox } from "./image-lightbox.js?v=20260703b";
@@ -289,7 +289,7 @@ let state = {
   lab: null,
   activeNodeId: null,
   kanbanNodeId: null,
-  kanbanDisabledTagFilters: [],
+  kanbanSelectedTags: [],
   kanbanDateFilter: "all",
   kanbanFavoritesOnly: false,
   questionsNodeId: null,
@@ -957,6 +957,10 @@ function wireCardWorkersHover(root, project) {
     const card =
       e.target.closest?.(".kanban-card[data-card-id]");
     if (!card || !root.contains(card)) return;
+    if (e.target.closest("button, input, label, form, .kb-menu")) {
+      hideNodeWorkersPanel(true);
+      return;
+    }
     const proj = resolveProject();
     if (!proj) return;
     const cardId = card.dataset.cardId || card.dataset.nodeId;
@@ -3973,7 +3977,10 @@ function hideModal(id) {
     document.body.classList.remove("has-knowledge-chat");
     void syncWorkspaceChatContext();
   }
-  if (id === "kanban-modal") for (const popup of document.querySelectorAll('.kanban-header-popover:popover-open')) popup.hidePopover();
+  if (id === "kanban-modal") {
+    document.querySelector("#kanban-board .kb-inline-tags")?.remove();
+    for (const popup of document.querySelectorAll('.kanban-header-popover:popover-open')) popup.hidePopover();
+  }
   if (id === "node-modal") resetNodeModal();
   if (id === "method-questions-modal") resetMethodQuestionsEditMode();
   if (["kanban-modal", "card-report-modal", "paper-modal"].includes(id)) void syncWorkspaceChatContext();
@@ -4775,13 +4782,19 @@ function renderCardDescDisplay(descEl, description, columnId) {
   const text = cardDescriptionForDisplay(description, columnId);
   const placeholder = cardDescPlaceholder(columnId);
   renderInlineDisplay(descEl, text, placeholder);
+  if (text && isKanbanConclusionColumn(columnId)) {
+    const body = document.createElement("span");
+    body.className = "kb-conclusion-text";
+    body.textContent = text;
+    descEl.replaceChildren(body);
+  }
   syncCardDescTodoOnlyState(descEl, description);
 }
 
 const CARD_DESC_PLACEHOLDER_PLAN = "План / заметка (двойной клик)";
 const CARD_DESC_PLACEHOLDER_RUNNING =
   "Заметка или подзадачи: - [ ] пункт, - [x] готово (двойной клик)";
-const CARD_DESC_PLACEHOLDER_CONCLUSION = "Краткий вывод (двойной клик)";
+const CARD_DESC_PLACEHOLDER_CONCLUSION = "Добавить вывод";
 const KANBAN_CONCLUSION_COLUMNS = new Set(["done", "successful"]);
 
 function isKanbanConclusionColumn(columnId) {
@@ -4909,29 +4922,6 @@ function setupInlineEdits() {
   });
 
   wireInlineEdit({
-    display: document.getElementById("kanban-node-desc-display"),
-    input: document.getElementById("kanban-node-desc-input"),
-    getValue: () =>
-      state.project?.nodes.find((n) => n.id === state.kanbanNodeId)
-        ?.description ?? "",
-    setDisplay: (v) => {
-      renderInlineDisplay(
-        document.getElementById("kanban-node-desc-display"),
-        v,
-        "Описание (двойной клик)"
-      );
-      syncKanbanDescClamp();
-    },
-    onCommit: async (description) => {
-      const updated = await patchNodeFields(state.kanbanNodeId, {
-        description,
-      });
-      syncKanbanDescClamp();
-      return updated?.description ?? null;
-    },
-  });
-
-  wireInlineEdit({
     display: document.getElementById("node-title-display"),
     input: document.getElementById("node-title-input"),
     getValue: () =>
@@ -4971,50 +4961,16 @@ function fillKanbanNodeMeta(node) {
     node.title,
     ""
   );
-  renderInlineDisplay(
-    document.getElementById("kanban-node-desc-display"),
-    node.description || "",
-    "Описание (двойной клик)"
-  );
-  syncKanbanDescClamp();
-}
-
-function syncKanbanDescClamp() {
-  const desc = document.getElementById("kanban-node-desc-display");
-  const toggle = document.getElementById("kanban-desc-toggle");
-  if (!desc || !toggle) return;
-  const expanded = desc.classList.contains("is-expanded");
-  if (expanded) {
-    toggle.classList.remove("hidden");
-    toggle.textContent = "свернуть";
-    toggle.setAttribute("aria-expanded", "true");
-    return;
-  }
-  desc.classList.add("is-clamped");
-  const needsToggle =
-    !!desc.textContent.trim() &&
-    (desc.scrollHeight > desc.clientHeight + 2 || desc.textContent.length > 120);
-  toggle.classList.toggle("hidden", !needsToggle);
-  toggle.textContent = "развернуть";
-  toggle.setAttribute("aria-expanded", "false");
-}
-
-function initKanbanModalChrome() {
-  document.getElementById("kanban-method-details")?.addEventListener("toggle", syncKanbanDescClamp);
-  document.getElementById("kanban-desc-toggle")?.addEventListener("click", () => {
-    const desc = document.getElementById("kanban-node-desc-display");
-    const toggle = document.getElementById("kanban-desc-toggle");
-    if (!desc || !toggle) return;
-    const expand = !desc.classList.contains("is-expanded");
-    desc.classList.toggle("is-expanded", expand);
-    desc.classList.toggle("is-clamped", !expand);
-    toggle.textContent = expand ? "свернуть" : "развернуть";
-    toggle.setAttribute("aria-expanded", expand ? "true" : "false");
-    if (!expand) syncKanbanDescClamp();
-  });
+  const questions = document.getElementById("kanban-questions");
+  questions.hidden = !hasResearchQuestions(node);
+  document.getElementById("kanban-question-count").textContent = node.research_questions?.length || "";
+  questions.onclick = () => openMethodQuestionsModal(node);
 }
 
 function fillNodeEdit(node) {
+  const glossary = document.getElementById("node-glossary-settings");
+  glossary.hidden = isHubMode() || !node.board_id || !nodeWriteProjectId(node);
+  glossary.onclick = () => openGlossary(nodeWriteProjectId(node));
   const rootLabel = document.getElementById("node-root-type-label");
   const rootSelect = document.getElementById("node-root-type");
   rootLabel.classList.toggle("hidden", !!node.parent_id || isHubMode());
@@ -5694,6 +5650,11 @@ function mountNodeActions(wrap, project, node, activateProject, width, canvas = 
     kanban.textContent = "Открыть канбан";
     kanban.onclick = () => { activateProject(); openKanbanModal(wrapNode); };
     mount(kanban);
+    const settings = document.createElement("button");
+    settings.type = "button";
+    settings.textContent = "Настройки узла";
+    settings.onclick = () => { activateProject(); openNodeModal(wrapNode); };
+    mount(settings);
   }
   const history = document.createElement("button");
   history.type = "button";
@@ -5708,9 +5669,8 @@ function mountNodeActions(wrap, project, node, activateProject, width, canvas = 
     button.textContent = "Удалить узел";
     mount(button);
   });
-  const openMenu = event => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openMenu = event => openNodeMenu(event, menu, showMenu);
+  const showMenu = event => {
     if (menu.matches(":popover-open")) { menu.hidePopover(); return; }
     hideNodeWorkersPanel(true);
     menu.showPopover();
@@ -6304,36 +6264,20 @@ function openMethodQuestionsModal(node) {
 }
 
 function openKanbanModal(node) {
-  for (const id of ["kanban-method-details", "kanban-board-filters"]) {
-    const popup = document.getElementById(id);
-    if (popup.matches(":popover-open")) popup.hidePopover();
-  }
+  const filters = document.getElementById("kanban-board-filters");
+  if (filters.matches(":popover-open")) filters.hidePopover();
   state.kanbanNodeId = node.id;
-  let questions = document.getElementById("kanban-questions");
-  if (!questions) {
-    questions = document.createElement("button");
-    questions.id = "kanban-questions";
-    questions.type = "button";
-    questions.className = "btn btn-small";
-    questions.textContent = "Выводы по экспериментам";
-    document.querySelector(".kanban-modal-actions").prepend(questions);
-  }
-  questions.hidden = !hasResearchQuestions(node);
-  questions.onclick = () => openMethodQuestionsModal(node);
   const board = getBoardForNode(state.project, node);
   if (!board) return;
 
-  state.kanbanDisabledTagFilters = loadKanbanDisabledTagFilters(state.project?.id, board.id);
+  resetBoardView();
+  state.kanbanSelectedTags = loadKanbanSelectedTags(state.project?.id, board.id);
   state.kanbanDateFilter = loadKanbanDateFilter(state.project?.id, board.id);
   state.kanbanFavoritesOnly = loadKanbanFavoritesFilter(state.project?.id, board.id);
 
   document.getElementById("kanban-modal-type").textContent =
     TYPE_LABELS[node.node_type];
   fillKanbanNodeMeta(node);
-  void refreshNodePagesPanel(node.id, {
-    tableId: "kanban-pages-table",
-    addBtnId: "btn-kanban-add-master-page",
-  });
 
   const hint = document.getElementById("kanban-modal-hint");
   if (hint) hint.textContent = isHubMode()
@@ -6350,18 +6294,6 @@ function renderActiveKanbanView(board, node) {
 
 function getBoardCard(board, cardId) {
   return board.cards.find((c) => c.id === cardId);
-}
-
-function readCardTextFields(cardEl, card) {
-  const titleEl = cardEl.querySelector(".card-title-display");
-  const descEl = cardEl.querySelector(".card-desc-display");
-  const descText = descEl?.classList.contains("is-empty")
-    ? ""
-    : descEl?.textContent.trim() || "";
-  return {
-    title: titleEl?.textContent.trim() || card.title,
-    description: descText || card.description || "",
-  };
 }
 
 function fillCardDisplay(cardEl, card) {
@@ -6406,20 +6338,12 @@ async function persistCard(board, cardId, fields, opts = {}) {
 async function moveCardToColumn(board, cardId, targetColumnId, context = {}) {
   const card = board.cards.find((c) => c.id === cardId);
   if (!card || card.column_id === targetColumnId) return;
-  const cardEl = document
-    .querySelector(`.kanban-card[data-card-id="${cardId}"]`);
-  const text = cardEl ? readCardTextFields(cardEl, card) : card;
   if (context.project) state.project = context.project;
   if (context.node) state.kanbanNodeId = context.node.id;
   await persistCard(
     board,
     cardId,
-    {
-      title: text.title,
-      description: text.description,
-      column_id: targetColumnId,
-      tags: card.tags || [],
-    },
+    { column_id: targetColumnId },
     { rerenderKanban: true, refreshMapStats: true }
   );
 }
@@ -6435,14 +6359,20 @@ function setupKanbanDragDrop(boardEl, board, context = {}) {
     const handle = cardEl.querySelector(".card-drag-handle");
     if (!handle) return;
 
-    handle.addEventListener("dragstart", (e) => {
+    if (context.variant === "modal") {
+      cardEl.draggable = true;
+      cardEl.addEventListener("mousedown", e => {
+        cardEl.draggable = !e.target.closest("button, a, input, textarea, select, [contenteditable=true]");
+      });
+    }
+    cardEl.addEventListener("dragstart", (e) => {
       cardEl.classList.add("dragging");
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("application/x-koi-card", cardEl.dataset.cardId);
       e.dataTransfer.setData("text/plain", cardEl.dataset.cardId);
     });
 
-    handle.addEventListener("dragend", () => {
+    cardEl.addEventListener("dragend", () => {
       cardEl.classList.remove("dragging");
       clearDragOver();
     });
@@ -6661,7 +6591,7 @@ function cardTagHueStyle(tag) {
   const board = node?.board_id ? state.project?.boards?.[node.board_id] : null;
   const colors = state.project?.card_tag_colors_by_project?.[boardWriteProjectId(board)] || state.project?.card_tag_colors;
   const color = colors?.[String(tag).toLowerCase()];
-  return `--tag-h:${cardTagHue(tag)}${/^#[0-9a-f]{6}$/i.test(color || "") ? `;--tag-color:${color}` : ""}`;
+  return `--tag-h:${cardTagHue(tag)};--tag-color:${/^#[0-9a-f]{6}$/i.test(color || "") ? color : defaultTagColor(tag)}`;
 }
 
 function isKanbanModalOpen() {
@@ -6731,13 +6661,14 @@ function boardCardTagSuggestions(board, project) {
   return [...seen.values()].sort((a, b) => a.localeCompare(b, "ru"));
 }
 
-const KANBAN_TAG_FILTER_KEY = "koi-kanban-tag-filter-disabled";
+const KANBAN_TAG_FILTER_KEY = "koi-kanban-selected-tags";
 const KANBAN_DATE_FILTER_KEY = "koi-kanban-date-filter";
 const KANBAN_DATE_FILTER_OPTIONS = [
-  { id: "all", label: "Все" },
-  { id: "today", label: "Сегодня" },
-  { id: "7d", label: "7 дней" },
-  { id: "30d", label: "30 дней" },
+  { id: "all", label: "За всё время" },
+  { id: "1d", label: "Последние сутки" },
+  { id: "7d", label: "Последние 7 дней" },
+  { id: "30d", label: "Последние 30 дней" },
+  { id: "unknown", label: "Без даты" },
 ];
 
 function kanbanTagFilterStorageKey(projectId, boardId) {
@@ -6748,7 +6679,7 @@ function kanbanDateFilterStorageKey(projectId, boardId) {
   return `${KANBAN_DATE_FILTER_KEY}:${projectId || ""}:${boardId || ""}`;
 }
 
-function loadKanbanDisabledTagFilters(projectId, boardId) {
+function loadKanbanSelectedTags(projectId, boardId) {
   try {
     const raw = localStorage.getItem(kanbanTagFilterStorageKey(projectId, boardId));
     const parsed = raw ? JSON.parse(raw) : [];
@@ -6758,11 +6689,11 @@ function loadKanbanDisabledTagFilters(projectId, boardId) {
   }
 }
 
-function saveKanbanDisabledTagFilters(projectId, boardId, disabled) {
+function saveKanbanSelectedTags(projectId, boardId, selected) {
   try {
     localStorage.setItem(
       kanbanTagFilterStorageKey(projectId, boardId),
-      JSON.stringify(disabled.map((t) => String(t).toLowerCase()))
+      JSON.stringify(selected.map((t) => String(t).toLowerCase()))
     );
   } catch {
     /* ignore quota */
@@ -6789,17 +6720,17 @@ function saveKanbanDateFilter(projectId, boardId, windowId) {
   }
 }
 
-function reconcileKanbanDisabledTagFilters(board, project = state.project) {
+function reconcileKanbanSelectedTags(board, project = state.project) {
   const vocab = boardCardTagSuggestions(board, project);
   const allowed = new Set(vocab.map((t) => t.toLowerCase()));
-  const disabled = (state.kanbanDisabledTagFilters || []).filter((t) => allowed.has(t));
-  if (disabled.length !== (state.kanbanDisabledTagFilters || []).length) {
-    state.kanbanDisabledTagFilters = disabled;
+  const selected = (state.kanbanSelectedTags || []).filter((t) => allowed.has(t));
+  if (selected.length !== (state.kanbanSelectedTags || []).length) {
+    state.kanbanSelectedTags = selected;
     if (state.project?.id && board?.id) {
-      saveKanbanDisabledTagFilters(state.project.id, board.id, disabled);
+      saveKanbanSelectedTags(state.project.id, board.id, selected);
     }
   }
-  return disabled;
+  return selected;
 }
 
 function loadKanbanFavoritesFilter(projectId, boardId) {
@@ -6816,11 +6747,18 @@ function saveKanbanFavoritesFilter(projectId, boardId, enabled) {
   } catch { /* ignore quota */ }
 }
 
+const boardView = {};
+function resetBoardView() {
+  Object.assign(boardView, { mode: "normal", query: "", column: "", cards: new Map(), tasks: new Map(), reports: new Map() });
+  document.querySelector("#kb-find input").value = "";
+}
+
 function hasActiveKanbanFilters() {
+  if (boardView.query || boardView.column) return true;
   return Boolean(
     state.kanbanFavoritesOnly ||
     (state.kanbanDateFilter && state.kanbanDateFilter !== "all") ||
-      (state.kanbanDisabledTagFilters || []).length
+      (state.kanbanSelectedTags || []).length
   );
 }
 
@@ -6839,14 +6777,10 @@ function cardActivityTimestamp(card) {
 function cardWithinDateWindow(card, windowId) {
   if (!windowId || windowId === "all") return true;
   const ts = cardActivityTimestamp(card);
+  if (windowId === "unknown") return ts == null;
   if (ts == null) return false;
   const now = Date.now();
-  if (windowId === "today") {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    return ts >= start.getTime();
-  }
-  const days = windowId === "7d" ? 7 : windowId === "30d" ? 30 : 0;
+  const days = parseInt(windowId, 10);
   if (!days) return true;
   return ts >= now - days * 24 * 60 * 60 * 1000;
 }
@@ -6855,7 +6789,7 @@ function formatCardAbsoluteTime(raw) {
   const ms = parseCardTimestamp(raw);
   if (ms == null) return "";
   try {
-    return new Intl.DateTimeFormat("ru-RU", {
+    return new Intl.DateTimeFormat(document.documentElement.lang || "ru", {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(new Date(ms));
@@ -6864,52 +6798,34 @@ function formatCardAbsoluteTime(raw) {
   }
 }
 
-function formatCardRelativeTime(raw) {
-  const ms = parseCardTimestamp(raw);
-  if (ms == null) return "";
-  const deltaSec = Math.round((ms - Date.now()) / 1000);
-  const abs = Math.abs(deltaSec);
-  const rtf = (() => {
-    try {
-      return new Intl.RelativeTimeFormat("ru", { numeric: "auto" });
-    } catch {
-      return null;
-    }
-  })();
-  const pick = (value, unit) => (rtf ? rtf.format(value, unit) : `${Math.abs(value)} ${unit}`);
-  if (abs < 60) return pick(deltaSec, "second");
-  if (abs < 3600) return pick(Math.round(deltaSec / 60), "minute");
-  if (abs < 86400) return pick(Math.round(deltaSec / 3600), "hour");
-  if (abs < 86400 * 30) return pick(Math.round(deltaSec / 86400), "day");
-  if (abs < 86400 * 365) return pick(Math.round(deltaSec / (86400 * 30)), "month");
-  return pick(Math.round(deltaSec / (86400 * 365)), "year");
-}
-
 function kanbanCardTimeHtml(card) {
   const updated = card?.updated_at || "";
   const created = card?.created_at || "";
-  const primary = updated || created;
-  if (!primary) return "";
-  const relative = formatCardRelativeTime(primary);
-  if (!relative) return "";
+  const primary = parseCardTimestamp(updated) == null ? created : updated;
+  if (parseCardTimestamp(primary) == null) {
+    return `<span class="kanban-card-time">${document.documentElement.lang === "en" ? "No date" : "Без даты"}</span>`;
+  }
   const absUpdated = formatCardAbsoluteTime(updated);
   const absCreated = formatCardAbsoluteTime(created);
+  const english = document.documentElement.lang === "en";
   const tipParts = [];
-  if (absCreated) tipParts.push(`создана ${absCreated}`);
-  if (absUpdated) tipParts.push(`изменена ${absUpdated}`);
-  const label = updated ? `изм. ${relative}` : `созд. ${relative}`;
+  if (absCreated) tipParts.push(`${english ? "Created" : "создана"} ${absCreated}`);
+  if (absUpdated) tipParts.push(`${english ? "Updated" : "изменена"} ${absUpdated}`);
+  const label = new Date(primary).toLocaleString(english ? "en-GB" : "ru-RU", {
+    day:"2-digit", month:"2-digit", year:"numeric", hour:"2-digit", minute:"2-digit"
+  });
   return `<time class="kanban-card-time" datetime="${escapeHtml(primary)}" title="${escapeHtml(tipParts.join(" · ") || label)}">${escapeHtml(label)}</time>`;
 }
 
-function cardMatchesKanbanTagFilter(card, disabledFilters) {
-  if (!disabledFilters?.length) return true;
+function cardMatchesKanbanTagFilter(card, selectedTags) {
+  if (!selectedTags?.length) return true;
   const cardTags = (card.tags || []).map((t) => String(t).toLowerCase());
-  return !disabledFilters.some((f) => cardTags.includes(f));
+  return selectedTags.some((f) => cardTags.includes(f));
 }
 
-function cardMatchesKanbanFilters(card, disabledFilters = state.kanbanDisabledTagFilters) {
-  if (state.kanbanFavoritesOnly && card.column_id === "done" && !card.favorite) return false;
-  if (!cardMatchesKanbanTagFilter(card, disabledFilters)) return false;
+function cardMatchesKanbanFilters(card, selectedTags = state.kanbanSelectedTags) {
+  if (state.kanbanFavoritesOnly && (card.column_id !== "done" || !card.favorite)) return false;
+  if (!cardMatchesKanbanTagFilter(card, selectedTags)) return false;
   if (!cardWithinDateWindow(card, state.kanbanDateFilter || "all")) return false;
   return true;
 }
@@ -6917,7 +6833,7 @@ function cardMatchesKanbanFilters(card, disabledFilters = state.kanbanDisabledTa
 function kanbanTagFilterChipHtml(tag, isEnabled) {
   const activeClass = isEnabled ? " is-active" : "";
   const pressed = isEnabled ? "true" : "false";
-  return `<button type="button" class="kanban-tag-filter-chip card-tag--hue${activeClass}" style="${cardTagHueStyle(tag)}" data-tag="${escapeHtml(tag)}" aria-pressed="${pressed}" title="${escapeHtml(tag)} — ${isEnabled ? "скрыть карточки с тегом" : "показать карточки с тегом"}">
+  return `<button type="button" class="kanban-tag-filter-chip card-tag--hue${activeClass}" data-tag="${escapeHtml(tag)}" aria-pressed="${pressed}" title="${escapeHtml(tag)} — ${isEnabled ? "снять фильтр" : "показать карточки с тегом"}">
     <span class="kanban-tag-filter-dot" aria-hidden="true"></span>
     <span class="kanban-tag-filter-label">${escapeHtml(tag)}</span>
   </button>`;
@@ -6926,29 +6842,23 @@ function kanbanTagFilterChipHtml(tag, isEnabled) {
 function renderKanbanDateFilter(project, board) {
   const el = document.getElementById("kanban-date-filter");
   if (!el) return;
-  const active = state.kanbanDateFilter || "all";
-  el.innerHTML = KANBAN_DATE_FILTER_OPTIONS.map((opt) => {
-    const isActive = opt.id === active;
-    return `<button type="button" class="kanban-date-filter-chip${isActive ? " is-active" : ""}" data-window="${opt.id}" aria-pressed="${isActive ? "true" : "false"}">${escapeHtml(opt.label)}</button>`;
-  }).join("");
-  el.querySelectorAll(".kanban-date-filter-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const windowId = btn.dataset.window || "all";
-      state.kanbanDateFilter = windowId;
-      if (project?.id && board?.id) saveKanbanDateFilter(project.id, board.id, windowId);
-      rerenderKanbanAfterFilters(board);
-    });
-  });
+  el.innerHTML = KANBAN_DATE_FILTER_OPTIONS.map(opt => `<option value="${opt.id}">${opt.label}</option>`).join("");
+  el.value = state.kanbanDateFilter || "all";
+  el.onchange = () => {
+    state.kanbanDateFilter = el.value;
+    saveKanbanDateFilter(project.id, board.id, el.value);
+    rerenderKanbanAfterFilters(board);
+  };
 }
 
 function syncKanbanFilterChrome(project, board) {
   const clearBtn = document.getElementById("kanban-filters-clear");
   const active = hasActiveKanbanFilters();
-  const count = Number(state.kanbanFavoritesOnly) + (state.kanbanDateFilter && state.kanbanDateFilter !== "all" ? 1 : 0) + (state.kanbanDisabledTagFilters || []).length;
+  const count = Number(!!boardView.query) + Number(!!boardView.column && !state.kanbanFavoritesOnly) + Number(state.kanbanFavoritesOnly) + (state.kanbanDateFilter && state.kanbanDateFilter !== "all" ? 1 : 0) + (state.kanbanSelectedTags || []).length;
   const badge = document.getElementById("kanban-filter-count");
   badge.hidden = !count; badge.textContent = String(count);
   document.getElementById("kanban-filters-toggle").classList.toggle("is-filtering", active);
-  clearBtn?.classList.toggle("hidden", !active);
+  clearBtn.disabled = !active;
   document.getElementById("kanban-board-filters")?.classList.toggle("is-filtering", active);
   if (clearBtn && !clearBtn.dataset.bound) {
     clearBtn.dataset.bound = "1";
@@ -6956,14 +6866,16 @@ function syncKanbanFilterChrome(project, board) {
       const node = state.project?.nodes?.find((n) => n.id === state.kanbanNodeId);
       const b = node ? getBoardForNode(state.project, node) : board;
       if (!b) return;
+      boardView.query = boardView.column = "";
+      document.querySelector("#kb-find input").value = "";
       state.kanbanDateFilter = "all";
       state.kanbanFavoritesOnly = false;
-      state.kanbanDisabledTagFilters = [];
-      const pid = boardWriteProjectId(b);
+      state.kanbanSelectedTags = [];
+      const pid = state.project.id;
       if (pid && b.id) {
         saveKanbanDateFilter(pid, b.id, "all");
         saveKanbanFavoritesFilter(pid, b.id, false);
-        saveKanbanDisabledTagFilters(pid, b.id, []);
+        saveKanbanSelectedTags(pid, b.id, []);
       }
       rerenderKanbanAfterFilters(b);
     });
@@ -6974,52 +6886,60 @@ function renderKanbanTagFilter(project, board) {
   const el = document.getElementById("kanban-tag-filter");
   if (!el) return;
 
-  const glossaryButton = document.getElementById("kanban-glossary-settings");
-  if (glossaryButton) {
-    glossaryButton.hidden = isHubMode() || !boardWriteProjectId(board);
-    glossaryButton.onclick = () => {
-      document.getElementById("kanban-board-filters")?.hidePopover();
-      void openGlossary(boardWriteProjectId(board));
-    };
-  }
-  const settingsButton = document.getElementById("kanban-tags-settings");
-  if (settingsButton) {
-    settingsButton.hidden = isHubMode() || !boardWriteProjectId(board);
-    settingsButton.onclick = () => openTagSettings(board);
-  }
+  const finder = document.getElementById("kb-find");
   const tags = boardCardTagSuggestions(board, project);
+  const order = project.card_tags || [];
+  const mode = tagSortMode(finder, () => renderKanbanTagFilter(project,board));
+  tags.sort((a,b) => tagOrder(mode, a,b,order));
+  finder.oninput = () => renderKanbanTagFilter(project, board);
+  const active = document.getElementById("kb-active");
+  const selected = reconcileKanbanSelectedTags(board);
+  active.innerHTML = tags.filter(t => selected.includes(t.toLowerCase())).map(t =>
+    kanbanTagFilterChipHtml(t,true).replace("</button>", " ×</button>")).join("");
+  for (const chip of active.querySelectorAll("[data-tag]")) chip.style.cssText = cardTagHueStyle(chip.dataset.tag);
+  active.onclick = e => toggleBoardTag(board, e.target.closest("button")?.dataset.tag);
   if (!tags.length) {
     el.classList.add("hidden");
     el.innerHTML = "";
     return;
   }
 
-  const disabled = reconcileKanbanDisabledTagFilters(board);
-  const chips = tags
-    .map((t) => kanbanTagFilterChipHtml(t, !disabled.includes(t.toLowerCase())))
+  const chips = tags.filter(t => t.toLowerCase().includes(finder.querySelector("input").value.trim().toLowerCase()))
+    .map((t) => kanbanTagFilterChipHtml(t, selected.includes(t.toLowerCase())))
     .join("");
 
   el.classList.remove("hidden");
   el.innerHTML = `
     <div class="kanban-tag-filter-row">
-      <span class="kanban-tag-filter-title">Теги</span>
+
       <div class="kanban-tag-filter-chips" role="group" aria-label="Фильтр по тегам">${chips}</div>
     </div>`;
 
-  bindKanbanTagFilter(project, board);
+  for (const chip of el.querySelectorAll("[data-tag]")) chip.style.cssText = cardTagHueStyle(chip.dataset.tag);
+  el.onclick = e => toggleBoardTag(board, e.target.closest("button")?.dataset.tag);
 }
 
 function initKanbanHeaderPopovers() {
-  for (const [popupId, triggerId] of [["kanban-board-filters", "kanban-filters-toggle"], ["kanban-method-details", "kanban-details-toggle"]]) {
+  document.addEventListener("pointerdown", event => {
+    if (!event.target.closest(".kb-inline-tags, #kanban-board .card-tag-add")) closeBoardTagEditor();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !document.querySelector("#kanban-board .kb-inline-tags")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeBoardTagEditor(true);
+  }, true);
+  {
+    const popupId = "kanban-board-filters", triggerId = "kanban-filters-toggle";
     const popup = document.getElementById(popupId), trigger = document.getElementById(triggerId);
     popup.addEventListener("beforetoggle", event => {
       if (event.newState !== "open") return;
       const rect = trigger.getBoundingClientRect();
-      const width = Math.min(popupId === "kanban-board-filters" ? 360 : 480, innerWidth - 24);
+      const width = Math.min(290, innerWidth - 24);
       popup.style.width = `${width}px`;
-      popup.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, rect.right - width))}px`;
+      popup.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, rect.left))}px`;
       popup.style.top = `${Math.min(rect.bottom + 8, innerHeight - 80)}px`;
-      popup.style.maxHeight = `${Math.max(60, innerHeight - rect.bottom - 24)}px`;
+      popup.style.maxHeight = `${Math.min(530, Math.max(60, innerHeight - rect.bottom - 24))}px`;
     });
     trigger.setAttribute("aria-controls", popupId);
     trigger.setAttribute("aria-expanded", "false");
@@ -7035,42 +6955,55 @@ function initKanbanHeaderPopovers() {
 }
 
 function renderKanbanBoardFilters(project, board) {
+  const manager = document.getElementById("kb-tags");
+  manager.hidden = isHubMode() || !boardWriteProjectId(board);
+  manager.onclick = () => openTagSettings(board);
+  for (const button of document.querySelectorAll("#kb-views button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === boardView.mode));
+    button.onclick = () => {
+      boardView.mode = button.dataset.view;
+      boardView.cards.clear();
+      boardView.tasks.clear();
+      rerenderKanbanAfterFilters(board);
+    };
+  }
+  const query = document.getElementById("kb-query");
+  if (query.value.trim() !== boardView.query) query.value = boardView.query;
+  query.oninput = () => {
+    boardView.query = query.value.trim();
+    syncKanbanFilterChrome(project, board);
+    searchBoard(board);
+  };
+  const column = document.getElementById("kb-column");
+  column.innerHTML = '<option value="">Все столбцы</option>' + board.columns.map(c =>
+    `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)}</option>`).join("");
+  column.disabled = state.kanbanFavoritesOnly;
+  column.value = column.disabled ? "done" : boardView.column;
+  column.onchange = () => { boardView.column = column.value; rerenderKanbanAfterFilters(board); };
   const focused = document.activeElement;
-  const windowId = focused?.dataset.window;
   const tag = focused?.dataset.tag;
   renderKanbanDateFilter(project, board);
   const favorites = document.getElementById("kanban-favorites-filter");
-  favorites.classList.toggle("is-active", state.kanbanFavoritesOnly);
-  favorites.setAttribute("aria-pressed", String(state.kanbanFavoritesOnly));
-  favorites.onclick = () => {
-    state.kanbanFavoritesOnly = !state.kanbanFavoritesOnly;
+  favorites.checked = state.kanbanFavoritesOnly;
+  favorites.onchange = () => {
+    state.kanbanFavoritesOnly = favorites.checked;
     saveKanbanFavoritesFilter(project.id, board.id, state.kanbanFavoritesOnly);
     rerenderKanbanAfterFilters(board);
   };
   renderKanbanTagFilter(project, board);
   syncKanbanFilterChrome(project, board);
-  if (windowId || tag) [...document.querySelectorAll('#kanban-board-filters button')]
-    .find(button => windowId ? button.dataset.window === windowId : button.dataset.tag === tag)?.focus({preventScroll: true});
+  if (tag) [...document.querySelectorAll('#kanban-board-filters button')]
+    .find(button => button.dataset.tag === tag)?.focus({preventScroll: true});
 }
 
-function bindKanbanTagFilter(project, board) {
-  const el = document.getElementById("kanban-tag-filter");
-  if (!el) return;
-
-  el.querySelectorAll(".kanban-tag-filter-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tag = btn.dataset.tag;
-      if (!tag) return;
-      const key = tag.toLowerCase();
-      const disabled = [...(state.kanbanDisabledTagFilters || [])];
-      const idx = disabled.indexOf(key);
-      if (idx >= 0) disabled.splice(idx, 1);
-      else disabled.push(key);
-      state.kanbanDisabledTagFilters = disabled;
-      if (project?.id && board?.id) saveKanbanDisabledTagFilters(project.id, board.id, disabled);
-      rerenderKanbanAfterFilters(board);
-    });
-  });
+function toggleBoardTag(board, tag) {
+  if (!tag) return;
+  const key = tag.toLowerCase();
+  const tags = state.kanbanSelectedTags;
+  if (tags.includes(key)) tags.splice(tags.indexOf(key), 1);
+  else tags.push(key);
+  saveKanbanSelectedTags(state.project.id, board.id, tags);
+  rerenderKanbanAfterFilters(board);
 }
 
 function rerenderKanbanAfterFilters(board) {
@@ -7117,25 +7050,21 @@ function cardTagsRowHtml(tags, { kanban = false, readOnly = false } = {}) {
       : "";
   }
   if (kanban) {
-    const maxVisible = 2;
-    const visible = list.slice(0, maxVisible);
-    const hidden = list.slice(maxVisible);
-    const chips = visible
+    const chips = list
       .map(
         (t) =>
-          `<button type="button" class="card-tag-kanban card-tag--hue" style="${cardTagHueStyle(t)}" data-tag="${escapeHtml(t)}" title="${escapeHtml(t)} — изменить теги">
+          `<span class="kb-tag-pair"><button type="button" class="card-tag-kanban card-tag--hue" data-tag="${escapeHtml(t)}" title="${escapeHtml(t)} — фильтровать">
             <span class="card-tag-kanban-dot" aria-hidden="true"></span>
             <span class="card-tag-kanban-label">${escapeHtml(t)}</span>
-          </button>`
+          </button><button type="button" class="kb-untag" aria-label="Снять тег ${escapeHtml(t)} с карточки" title="Снять тег с карточки">×</button></span>`
       )
       .join("");
-    const overflowHtml =
-      hidden.length > 0
-        ? `<span class="card-tag-kanban-overflow" title="${escapeHtml(hidden.join(", "))}">+${hidden.length}</span>`
-        : "";
+    const overflowHtml = list.length > 1
+      ? `<button type="button" class="card-tag-kanban-overflow" aria-expanded="false" aria-label="Остальные теги" hidden></button>`
+      : "";
     const addBtn =
-      '<button type="button" class="card-tag-add card-tag-add--kanban" title="Добавить тег" aria-label="Добавить тег">+</button>';
-    return `<div class="card-tags card-tags--kanban">${chips}${overflowHtml}${addBtn}</div>`;
+      `<button type="button" class="card-tag-add card-tag-add--kanban" aria-expanded="false" aria-label="Добавить тег">+${list.length ? "" : " Добавить тег"}</button>`;
+    return `<div class="card-tags card-tags--kanban">${chips}${addBtn}${overflowHtml}</div>`;
   }
   const chips = list
     .map(
@@ -7223,6 +7152,7 @@ function renderCardTagPopoverContent(pop, vocabulary, selectedTags) {
     </div>
     <div class="card-tag-popover-section">
       <p class="card-tag-popover-label">Теги проекта <span class="card-tag-popover-label-hint">клик — добавить или снять</span></p>
+      <input type="search" class="kb-option-search" placeholder="Поиск по тегам" aria-label="Поиск по тегам">
       <div class="card-tag-popover-options">${optionsHtml}</div>
     </div>
     <div class="card-tag-popover-new">
@@ -7259,6 +7189,11 @@ function toggleCardTagInPopover(tag, pop) {
 }
 
 function bindCardTagPopoverEvents(pop) {
+  const search = pop.querySelector(".kb-option-search");
+  search.oninput = () => {
+    for (const button of pop.querySelectorAll(".card-tag-popover-option"))
+      button.hidden = !button.dataset.tag.toLowerCase().includes(search.value.trim().toLowerCase());
+  };
   pop.querySelectorAll(".card-tag-popover-option, .card-tag-popover-chip.is-selected").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -7338,6 +7273,159 @@ async function commitCardTagPopover(shouldSave) {
   if (updated && onUpdated) onUpdated(updated);
 }
 
+function closeBoardTagEditor(restoreFocus = false) {
+  const panel = document.querySelector("#kanban-board .kb-inline-tags");
+  if (!panel) return;
+  const article = panel.closest(".kanban-card");
+  const button = article.querySelector(".card-tag-add");
+  panel.remove();
+  button.setAttribute("aria-expanded", "false");
+  if (restoreFocus) button.focus({preventScroll:true});
+  if (panel.dataset.changed && state.kanbanSelectedTags.length) {
+    const board = state.project.boards[panel.dataset.board];
+    const card = board && getBoardCard(board,article.dataset.cardId);
+    if (card && !cardMatchesKanbanFilters(card)) rerenderKanbanAfterFilters(board);
+  }
+}
+
+function openBoardTagEditor(button, board, card) {
+  const article = button.closest(".kanban-card");
+  const existing = article.querySelector(".kb-inline-tags");
+  closeBoardTagEditor();
+  if (existing) return;
+  const panel = document.createElement("section");
+  panel.className = "kb-inline-tags";
+  panel.dataset.board = board.id;
+  panel.setAttribute("aria-label","Теги карточки");
+  panel.innerHTML = `
+    <input type="search" placeholder="Поиск по тегам" aria-label="Поиск по тегам">
+    <div class="kb-choices"></div>
+    <form class="kb-new-tag">
+      <div class="kb-find"><input type="text" required maxlength="32" placeholder="Новый тег" aria-label="Новый тег">
+        <button type="submit">Добавить</button></div>
+      <div class="kb-colors" role="group" aria-label="Цвет нового тега">
+        <input type="color" aria-label="Свой цвет" value="${TAG_COLOR_PALETTE[0]}">
+      </div>
+    </form>
+    <small role="status"></small>`;
+  const search = panel.querySelector("input");
+  const sort = document.querySelector("#kb-find .kb-sort").cloneNode(true);
+  search.after(sort);
+  const choices = panel.querySelector(".kb-choices");
+  const form = panel.querySelector("form");
+  const name = form.querySelector("input");
+  const picker = form.querySelector("[type=color]");
+  const message = panel.querySelector("small");
+  const currentBoard = () => state.project.boards[board.id] || board;
+  const current = () => getBoardCard(currentBoard(),card.id) || card;
+  const chosen = new Map((card.tags || []).map(t => [t.toLowerCase(),t]));
+  const draw = () => {
+    const mode = tagSortMode(sort,draw);
+    const order = state.project.card_tags || [];
+    const tags = boardCardTagSuggestions(currentBoard(),state.project)
+      .filter(t => t.toLowerCase().includes(search.value.trim().toLowerCase()))
+      .sort((a,b) => tagOrder(mode,a,b,order));
+    choices.replaceChildren();
+    for (const tag of tags) {
+      const row = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = chosen.has(tag.toLowerCase());
+      check.value = tag;
+      const chip = document.createElement("span");
+      chip.className = "card-tag--hue";
+      chip.style.cssText = cardTagHueStyle(tag);
+      chip.textContent = tag;
+      row.append(check,chip);
+      choices.append(row);
+    }
+    if (!tags.length) choices.textContent = "Теги не найдены";
+  };
+  let saves = Promise.resolve();
+  function save() {
+    const tags = [...chosen.values()];
+    saves = saves.then(async () => {
+      const updated = await persistCard(currentBoard(),card.id,{tags});
+      if (!updated) {
+        message.textContent = "Не удалось сохранить теги";
+        chosen.clear();
+        for (const t of current().tags || []) chosen.set(t.toLowerCase(),t);
+        draw();
+        return;
+      }
+      if (!article.isConnected) return;
+      if (!panel.isConnected) return rerenderKanbanAfterFilters(currentBoard());
+      panel.dataset.changed = "true";
+      const row = article.querySelector(".card-tags");
+      boardTagObserver.unobserve(row);
+      row.insertAdjacentHTML("afterend",cardTagsRowHtml(updated.tags,{kanban:true}));
+      const next = row.nextElementSibling;
+      row.remove();
+      bindCardTagsContainer(next,currentBoard(),current,{rerenderKanban:true});
+      styleBoardTags(next);
+      next.querySelector(".card-tag-add").setAttribute("aria-expanded","true");
+      fitBoardTags(next);
+      boardTagObserver.observe(next);
+      article.querySelector(".kanban-card-time").outerHTML = kanbanCardTimeHtml(updated);
+      renderKanbanTagFilter(state.project,currentBoard());
+    });
+    return saves;
+  }
+  choices.onchange = event => {
+    const {value,checked} = event.target;
+    if (checked) chosen.set(value.toLowerCase(),value);
+    else chosen.delete(value.toLowerCase());
+    void save();
+  };
+  search.oninput = sort.onchange = draw;
+  let manualColor = false;
+  name.oninput = () => {
+    if (manualColor) return;
+    picker.value = defaultTagColor(name.value.trim());
+    highlightColor();
+  };
+  for (const color of TAG_COLOR_PALETTE) {
+    const swatch = document.createElement("button");
+    swatch.type = "button";
+    swatch.setAttribute("aria-label",color);
+    swatch.style.backgroundColor = color;
+    swatch.onclick = () => { picker.value = color; picker.oninput(); };
+    picker.before(swatch);
+  }
+  function highlightColor() {
+    for (const swatch of panel.querySelectorAll(".kb-colors button"))
+      swatch.setAttribute("aria-pressed",String(swatch.getAttribute("aria-label") === picker.value));
+  }
+  picker.oninput = () => { manualColor = true; highlightColor(); };
+  highlightColor();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const {tag,error} = validateCardTagName(name.value);
+    if (error) { message.textContent = error; return; }
+    message.textContent = "";
+    const submit = form.querySelector("[type=submit]");
+    submit.disabled = true;
+    try {
+      await saves;
+      const match = boardCardTagSuggestions(currentBoard(),state.project).find(t => t.toLowerCase() === tag.toLowerCase());
+      if (!match) await KoiApi.createCardTag(boardWriteProjectId(board),{name:tag,color:picker.value});
+      chosen.set(tag.toLowerCase(),match || tag);
+      await save();
+      search.value = name.value = "";
+      manualColor = false;
+      name.oninput();
+      draw();
+    } catch (error) { message.textContent = error.message; }
+    finally { submit.disabled = false; }
+  };
+  button.closest(".card-tags").after(panel);
+  button.setAttribute("aria-expanded","true");
+  draw();
+  search.focus({preventScroll:true});
+  panel.scrollIntoView({block:"nearest"});
+}
+
 function openCardTagPopover(anchorEl, { card, board, rerenderKanban = false, onUpdated = null }) {
   if (!anchorEl || !card || !board) return;
   closeCardTagPopover();
@@ -7374,6 +7462,27 @@ function bindCardTagsContainer(container, board, getCard, { rerenderKanban = fal
   if (!container) return;
   const resolveCard = () => (typeof getCard === "function" ? getCard() : getCard);
 
+  container.querySelectorAll(".kb-untag").forEach(button => {
+    button.onclick = async event => {
+      event.stopPropagation();
+      const card = resolveCard();
+      if (!card || container.dataset.saving) return;
+      container.dataset.saving = "true";
+      try {
+        const current = state.project.boards[board.id] || board;
+        await removeCardTag(current, card.id, button.previousElementSibling.dataset.tag, { rerenderKanban, onUpdated });
+      } finally {
+        delete container.dataset.saving;
+      }
+    };
+  });
+  const more = container.querySelector(".card-tag-kanban-overflow");
+  if (more) {
+    more.onclick = () => {
+      more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true"));
+      fitBoardTags(container);
+    };
+  }
   container.querySelectorAll(".card-tag-chip, .card-tag-kanban").forEach((chip) => {
     chip.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -7383,6 +7492,7 @@ function bindCardTagsContainer(container, board, getCard, { rerenderKanban = fal
         void removeCardTag(board, card.id, chip.dataset.tag, { rerenderKanban, onUpdated });
         return;
       }
+      if (chip.closest("#kanban-board")) return toggleBoardTag(board, chip.dataset.tag);
       openCardTagPopover(chip, {
         card,
         board,
@@ -7397,6 +7507,7 @@ function bindCardTagsContainer(container, board, getCard, { rerenderKanban = fal
       e.stopPropagation();
       const card = resolveCard();
       if (!card) return;
+      if (btn.closest("#kanban-board")) return openBoardTagEditor(btn,board,card);
       openCardTagPopover(btn, {
         card,
         board,
@@ -7462,38 +7573,230 @@ function syncCardDescTodoOnlyState(descEl, description, reportContent = "") {
   descEl.classList.toggle("is-empty", !prose && !todoOnly);
 }
 
-function cardTodoProgressHtml(description, reportContent = "") {
+function cardTodoProgressHtml(description, reportContent = "", id) {
   const { open, done } = mergedSubtasks(description, reportContent);
   const total = open.length + done.length;
-  if (!total) return "";
-  const donePct = Math.max(0, Math.min(100, Math.round((done.length / total) * 100)));
-  const current = open[0] || "";
-  const currentHtml = current
-    ? `<p class="kanban-card-todo-current" title="${escapeHtml(current)}">${escapeHtml(current.length > 56 ? `${current.slice(0, 55)}…` : current)}</p>`
-    : `<p class="kanban-card-todo-current kanban-card-todo-current--done">Все подзадачи выполнены</p>`;
+  if (!total && isHubMode()) return "";
+  const pending = !total && !boardView.reports?.has(id);
+  const expanded = boardView.tasks?.get(id) ?? (boardView.mode === "full");
   return `<div class="kanban-card-todo">
-    <div class="kanban-card-todo-head">
+    <button type="button" class="kanban-card-todo-head" aria-expanded="${expanded}">
       <span class="kanban-card-todo-label">Подзадачи</span>
-      <span class="kanban-card-todo-meta">${done.length}/${total}</span>
+      <span class="kanban-card-todo-meta">${total ? done.length + "/" + total : pending ? "Загрузка…" : "Добавить"}</span><span class="kb-chevron"></span>
+    </button>
+    <progress ${total ? "" : "hidden"} class="kanban-card-todo-progress" value="${done.length}" max="${total || 1}" aria-label="Выполнено подзадач"></progress>
+    <div class="kb-checklist" ${expanded ? "" : "hidden"}>
+      ${[...open,...done].map((t,i) => `<label><input type="checkbox" ${i >= open.length ? "checked" : ""} ${isHubMode() ? "disabled" : ""}><span>${escapeHtml(t)}</span></label>`).join("")}
+      ${isHubMode() ? "" : '<form><input required maxlength="300" aria-label="Новая подзадача" placeholder="Новая подзадача"><button type="submit" aria-label="Добавить подзадачу">+</button></form>'}
     </div>
-    <div class="kanban-card-todo-progress" role="progressbar" aria-valuenow="${done.length}" aria-valuemin="0" aria-valuemax="${total}" aria-label="${done.length} из ${total} подзадач выполнено">
-      <div class="kanban-card-todo-fill" style="width:${donePct}%"></div>
-    </div>
-    ${currentHtml}
   </div>`;
+}
+
+async function editBoardTask(el, board, input, adding) {
+  const id = el.dataset.cardId;
+  const pid = boardWriteProjectId(board);
+  if (isHubMode() || el.dataset.saving) {
+    if (!adding) input.checked = !input.checked;
+    return;
+  }
+  const current = state.project.boards[board.id] || board;
+  const card = getBoardCard(current, id);
+  const task = adding ? input.value.trim() : input.nextElementSibling.textContent;
+  if (!task || !card) return;
+  const report = el.dataset.reportTodoSource || "";
+  const description = card.description || "";
+  const {open,done} = mergedSubtasks(description, report);
+  const fromReport = !adding && !cardHasTask(description, task);
+  const toggle = text => text.replace(/(-\s*\[)[ xX](\]\s*)([^\n]*?)(?=\s*-\s*\[|$)/gm,
+    (match, start, end, title) => title.trim() === task ? start + (input.checked ? "x" : " ") + end + title : match);
+  el.dataset.saving = "true";
+  input.disabled = true;
+  try {
+    if (adding && [...open,...done].includes(task)) throw Error("Такая подзадача уже есть");
+    if (fromReport) {
+      const latest = await KoiApi.getCardReport(pid, board.id, id);
+      if (latest.source === "run") throw Error("Измените подзадачу в рабочем отчёте .run.md");
+      if (latest.content !== report) throw Error("Отчёт изменился. Откройте доску заново.");
+      const content = toggle(report);
+      if (content === report) throw Error("Не удалось найти подзадачу в отчёте");
+      await KoiApi.saveCardReport(pid, board.id, id, content);
+      boardView.reports.set(id,content);
+      el.dataset.reportTodoSource = content;
+      applyKanbanCardTodoProgress(el, card, content);
+      searchBoard(current);
+    } else {
+      const next = adding ? [description, "- [ ] " + task].filter(Boolean).join("\n") : toggle(description.replace(/\\n/g, "\n"));
+      if (!await persistCard(current, id, {description: next}, {rerenderKanban:true})) throw Error("Не удалось сохранить подзадачу");
+    }
+  } catch (error) {
+    if (!adding) input.checked = !input.checked;
+    setStatus(error.message, true);
+  } finally {
+    delete el.dataset.saving;
+    input.disabled = false;
+  }
+}
+
+function cardHasTask(text, task) {
+  const {open, done} = subtasksFromDescription(text);
+  return open.includes(task) || done.includes(task);
+}
+
+function fitBoardTags(row) {
+  const more = row.querySelector("button.card-tag-kanban-overflow");
+  if (!more || !row.clientWidth) return;
+  const chips = [...row.querySelectorAll(".kb-tag-pair")];
+  const add = row.querySelector(".card-tag-add");
+  for (const chip of chips) chip.hidden = false;
+  more.hidden = true;
+  if (add.offsetTop - chips[0].offsetTop < 2 * chips[0].offsetHeight) return;
+  more.hidden = false;
+  more.textContent = "−";
+  if (more.getAttribute("aria-expanded") === "true") return;
+  let hidden = 0;
+  while (chips.length > 1 && more.offsetTop - chips[0].offsetTop >= 2 * chips[0].offsetHeight) {
+    chips.pop().hidden = true;
+    more.textContent = "+" + ++hidden;
+  }
+}
+
+const boardTagObserver = new ResizeObserver(entries => {
+  for (const {target} of entries) fitBoardTags(target);
+});
+
+function styleBoardTags(el) {
+  for (const chip of el.querySelectorAll(".card-tag-kanban[data-tag]")) {
+    chip.style.cssText = cardTagHueStyle(chip.dataset.tag);
+    chip.setAttribute("aria-pressed", String(state.kanbanSelectedTags.includes(chip.dataset.tag.toLowerCase())));
+  }
+}
+
+function bindBoardTools(root, board) {
+  boardTagObserver.disconnect();
+  for (const row of root.querySelectorAll(".card-tags:has(button.card-tag-kanban-overflow)")) {
+    fitBoardTags(row);
+    boardTagObserver.observe(row);
+  }
+  for (const el of root.querySelectorAll(".kanban-card")) {
+    const id = el.dataset.cardId;
+    styleBoardTags(el);
+    const toggle = el.querySelector(".kb-fold");
+    toggle.onclick = () => {
+      boardView.cards.set(id, el.dataset.view === "compact" ? "full" : "compact");
+      searchBoard(board);
+    };
+    el.addEventListener("click", event => {
+      const head = event.target.closest(".kanban-card-todo-head");
+      if (!head) return;
+      const expanded = head.getAttribute("aria-expanded") !== "true";
+      boardView.tasks.set(id, expanded);
+      head.setAttribute("aria-expanded", String(expanded));
+      el.querySelector(".kb-checklist").hidden = !expanded;
+    });
+    el.onchange = event => {
+      if (event.target.matches(".kb-checklist input[type=checkbox]")) void editBoardTask(el, board, event.target, false);
+    };
+    el.onsubmit = event => {
+      if (!event.target.closest(".kb-checklist")) return;
+      event.preventDefault();
+      void editBoardTask(el, board, event.target.querySelector("input"), true);
+    };
+    const menu = el.querySelector(".kb-menu");
+    if (!menu) continue;
+    const trigger = el.querySelector(".kb-more");
+    trigger.setAttribute("aria-expanded", "false");
+    menu.ontoggle = () => trigger.setAttribute("aria-expanded", String(menu.matches(":popover-open")));
+    trigger.onclick = event => {
+      const box = event.currentTarget.getBoundingClientRect();
+      menu.style.left = Math.max(4, box.right - 210) + "px";
+      menu.style.top = Math.min(innerHeight - 144, box.bottom + 4) + "px";
+      menu.togglePopover();
+    };
+    menu.onclick = () => menu.hidePopover();
+    el.querySelector(".kb-copy").onclick = async () => {
+      const url = new URL(location.pathname, location.href);
+      url.search = new URLSearchParams({project:boardWriteProjectId(board), board:board.id, card:id});
+      if (new URLSearchParams(location.search).has("desktop")) url.searchParams.set("desktop","1");
+      try { await navigator.clipboard.writeText(url.href); setStatus("Ссылка скопирована"); }
+      catch { setStatus("Не удалось скопировать ссылку", true); }
+    };
+  }
+  searchBoard(board);
+}
+
+function searchBoard(board) {
+  const root = document.getElementById("kanban-board");
+  const words = boardView.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const byId = new Map(board.cards.map(card => [card.id,card]));
+  const pattern = words.length ? new RegExp("(" + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi") : null;
+  for (const column of root.querySelectorAll(".kanban-col")) {
+    const cards = board.cards.filter(c => c.column_id === column.dataset.col);
+    let count = 0;
+    for (const el of column.querySelectorAll(".kanban-card")) {
+      const id = el.dataset.cardId;
+      const card = byId.get(id);
+      if (!card) continue;
+      const tasks = words.length ? mergedSubtasks(card.description, el.dataset.reportTodoSource) : {open:[], done:[]};
+      const fields = [card.title, card.description, ...(card.tags || []), ...tasks.open, ...tasks.done];
+      const text = fields.join(" ").toLowerCase();
+      el.hidden = !words.every(w => text.includes(w));
+      if (el.hidden) continue;
+      count++;
+      el.dataset.view = words.length ? "full" : boardView.cards.get(id) || boardView.mode;
+      const fold = el.querySelector(".kb-fold");
+      fold.setAttribute("aria-expanded", String(el.dataset.view !== "compact"));
+      fold.title = el.dataset.view === "compact" ? "Развернуть карточку" : "Свернуть карточку";
+      el.querySelector(".kb-hits")?.remove();
+      for (const mark of el.querySelectorAll("mark.kb-mark")) mark.replaceWith(mark.textContent);
+      if (!words.length) continue;
+      const hits = document.createElement("div");
+      hits.className = "kb-hits";
+      const shown = [...el.querySelectorAll(".card-title-display,.card-desc-display,.card-tag-kanban-label,.kb-checklist label span")].filter(n => n.getClientRects().length);
+      for (const value of [...new Set([...tasks.open,...tasks.done,...(card.tags || [])])]) {
+        if (words.some(w => value.toLowerCase().includes(w)) && !shown.some(n => n.textContent.includes(value))) {
+          const line = document.createElement("div");
+          line.textContent = value;
+          hits.append(line);
+          shown.push(line);
+        }
+      }
+      if (hits.childElementCount) el.querySelector(".kanban-card-footer").before(hits);
+      for (const n of shown) {
+        n.normalize();
+        const walker = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        for (const node of nodes) {
+          const parts = node.data.split(pattern);
+          if (parts.length > 1) node.replaceWith(...parts.map((part,i) => i%2 ? Object.assign(document.createElement("mark"), {className:"kb-mark",textContent:part}) : part));
+        }
+      }
+    }
+    const counter = column.querySelector(".col-count-inline");
+    counter.innerHTML = count === cards.length ? String(count) : `${count}<span class="col-count-total">/${cards.length}</span>`;
+    column.querySelector(".kb-empty")?.remove();
+    if (!count && !column.querySelector(".col-empty")) column.querySelector(".kanban-col-body").insertAdjacentHTML("beforeend",'<span class="col-empty kb-empty">Нет совпадений</span>');
+  }
 }
 
 function applyKanbanCardTodoProgress(cardEl, card, reportContent = "") {
   if (!cardEl || !card) return;
   const existing = cardEl.querySelector(".kanban-card-todo");
   const html =
-    card.column_id === "running" ? cardTodoProgressHtml(card.description, reportContent) : "";
+    card.column_id === "running" ? cardTodoProgressHtml(card.description, reportContent, card.id) : "";
   if (!html) {
     existing?.remove();
     return;
   }
   if (existing) {
-    existing.outerHTML = html;
+    const form = existing.querySelector("form");
+    const draft = form?.querySelector("input");
+    const focused = document.activeElement === draft;
+    const replacement = document.createRange().createContextualFragment(html).firstChild;
+    if (existing.isEqualNode(replacement)) return;
+    existing.replaceWith(replacement);
+    if (draft?.value) replacement.querySelector("form input").value = draft.value;
+    if (focused) replacement.querySelector("form input")?.focus();
     return;
   }
   const footer = cardEl.querySelector(".kanban-card-footer");
@@ -7538,7 +7841,7 @@ function syncKanbanCardTodoProgress(cardEl, card, reportContent = "") {
 async function hydrateKanbanCardTodoFromReports(boardEl, board, project, liveCtx = null) {
   if (!boardEl || !board) return;
   const projectId = boardWriteProjectId(board);
-  const cards = board.cards || [];
+  const cards = [...board.cards].sort((a,b) => Number(b.column_id === "running") - Number(a.column_id === "running"));
   let addedLiveBtn = false;
   await Promise.all(
     cards.map(async (card) => {
@@ -7549,8 +7852,7 @@ async function hydrateKanbanCardTodoFromReports(boardEl, board, project, liveCtx
         cardEl.dataset.reportLiveSource ||
         cardEl.dataset.reportCostSource ||
         "";
-      const needsTodoFromReport =
-        card.column_id === "running" && !cardHasSubtasks(card.description);
+      const needsTodoFromReport = card.column_id === "running";
       const needsLiveFromReport =
         card.column_id === "running" &&
         !cardHasLiveHints(card.description) &&
@@ -7561,14 +7863,20 @@ async function hydrateKanbanCardTodoFromReports(boardEl, board, project, liveCtx
       if (needsTodoFromReport || needsLiveFromReport || needsCostFromReport) {
         try {
           const data = await KoiApi.getCardReport(projectId, board.id, card.id);
-          reportContent = data.content || "";
+          if (!boardEl.contains(cardEl) || cardEl.dataset.saving) return;
+          reportContent = data.source === "template" ? "" : data.content || "";
+          if (needsTodoFromReport && boardEl.id === "kanban-board") boardView.reports.set(card.id,reportContent);
+          cardEl.dataset.reportTodoSource = reportContent;
           if (reportContent) {
-            cardEl.dataset.reportTodoSource = reportContent;
             cardEl.dataset.reportLiveSource = reportContent;
             cardEl.dataset.reportCostSource = reportContent;
           }
         } catch {
-          /* no report yet */
+          if (needsTodoFromReport && !reportContent && !cardHasSubtasks(card.description)) {
+            const meta = cardEl.querySelector(".kanban-card-todo-meta");
+            if (meta) meta.textContent = "Отчёт недоступен";
+            return;
+          }
         }
       }
       if (card.column_id === "running") {
@@ -7580,6 +7888,7 @@ async function hydrateKanbanCardTodoFromReports(boardEl, board, project, liveCtx
       applyKanbanCardComputeCost(cardEl, card, reportContent);
     })
   );
+  if (boardEl.id === "kanban-board" && boardEl.dataset.board === board.id && boardView.query) searchBoard(state.project.boards[board.id] || board);
   if (addedLiveBtn && liveCtx) {
     bindLiveInspectButtons(boardEl, liveCtx, cardLiveUi);
   }
@@ -7669,12 +7978,8 @@ function kanbanCardHtml(c, col, variant = "modal") {
   const map = variant === "map" || isHubMode();
   const deleteBtn = map
     ? ""
-    : `<button type="button" class="card-delete" title="Удалить" aria-label="Удалить карточку">×</button>`;
-  const copyBtn = map
-    ? ""
-    : `<button type="button" class="card-copy-path card-action-btn" title="Скопировать путь к файлу отчёта" aria-label="Скопировать путь к файлу отчёта">
-              <svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            </button>`;
+    : `<button type="button" class="card-delete" title="Удалить" aria-label="Удалить карточку">Удалить карточку</button>`;
+  const copyBtn = map ? "" : '<button type="button" class="card-copy-path">Копировать путь к отчёту</button>';
   const liveBtn =
     col.id === "running" && !map && cardHasLiveHints(c.description)
       ? kanbanCardLiveInspectBtnHtml(c.id)
@@ -7683,10 +7988,7 @@ function kanbanCardHtml(c, col, variant = "modal") {
   const hasTags = (c.tags || []).length > 0;
   const costFromDesc = mergeComputeCost(c.description, "");
   const costChip = costFromDesc ? computeCostChipHtml(costFromDesc, { escapeHtml }) : "";
-  const todoProgress =
-    col.id === "running" && cardHasSubtasks(c.description)
-      ? cardTodoProgressHtml(c.description)
-      : "";
+  const todoProgress = col.id === "running" ? cardTodoProgressHtml(c.description, "", c.id) : "";
   const gripIcon = `<svg class="card-drag-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="1.35" fill="currentColor"/><circle cx="15" cy="7" r="1.35" fill="currentColor"/><circle cx="9" cy="12" r="1.35" fill="currentColor"/><circle cx="15" cy="12" r="1.35" fill="currentColor"/><circle cx="9" cy="17" r="1.35" fill="currentColor"/><circle cx="15" cy="17" r="1.35" fill="currentColor"/></svg>`;
   const titleBlock = liveBtn
     ? `<div class="kanban-card-title-row">
@@ -7698,7 +8000,7 @@ function kanbanCardHtml(c, col, variant = "modal") {
               <input type="text" class="card-title-input inline-edit-field hidden" />`;
   const pinned = cardIsPinned(c);
   const pinControl = kanbanCardPinControlHtml(c, { map });
-  const favoriteControl = kanbanCardFavoriteControlHtml(c, { map });
+  const favoriteControl = col.id === "done" || c.favorite ? kanbanCardFavoriteControlHtml(c, { map }) : "";
   return `
         <div class="kanban-card${hasTags ? " has-tag-accent" : ""}${liveBtn ? " has-live" : ""}${costChip ? " has-compute-cost" : ""}${pinned ? " is-pinned" : ""}" data-card-id="${c.id}"${pinned ? ' data-pinned="true"' : ""}${accentStyle ? ` style="${accentStyle}"` : ""}>
           <div class="kanban-card-head">
@@ -7709,12 +8011,13 @@ function kanbanCardHtml(c, col, variant = "modal") {
                 !descEmpty && (displayDesc.split(/\n/).length > 3 || displayDesc.length > 160)
                   ? ` title="${escapeHtml(displayDesc)}"`
                   : ""
-              }>${escapeHtml(displayDesc)}</p>
+              }>${descConclusion ? `<span class="kb-conclusion-text">${escapeHtml(displayDesc)}</span>` : escapeHtml(displayDesc)}</p>
               <textarea class="card-desc-input inline-edit-field hidden" rows="3"></textarea>
             </div>
             ${favoriteControl
               ? `<div class="kanban-card-head-tools">${favoriteControl}</div>`
               : ""}
+            <button type="button" class="kb-fold" aria-expanded="true"><span class="kb-chevron"></span></button>
           </div>
           ${todoProgress}
           <div class="kanban-card-footer">
@@ -7722,11 +8025,15 @@ function kanbanCardHtml(c, col, variant = "modal") {
             ${cardTagsRowHtml(c.tags, { readOnly: isHubMode(), kanban: !isHubMode() })}
             ${kanbanCardTimeHtml(c)}
             <div class="kanban-card-actions">
-              ${pinControl}${deleteBtn}
-              ${copyBtn}
+              ${pinControl}
               <button type="button" class="card-expand-report card-action-btn" title="Открыть отчёт" aria-label="Открыть отчёт">
                 <svg class="card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 3h6v6M10 14L21 3M21 14v7h-7"/></svg>
               </button>
+              ${map ? "" : `<button class="kb-more card-action-btn" type="button" aria-label="Действия">•••</button>
+                <div class="kb-menu" popover="auto">
+                  <button type="button" class="kb-copy">Копировать ссылку</button>
+                  ${copyBtn}${deleteBtn}
+                </div>`}
             </div>
           </div>
         </div>`;
@@ -7734,7 +8041,9 @@ function kanbanCardHtml(c, col, variant = "modal") {
 
 function kanbanBoardHtml(board, variant = "modal", { tagFilters = [] } = {}) {
   const filtering = hasActiveKanbanFilters();
+  const column = state.kanbanFavoritesOnly ? "done" : boardView.column;
   return (board.columns || [])
+    .filter(col => variant !== "modal" || !column || column === col.id)
     .map((col) => {
       const cards = board.cards
         .filter((c) => c.column_id === col.id && cardMatchesKanbanFilters(c, tagFilters))
@@ -7770,9 +8079,20 @@ function kanbanBoardHtml(board, variant = "modal", { tagFilters = [] } = {}) {
 
 function renderKanbanBoardInto(boardEl, board, { variant = "modal", node = null, project = null, tagFilters = [] } = {}) {
   if (!boardEl || !board) return;
+  if (boardEl.id === "kanban-board") hideNodeWorkersPanel(true);
   boardEl.innerHTML = kanbanBoardHtml(board, variant, { tagFilters });
+  if (boardEl.id === "kanban-board") {
+    for (const el of boardEl.querySelectorAll("[data-card-id].kanban-card")) {
+      const report = boardView.reports.get(el.dataset.cardId);
+      if (report) el.dataset.reportTodoSource = report;
+    }
+  }
   const ctx = { variant, node, project: project || state.project };
   bindKanbanCardEvents(boardEl, board, ctx);
+  if (boardEl.id === "kanban-board") {
+    boardEl.dataset.board = board.id;
+    bindBoardTools(boardEl, board);
+  }
   bindKanbanColumnActions(boardEl, board, ctx);
   const proj = ctx.project;
   const running = (board.cards || []).filter((c) => c.column_id === "running");
@@ -7800,7 +8120,7 @@ function renderKanbanBoard(board) {
   if (!boardEl) return;
   renderKanbanBoardInto(boardEl, board, {
     variant: "modal",
-    tagFilters: state.kanbanDisabledTagFilters || [],
+    tagFilters: state.kanbanSelectedTags || [],
     node,
     project,
   });
@@ -10988,6 +11308,7 @@ async function refreshProjectDiscovery() {
     const node = state.project?.nodes?.find((n) => n.id === state.kanbanNodeId);
     const board = node && getBoardForNode(state.project, node);
     if (board && isKanbanModalOpen() && JSON.stringify(board) !== JSON.stringify(previousBoard)) {
+      if (document.querySelector("#kanban-board .kb-inline-tags")) return;
       renderActiveKanbanView(board, node);
     }
     projectDiscoveryRevision = data.revision ?? projectDiscoveryRevision;
@@ -14788,7 +15109,6 @@ async function init() {
   } else {
     applyHubReadonlyChrome();
   }
-  initKanbanModalChrome();
   document.getElementById("btn-master-page-create")?.addEventListener("click", () => {
     if (_masterPagePickNodeId) void createEmptyMasterPage(_masterPagePickNodeId);
   });
@@ -14813,6 +15133,7 @@ async function init() {
       if (e.defaultPrevented || document.getElementById("paper-add-dialog")?.open) return;
       if (isPaperModalOpen() && e.target.closest?.("#agent-chat-panel")) return;
       if (document.getElementById("app-variant-dialog")?.open) return;
+      if (document.querySelector("#kanban-board .kb-menu:popover-open")) return;
       if (document.getElementById("tag-settings-dialog")?.open) return;
       if (document.getElementById("glossary-dialog")?.open) return;
       if (document.activeElement?.classList.contains("inline-edit-field")) return;
@@ -15009,13 +15330,30 @@ Promise.resolve(window.researchOSOnboardingReady).then((ready) => {
 });
 
 
+// ResearcherOS, Figma 1586:30055. Composite fills flattened to sRGB.
 const TAG_COLOR_PALETTE = [
-  "#ff6384", "#ff835c", "#ffa94d", "#e4c83f", "#a7ce45",
-  "#55c879", "#32c99e", "#35ccc5", "#36bde9", "#549fff",
-  "#7377ff", "#9870ff", "#bd6af0", "#e56ed1", "#ff65ae",
-  "#e88499", "#de9a77", "#b8b768", "#79b899", "#73b8c5",
-  "#83a0d6", "#a091cf", "#c58cab", "#93a4bf", "#7486a6",
+  "#e24849", "#e75100", "#ab6f00", "#7e8600", "#5d9700", "#00c600",
+  "#00b460", "#0ba99a", "#0fa2ba", "#6762ff", "#b63aff", "#ca0062",
 ];
+
+function defaultTagColor(tag) {
+  return TAG_COLOR_PALETTE[cardTagHue(tag) % TAG_COLOR_PALETTE.length];
+}
+
+function tagSortMode(root, redraw) {
+  const button = root.querySelector(".kb-direction");
+  button.onclick = () => {
+    button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    redraw();
+  };
+  const reverse = button.getAttribute("aria-pressed") === "true";
+  return root.querySelector("select").value === "az" ? (reverse ? "za" : "az") : (reverse ? "new" : "old");
+}
+
+function tagOrder(mode, a, b, order) {
+  if (mode === "old" || mode === "new") return (order.indexOf(a) - order.indexOf(b)) * (mode === "old" ? 1 : -1);
+  return a.localeCompare(b, "ru") * (mode === "za" ? -1 : 1);
+}
 
 function confirmTagDeletion(name) {
   const dialog = document.getElementById("tag-delete-confirm");
@@ -15050,41 +15388,71 @@ async function openTagSettings(board) {
   nameInput.oninput = nameInput.onblur = null;
   dialog.oncancel = null;
   document.getElementById("tag-settings-cancel").onclick = () => dialog.close();
+  const catalog = document.getElementById("kb-catalog");
+  const find = catalog.querySelector("input");
+  const create = catalog.querySelector("button");
+  find.value = "";
+  find.disabled = create.disabled = true;
+  form.hidden = true;
   dialog.showModal();
   try {
     const project = await KoiApi.getProject(projectId);
     if (!dialog.open) return;
     const tags = [...new Map([...(project.card_tags || []),
       ...Object.values(project.boards || {}).flatMap(b => (b.cards || []).flatMap(c => c.tags || []))]
-      .map(t => [t.toLowerCase(), t])).values()].sort((a,b) => a.localeCompare(b));
+      .map(t => [t.toLowerCase(), t])).values()];
     const entries = tags.map(tag => ({name: tag, savedName: tag,
       count: Object.values(project.boards || {}).reduce((n, b) => n + (b.cards || []).filter(c => (c.tags || []).some(t => t.toLowerCase() === tag.toLowerCase())).length, 0),
-      color: project.card_tag_colors?.[tag.toLowerCase()] || null, dirty: false}));
+      color: project.card_tag_colors?.[tag.toLowerCase()] || defaultTagColor(tag), dirty: false}));
+    const heading = document.getElementById("kb-tag-heading");
+    const submit = document.getElementById("kb-submit");
+    const cancel = document.getElementById("kb-dismiss");
+    const preview = document.getElementById("kb-preview");
+    find.disabled = create.disabled = false;
+    const picker = document.getElementById("kb-color");
+    const hex = document.getElementById("kb-hex");
+    find.value = "";
     let selected = entries[0];
     let timer;
     let saving = null;
     let deleting = false;
-    const defaultColor = tag => {
-      const h = cardTagHue(tag) / 60, c = 0.7488, m = 0.1456;
-      const x = c * (1 - Math.abs(h % 2 - 1));
-      const rgb = [[c,x,0],[x,c,0],[0,c,x],[0,x,c],[x,0,c],[c,0,x]][Math.floor(h)];
-      return "#" + rgb.map(v => Math.round((v+m)*255).toString(16).padStart(2,"0")).join("");
-    };
     // Keep controls mounted during autosave: replacing them between pointerdown
     // and click drops the user's next selection and keyboard focus.
     const paintList = () => {
+      preview.textContent = selected?.name || "Название тега";
+      preview.style.cssText = selected?.color ? `--tag-color:${selected.color}` : `--tag-h:${cardTagHue(selected?.name || "")}`;
       if (!list.childElementCount) {
-        list.innerHTML = entries.map((entry, index) => `<button type="button" class="tag-settings-item kanban-tag-filter-chip card-tag--hue is-active" data-index="${index}">
-          <span class="kanban-tag-filter-dot" aria-hidden="true"></span><span class="tag-settings-label"></span><span class="tag-settings-count"></span></button>`).join("");
-        list.querySelectorAll("button").forEach(btn => btn.onclick = () => {
+        list.innerHTML = entries.map((entry, index) => `<div class="kb-tag-row"><button type="button" class="tag-settings-item card-tag--hue" data-index="${index}">
+          <span class="tag-settings-label"></span><span class="tag-settings-count"></span></button>
+          <button type="button" class="kb-pencil" aria-label="Редактировать"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4Z M13 7l4 4"/></svg></button>
+          <button type="button" class="kb-trash" aria-label="Удалить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></div>`).join("");
+        list.querySelectorAll("[data-index]").forEach(btn => btn.onclick = () => {
           if (deleting) return;
           selected = entries[Number(btn.dataset.index)];
+          form.hidden = false;
           populate();
           void flush();
         });
       }
-      list.querySelectorAll("button").forEach((btn, index) => {
+      const mode = tagSortMode(catalog, paintList);
+      const ordered = [...entries].sort((a,b) => tagOrder(mode, a.name, b.name, tags));
+      list.querySelectorAll("[data-index]").forEach((btn, index) => {
         const entry = entries[index];
+        const row = btn.parentElement;
+        row.hidden = !entry.name.toLowerCase().includes(find.value.trim().toLowerCase());
+        row.style.order = ordered.indexOf(entry);
+        const edit = row.querySelector(".kb-pencil");
+        const remove = row.querySelector(".kb-trash");
+        edit.setAttribute("aria-label", "Редактировать " + entry.name);
+        remove.setAttribute("aria-label", "Удалить " + entry.name);
+        edit.onclick = () => { btn.click(); nameInput.focus(); };
+        remove.onclick = () => {
+          if (deleting) return;
+          selected = entry;
+          form.hidden = true;
+          populate();
+          void deleteButton.onclick();
+        };
         btn.style.cssText = `--tag-h:${cardTagHue(entry.savedName)}${entry.color ? `;--tag-color:${entry.color}` : ""}`;
         btn.setAttribute("aria-pressed", String(entry === selected));
         btn.querySelector(".tag-settings-label").textContent = entry.name;
@@ -15094,7 +15462,50 @@ async function openTagSettings(board) {
         count.setAttribute("aria-label", `Карточек с тегом: ${entry.count}`);
       });
     };
+    catalog.oninput = paintList;
+    create.onclick = () => {
+      if (deleting) return;
+      selected = {name:find.value.trim(), savedName:null, color:defaultTagColor(find.value.trim())};
+      form.hidden = false;
+      populate();
+      nameInput.focus();
+    };
+    cancel.onclick = () => { form.hidden = true; find.focus(); };
+    const createTag = async () => {
+      const {tag,error} = validateCardTagName(nameInput.value);
+      if (error) { status.textContent = error; return; }
+      const color = selected.color;
+      submit.disabled = true;
+      try {
+        await flush();
+        await KoiApi.createCardTag(projectId, {name:tag, color});
+        tags.push(tag);
+        selected = {name:tag, savedName:tag, count:0, color};
+        entries.push(selected);
+        find.value = "";
+        list.innerHTML = "";
+        form.hidden = true;
+        populate();
+        state.project = await reloadProjectView();
+        syncLabProject(state.project);
+        rerenderKanbanAfterFilters(state.project.boards?.[board.id] || board);
+      } catch (error) { status.textContent = error.message; }
+      finally { submit.disabled = false; }
+    };
+    picker.onchange = hex.onchange = event => {
+      if (!selected || deleting) return;
+      const color = event.target.value.trim();
+      if (!/^#[a-f0-9]{6}$/i.test(color)) { status.textContent = "Введите цвет в формате #RRGGBB"; return; }
+      selected.color = color.toLowerCase();
+      selected.dirty = true;
+      selected.error = null;
+      paintPalette();
+      paintList();
+      void flush();
+    };
     const paintPalette = () => {
+      picker.disabled = hex.disabled = deleting || !selected;
+      hex.value = picker.value = selected?.color || defaultTagColor(selected?.name || "");
       if (!palette.childElementCount) {
         palette.innerHTML = TAG_COLOR_PALETTE.map(color =>
           `<button type="button" class="tag-color-swatch" style="--swatch:${color}" data-color="${color}" aria-label="${color}" title="${color}"></button>`).join("");
@@ -15116,6 +15527,10 @@ async function openTagSettings(board) {
       });
     };
     const populate = () => {
+      const creating = selected?.savedName === null;
+      heading.textContent = creating ? "Новый тег" : "Редактировать тег";
+      submit.textContent = creating ? "Сохранить" : "Готово";
+      cancel.hidden = !creating;
       nameInput.disabled = deleting || !selected;
       deleteButton.disabled = deleting || !selected;
       nameInput.value = selected?.name || "";
@@ -15135,17 +15550,18 @@ async function openTagSettings(board) {
         return flush();
       }
       const oldName = entry.savedName, oldKey = oldName.toLowerCase();
-      const color = entry.color || defaultColor(oldName);
+      const color = entry.color || defaultTagColor(oldName);
       const draftName = entry.name, draftColor = entry.color;
       if (entry === selected) status.textContent = "Сохранение…";
       saving = (async () => {
         try {
           await KoiApi.updateCardTag(projectId, oldName, {name, color});
+          tags[tags.indexOf(oldName)] = name;
           entry.savedName = name;
           entry.dirty = entry.name !== draftName || entry.color !== draftColor;
           if (!entry.dirty) { entry.name = name; entry.color = color; }
-          state.kanbanDisabledTagFilters = (state.kanbanDisabledTagFilters || []).map(t => t === oldKey ? name.toLowerCase() : t);
-          saveKanbanDisabledTagFilters(state.project.id, board.id, state.kanbanDisabledTagFilters);
+          state.kanbanSelectedTags = (state.kanbanSelectedTags || []).map(t => t === oldKey ? name.toLowerCase() : t);
+          saveKanbanSelectedTags(state.project.id, board.id, state.kanbanSelectedTags);
           state.project = await reloadProjectView();
           syncLabProject(state.project);
           rerenderKanbanAfterFilters(state.project.boards?.[board.id] || board);
@@ -15180,10 +15596,11 @@ async function openTagSettings(board) {
         await KoiApi.deleteCardTag(projectId, entry.savedName);
         const index = entries.indexOf(entry);
         entries.splice(index, 1);
+        tags.splice(tags.indexOf(entry.savedName),1);
         selected = entries[Math.min(index, entries.length - 1)];
         list.innerHTML = "";
-        state.kanbanDisabledTagFilters = (state.kanbanDisabledTagFilters || []).filter(t => t !== entry.savedName.toLowerCase());
-        saveKanbanDisabledTagFilters(state.project.id, board.id, state.kanbanDisabledTagFilters);
+        state.kanbanSelectedTags = (state.kanbanSelectedTags || []).filter(t => t !== entry.savedName.toLowerCase());
+        saveKanbanSelectedTags(state.project.id, board.id, state.kanbanSelectedTags);
         state.project = await reloadProjectView();
         syncLabProject(state.project);
         rerenderKanbanAfterFilters(state.project.boards?.[board.id] || board);
@@ -15193,7 +15610,8 @@ async function openTagSettings(board) {
         deleting = false;
         entry.removing = false;
         populate();
-        if (selected) nameInput.focus();
+        form.hidden = true;
+        if (selected) find.focus();
         else document.getElementById("tag-settings-cancel").focus();
       }
     };
@@ -15201,6 +15619,12 @@ async function openTagSettings(board) {
     nameInput.oninput = () => {
       if (deleting || !selected) return;
       selected.name = nameInput.value;
+      if (selected.savedName === null && !selected.dirty) {
+        selected.color = defaultTagColor(selected.name.trim());
+        paintPalette();
+        paintList();
+        return;
+      }
       selected.dirty = true;
       selected.error = null;
       paintList();
@@ -15208,7 +15632,11 @@ async function openTagSettings(board) {
       timer = setTimeout(() => void flush(), 450);
     };
     nameInput.onblur = () => void flush();
-    form.onsubmit = event => { event.preventDefault(); void flush(); };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (selected?.savedName === null) return createTag();
+      if (await flush() && !selected?.error) form.hidden = true;
+    };
     const close = async () => { if (deleting) return; if (await flush()) dialog.close(); };
     document.getElementById("tag-settings-cancel").onclick = close;
     dialog.oncancel = event => { event.preventDefault(); void close(); };

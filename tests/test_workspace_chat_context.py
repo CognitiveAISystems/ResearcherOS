@@ -38,7 +38,7 @@ async def smoke(url):
         await filters.click()
         popup=page.locator('#kanban-board-filters:popover-open')
         await popup.wait_for()
-        await page.locator('#kanban-date-filter [data-window="7d"]').click()
+        await page.locator('#kanban-date-filter').select_option('7d')
         assert await page.locator('#kanban-filter-count').inner_text()=='1'
         await page.locator('#kanban-tag-filter [data-tag="harness"]').click()
         assert await page.locator('#kanban-filter-count').inner_text()=='2'
@@ -51,13 +51,12 @@ async def smoke(url):
         assert await page.locator('#kanban-modal').is_visible()
         assert await filters.evaluate('(el)=>el===document.activeElement')
         await filters.click()
-        assert await page.locator('#kanban-date-filter [data-window="7d"]').get_attribute('aria-pressed')=='true'
+        assert await page.locator('#kanban-date-filter').input_value()=='7d'
         await page.locator('#kanban-filters-clear').click()
         assert not await page.locator('#kanban-filter-count').is_visible()
-        assert await page.locator('#kanban-date-filter [data-window="all"]').get_attribute('aria-pressed')=='true'
+        assert await page.locator('#kanban-date-filter').input_value()=='all'
         await page.keyboard.press('Escape')
-        await filters.click()
-        await page.locator('#kanban-tags-settings').click()
+        await page.locator('#kb-tags').click()
         await page.locator('#tag-settings-dialog[open]').wait_for()
         await page.keyboard.press('Escape')
         await page.locator('#tag-settings-dialog[open]').wait_for(state='hidden')
@@ -69,9 +68,7 @@ async def smoke(url):
         await page.evaluate("document.documentElement.style.fontSize='200%'")
         assert await headline.evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
         await page.evaluate("document.documentElement.style.fontSize=''")
-        await page.locator('#kanban-details-toggle').click()
-        await page.locator('#kanban-method-details:popover-open').wait_for()
-        await page.keyboard.press('Escape')
+        assert not await page.locator('#kanban-details-toggle').count()
         assert await page.locator('#kanban-modal').is_visible()
         await page.evaluate("document.documentElement.dataset.theme='light'")
         assert await page.locator('#agent-chat-conversations').is_visible()

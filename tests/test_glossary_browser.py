@@ -8,18 +8,23 @@ import test_chat_conversations_e2e as fixture
 async def smoke(url):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
-        page = await browser.new_page(viewport={"width": 1440, "height": 900})
+        page = await browser.new_page(locale="ru-RU", viewport={"width": 1440, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.route("https://**/*", lambda route: route.abort())
         await page.goto(url + "?desktop=1", wait_until="networkidle")
         page.set_default_timeout(10000)
-        await page.locator("#global-glossary-settings").click()
+        method = page.locator('.node-wrap[data-project-id="demo"][data-node-id="method"] .map-node')
+        await method.click(button="right")
+        await page.get_by_role("button", name="Настройки узла", exact=True).click()
+        await page.locator("#node-glossary-settings").click()
+        await page.locator("#glossary-scope:enabled").select_option("global")
         await page.locator("#glossary-scope:enabled").wait_for()
         assert await page.locator("#glossary-scope").input_value() == "global"
         await page.keyboard.press("Escape")
         await page.locator("#glossary-dialog").wait_for(state="detached")
-        await page.locator("#global-glossary-settings").click()
+        await page.locator("#node-glossary-settings").click()
+        await page.locator("#glossary-scope:enabled").select_option("global")
         await page.locator("#glossary-scope:enabled").wait_for()
         await page.locator("#glossary-text").fill("пайплайн > процесс\nпостановка — описание эксперимента")
         await page.locator('#glossary-dialog [type="submit"]').click()
@@ -28,10 +33,7 @@ async def smoke(url):
         assert data["effective"][0]["replacement"] == "процесс"
         assert Path(data["global"]["path"]).read_text() == data["global"]["text"]
 
-        method = page.locator('.node-wrap[data-project-id="demo"][data-node-id="method"] .node-kanban-below')
-        await method.click(force=True)
-        await page.locator("#kanban-filters-toggle").click()
-        await page.locator("#kanban-glossary-settings").click()
+        await page.locator("#node-glossary-settings").click()
         await page.locator("#glossary-scope:enabled").wait_for()
         assert await page.locator("#glossary-scope").input_value() == "tree"
         assert "пайплайн" in await page.locator("[data-inherited] pre").text_content()
@@ -49,6 +51,10 @@ async def smoke(url):
         local = await page.evaluate("fetch('/api/glossary?project_id=demo').then(r=>r.json())")
         assert local["effective"][0]["replacement"] == "последовательность"
         assert local["global"]["text"] == data["global"]["text"]
+        assert await page.locator("#node-modal").is_visible()
+        await page.locator('#node-modal button.modal-close').first.click()
+        await method.click(button="right")
+        await page.get_by_role("button", name="Открыть канбан", exact=True).click()
         assert await page.locator("#kanban-modal").is_visible()
 
         await page.locator('#kanban-board [data-card-id="card"] .card-expand-report').evaluate("button => button.click()")

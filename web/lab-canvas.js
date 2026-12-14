@@ -299,3 +299,22 @@ export class MindmapCamera {
     };
   }
 }
+
+export function openNodeMenu(event, menu, showMenu) {
+  event.preventDefault();
+  event.stopPropagation();
+  // Some browsers fire contextmenu before pointerup, which dismisses auto popovers.
+  if (event.buttons & 2) {
+    const pending = new AbortController();
+    const options = { capture: true, signal: pending.signal };
+    const cancel = () => pending.abort();
+    window.addEventListener("pointercancel", cancel, options);
+    window.addEventListener("blur", cancel, { signal: pending.signal });
+    window.addEventListener("pointerup", up => {
+      cancel();
+      if (up.button === 2 && menu.isConnected) showMenu(event);
+    }, options);
+    return;
+  }
+  showMenu(event);
+}
