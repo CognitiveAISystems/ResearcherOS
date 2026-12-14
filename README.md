@@ -25,6 +25,8 @@ Researchers and AI agents can test different hypotheses in parallel. Agents log 
 
 **Plan the next test.** The team decides to vary document length on a single dataset. The run that showed no improvement helped identify which variable to isolate.
 
+![ResearcherOS tour — research tree, experiment board, findings, paper editor, literature map and project canvas](docs/assets/readme-tour.gif)
+
 [Watch the demo on YouTube](https://youtu.be/FZC6wRcdMI8)
 
 ## Features
