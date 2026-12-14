@@ -2,7 +2,9 @@
   <img src="docs/assets/readme-banner.gif" width="100%" alt="ResearcherOS — Every experiment should make the next one smarter.">
 </h1>
 
-ResearcherOS helps your team test hypotheses with AI agents. Explore the research tree to see who’s working on each question and trace each finding back to the experiment report.
+**ResearcherOS gives your lab a shared memory of what you’ve tried, including what didn’t work.**
+
+Researchers and AI agents can test different answers to the same question in parallel. Your team can see who’s testing what and trace each finding back to an experiment, even if the results never appeared in a paper.
 
 <p align="center">
   <a href="#how-it-works">How it works</a> ·
@@ -15,35 +17,41 @@ ResearcherOS helps your team test hypotheses with AI agents. Explore the researc
 
 ## How it works
 
-<p align="center"><strong>Question → Hypothesis → Test → Finding</strong></p>
+A new student asks, **“Has anyone tried giving the model more context?”** Someone remembers trying it last year. The paper says nothing about it. What did the team actually test?
 
-Does the new version of your model make fewer mistakes on long documents? Decide how much the error rate needs to drop for the change to count as a success. Ask your agent to test both versions on the same documents, then review the results in the report.
+In ResearcherOS, the student can ask an agent to find the earlier report. Suppose the team doubled the model’s context window and saw no improvement in accuracy. The report reveals a crucial detail. Every document in the test set already fit inside the original window.
+
+Now the student has a different question. **Does a larger context window help on documents that exceeded the original limit?**
+
+The student adds that question to the research tree and works with an agent to plan the comparison. The agent records the setup and results in a new report. Even if accuracy stays the same, the next person can see exactly what the team tried and under which conditions.
 
 [Watch the demo on YouTube](https://youtu.be/FZC6wRcdMI8)
 
 ## Features
 
-- **Research tree.** Connect each question to the hypotheses and methods you want to test.
-- **Experiments.** Plan work on a Kanban board and keep each report with its experiment card.
-- **Knowledge base.** Find past conclusions and the reports that support them.
+- **Research tree.** See which hypotheses your team is testing in parallel and which questions remain open.
+- **Experiments.** Plan a test with an agent, agree on what would count as success and track the work on a Kanban card.
+- **Knowledge base.** Ask what the team has already tried and check the evidence in the original reports.
 - **Literature review.** Group papers from your local library, arXiv and Zotero by topic and draft a review.
-- **Paper writing.** Collect research materials and work on a manuscript with your team.
-- **Git sync.** Track changes to your tree, reports and research materials in Git.
+- **Paper writing.** Write with your team using shared reports. Trace claims in the manuscript back to the experiments that support them.
+- **Git sync.** Share plans and results with colleagues and keep a version history of the research tree and reports.
 
 ## Project news
 
 ![ResearcherOS roadmap, approximate dates — Alpha 15 Oct, Beta (current) 15 Dec, Pre-prod 15 Mar, Prod 15 Jul](docs/assets/readme-roadmap.png)
 
-**ResearcherOS is in beta.** Teams can save experiment results and share them through Git. Before release, we plan to test the reliability of the full workflow from question to finding. After release, we plan to add more ways to visualize results and expand the ResearcherOS Hub catalog.
+**ResearcherOS is free to use and currently in beta.** [Try it with your team](#installation) or [explore a sample project](#starterkit).
+
+Before release, we plan to test the full workflow from question to finding. After release, we plan to add more ways to visualize results and expand the ResearcherOS Hub catalog.
 
 ### What’s new in Beta
 
 | Area | Update |
 |------|--------|
-| **Redesigned IDE** | Beta introduces the [ResearcherOS IDE](#researcheros-desktop-app) with a redesigned workspace for research trees, experiments and agent conversations. You can also keep using [your own IDE](#use-your-own-ide) with ResearcherOS skills. |
-| **Research trees** | Rename trees across the workspace. If setup is interrupted, resume where you left off or start over. |
-| **Kanban** | Switch board views, filter cards, tag experiments and track progress. When you close an experiment card, you return to the board. |
-| **Agent skills** | Agents now follow ResearcherOS skills more consistently. Progress updates go to the monitor so reports stay focused on methods, results and conclusions. |
+| **New IDE and design** | The [ResearcherOS IDE](#researcheros-desktop-app) brings the research tree, experiment reports and agent conversations into one workspace. You can still use [your own IDE](#use-your-own-ide). |
+| **Research trees** | Rename trees to make projects easier to find across the workspace. If setup is interrupted, pick up where you left off or start over. |
+| **Kanban** | Switch views and filter cards by tag to see which experiments are underway. Check progress on each card and return to the board when you close it. |
+| **Agent skills** | Agents follow ResearcherOS skills more consistently. They log progress in the monitor and keep the experiment setup, results and conclusions together in the report. |
 
 **Stability and reliability**<br>
 Chat follows the selected tree, and Git sync checks outgoing commits while preserving staged code. We also improved local compilation of NeurIPS drafts and made language settings more consistent across the interface and built-in skills.
