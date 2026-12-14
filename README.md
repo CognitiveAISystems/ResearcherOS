@@ -32,7 +32,7 @@ Does the new version of your model make fewer mistakes on long documents? Decide
 
 ## Project news
 
-![ResearcherOS roadmap — Alpha, Beta (current), Pre-prod and Prod](docs/assets/readme-roadmap.png)
+![ResearcherOS roadmap, approximate dates — Alpha 15 Oct, Beta (current) 15 Dec, Pre-prod 15 Mar, Prod 15 Jul](docs/assets/readme-roadmap.png)
 
 **ResearcherOS is in beta.** Teams can save experiment results and share them through Git. Before release, we plan to test the reliability of the full workflow from question to finding. After release, we plan to add more ways to visualize results and expand the ResearcherOS Hub catalog.
 
