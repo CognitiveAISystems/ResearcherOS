@@ -2,9 +2,9 @@
   <img src="docs/assets/readme-banner.gif" width="100%" alt="ResearcherOS — Every experiment should make the next one smarter.">
 </h1>
 
-**ResearcherOS gives your lab a shared memory of what you’ve tried, including what didn’t work.**
+**ResearcherOS helps research teams keep a record of what they tried, what they learned and under which conditions.**
 
-Researchers and AI agents can test different answers to the same question in parallel. Your team can see who’s testing what and trace each finding back to an experiment, even if the results never appeared in a paper.
+Researchers and AI agents can test different hypotheses in parallel. Agents log progress and write experiment reports. Your team shares plans and findings through Git, so even a result that never makes it into a paper can guide the next experiment.
 
 <p align="center">
   <a href="#how-it-works">How it works</a> ·
@@ -17,24 +17,24 @@ Researchers and AI agents can test different answers to the same question in par
 
 ## How it works
 
-A new student asks, **“Has anyone tried giving the model more context?”** Someone remembers trying it last year. The paper says nothing about it. What did the team actually test?
+**Does a larger context window improve model accuracy?** Imagine two researchers testing the same model in parallel. One sees no improvement. The other sees a clear gain.
 
-In ResearcherOS, the student can ask an agent to find the earlier report. Suppose the team doubled the model’s context window and saw no improvement in accuracy. The report reveals a crucial detail. Every document in the test set already fit inside the original window.
+**Log the experiment.** Each researcher works with an agent to record the dataset, context limit and accuracy for each run. One researcher tested documents that already fit within the original window. The other tested longer documents that the model previously had to truncate.
 
-Now the student has a different question. **Does a larger context window help on documents that exceeded the original limit?**
+**Share the findings.** Each researcher includes the document lengths in their conclusion and pushes the experiment card and its linked finding through Git. Once colleagues pull both updates, they can see why the results might differ.
 
-The student adds that question to the research tree and works with an agent to plan the comparison. The agent records the setup and results in a new report. Even if accuracy stays the same, the next person can see exactly what the team tried and under which conditions.
+**Plan the next test.** The team decides to vary document length on a single dataset. The run that showed no improvement helped identify which variable to isolate.
 
 [Watch the demo on YouTube](https://youtu.be/FZC6wRcdMI8)
 
 ## Features
 
-- **Research tree.** See which hypotheses your team is testing in parallel and which questions remain open.
-- **Experiments.** Plan a test with an agent, agree on what would count as success and track the work on a Kanban card.
+- **Experiment logging.** Agents update the task checklist and record progress in the experiment monitor. Each report brings together the question, method, metrics, results and conclusions.
+- **Git sync.** Review changes before sharing them. Selecting cards includes their linked findings and excludes report files and run artifacts. To share report files too, sync the full research tree. Teammates can review incoming changes before merging them into their local copy.
+- **Research tree and Kanban.** Connect hypotheses to a common question, plan experiments and track which tests are underway.
 - **Knowledge base.** Ask what the team has already tried and check the evidence in the original reports.
 - **Literature review.** Group papers from your local library, arXiv and Zotero by topic and draft a review.
 - **Paper writing.** Write with your team using shared reports. Trace claims in the manuscript back to the experiments that support them.
-- **Git sync.** Share plans and results with colleagues and keep a version history of the research tree and reports.
 
 ## Project news
 
