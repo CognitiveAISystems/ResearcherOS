@@ -9,7 +9,7 @@ ResearcherOS helps your team test hypotheses with AI agents. Explore the researc
   <a href="#features">Features</a> ·
   <a href="#project-news">News</a> ·
   <a href="#installation">Installation</a> ·
-  <a href="skills-instalation.md">Agent skills</a> ·
+  <a href="#use-your-own-ide">Use your own IDE</a> ·
   <a href="#starterkit">StarterKit</a>
 </p>
 
@@ -36,17 +36,24 @@ Does the new version of your model make fewer mistakes on long documents? Decide
 
 **ResearcherOS is in beta.** Teams can save experiment results and share them through Git. Before release, we plan to test the reliability of the full workflow from question to finding. After release, we plan to add more ways to visualize results and expand the ResearcherOS Hub catalog.
 
-| Date | Update |
+### What’s new in Beta
+
+| Area | Update |
 |------|--------|
-| 2026-11-10 | **Desktop installers.** Download ResearcherOS for macOS, Windows and Linux from GitHub Releases. |
-| 2026-11-10 | **Report editor.** Add and edit tables, checklists and equations directly in a report. |
-| 2026-11-10 | **Claude Code support.** Choose Claude Code alongside Cursor and Codex when creating a tree. The repository now includes `CLAUDE.md` and a hooks template for IDE users. |
+| **Experiment tracking** | Filter the Kanban board, tag experiments and check progress on each card. |
+| **Research chat** | Keep each conversation linked to its research tree or experiment. |
+| **Git sync** | Choose which research changes to share while keeping your staged code intact. |
+| **Paper drafts** | Create and compile a NeurIPS draft locally without an AI agent. |
+| **Language settings** | Choose English or Russian for the interface and built-in skills. |
 
 <details>
 <summary>Earlier updates</summary>
 
 | Date | Update |
 |------|--------|
+| 2026-11-10 | **Desktop installers.** Download ResearcherOS for macOS, Windows and Linux from GitHub Releases. |
+| 2026-11-10 | **Report editor.** Add and edit tables, checklists and equations directly in a report. |
+| 2026-11-10 | **Claude Code support.** Choose Claude Code alongside Cursor and Codex when creating a tree. The repository now includes `CLAUDE.md` and a hooks template for IDE users. |
 | 2026-11-10 | **Project skills.** Write agent instructions for a card, a method or an entire tree. |
 | 2026-11-09 | **Agent connections.** An ACP-style interface lets you work with different agents in ResearcherOS chat. |
 | 2026-11-09 | **OpenCode integration.** Use OpenCode in chat or assign it research tasks. |
@@ -125,12 +132,9 @@ Quit ResearcherOS and install the new version from the same release channel. On 
 
 </details>
 
-<details>
-<summary><strong>Using your own IDE without the desktop app</strong></summary>
+### Use your own IDE
 
-[Install the research skills (instructions in Russian)](skills-instalation.md) in your project repository to work with your agent in your preferred IDE.
-
-</details>
+[Install the research skills](skills-instalation.md) in your project repository to work with your agent without the desktop app. The installation guide is in Russian.
 
 ## StarterKit
 
