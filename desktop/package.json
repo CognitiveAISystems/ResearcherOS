@@ -41,6 +41,7 @@
       "artifactName": "ResearcherOS-${version}-${arch}.${ext}"
     },
     "win": {
+      "icon": "assets/icon.ico",
       "target": "nsis"
     },
     "nsis": {

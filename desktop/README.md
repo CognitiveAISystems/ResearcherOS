@@ -42,9 +42,9 @@ attaches a repository with an existing research branch or creates the orphan
 The `.command` launcher saves a timestamped log under `.run/logs/` and keeps
 Terminal open on both success and failure. A running app blocks replacement.
 
-The supplied artwork is preserved in `assets/icon-source.png`; `icon.png` is a
-square, transparent canvas with the artwork fitted proportionally, and
-`icon.icns` is the bundled macOS icon. No image generation is used.
+`assets/icon.svg` uses the agent from `docs/site/landing/bot.svg` on a plum
+background. The desktop builds use `icon.icns` on macOS, `icon.ico` on Windows
+and `icon.png` on Linux. The previous artwork remains in `assets/icon-source.png`.
 
 ## Development
 
