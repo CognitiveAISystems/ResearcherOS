@@ -395,6 +395,16 @@ def get_report_asset(
     return FileResponse(path)
 
 
+@router.post("/projects/{project_id}/card-tags")
+def create_card_tag(project_id: str, body: UpdateTagBody) -> dict:
+    try:
+        return project_to_client(project_commands.update_card_tag(project_id, None, body.name, body.color))
+    except project_commands.EntityNotFoundError as error:
+        raise HTTPException(404, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
 @router.patch("/projects/{project_id}/card-tags/{tag}")
 def patch_card_tag(project_id: str, tag: str, body: UpdateTagBody) -> dict:
     try:

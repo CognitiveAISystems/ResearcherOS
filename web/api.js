@@ -308,6 +308,10 @@ export const KoiApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  createCardTag: (projectId, body) =>
+    api(`/projects/${encodeURIComponent(projectId)}/card-tags`, {
+      method: "POST", body: JSON.stringify(body),
+    }),
   deleteCardTag: (projectId, tag) =>
     api(`/projects/${encodeURIComponent(projectId)}/card-tags/${encodeURIComponent(tag)}`, { method: "DELETE" }),
   updateCardTag: (projectId, tag, body) =>

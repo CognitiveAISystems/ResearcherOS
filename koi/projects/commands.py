@@ -352,6 +352,8 @@ def update_card(
         card.column_id = command.column_id
         touched = True
     if command.tags is not None:
+        # Legacy boards can have tags only on cards, outside the project vocabulary.
+        register_project_card_tags(project, card.tags)
         card.tags = normalize_card_tags(list(command.tags))
         register_project_card_tags(project, card.tags)
         touched = True
@@ -424,21 +426,25 @@ def delete_card(project_id: str, board_id: str, card_id: str) -> Project:
     return project
 
 
-def update_card_tag(project_id: str, tag: str, name: str, color: str) -> Project:
+def update_card_tag(project_id: str, tag: str | None, name: str, color: str) -> Project:
     project = _require_project(project_id)
     name = name.strip()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
         raise ValueError("Используйте латинские буквы, цифры, дефис или подчёркивание.")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("Некорректный цвет тега.")
-    key = tag.lower()
+    key = tag.lower() if tag is not None else None
     vocabulary = normalize_card_tags(project.card_tags + [
         t for board in project.boards for card in board.cards for t in card.tags
     ])
-    if key not in {t.lower() for t in vocabulary}:
+    keys = {t.lower() for t in vocabulary}
+    if key is not None and key not in keys:
         raise EntityNotFoundError("Тег не найден.")
-    if name.lower() != key and name.lower() in {t.lower() for t in vocabulary}:
+    if name.lower() != key and name.lower() in keys:
         raise ValueError("Тег с таким названием уже существует.")
+    if key is None:
+        vocabulary.append(name)
+        key = name.lower()
     project.card_tags = [name if t.lower() == key else t for t in vocabulary]
     project.card_tag_colors.pop(key, None)
     project.card_tag_colors[name.lower()] = color.lower()
