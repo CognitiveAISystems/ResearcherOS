@@ -17,13 +17,7 @@ Researchers and AI agents can test different hypotheses in parallel. Agents log 
 
 ## How it works
 
-**Does a larger context window improve model accuracy?** Imagine two researchers testing the same model in parallel. One sees no improvement. The other sees a clear gain.
-
-**Log the experiment.** Each researcher works with an agent to record the dataset, context limit and accuracy for each run. One researcher tested documents that already fit within the original window. The other tested longer documents that the model previously had to truncate.
-
-**Share the findings.** Each researcher includes the document lengths in their conclusion and pushes the experiment card and its linked finding through Git. Once colleagues pull both updates, they can see why the results might differ.
-
-**Plan the next test.** The team decides to vary document length on a single dataset. The run that showed no improvement helped identify which variable to isolate.
+Add a hypothesis to the research tree and plan an experiment with an AI agent. The agent logs progress and writes a report. Share selected experiment cards and their findings with your team through Git.
 
 ![ResearcherOS tour — research tree, experiment board, findings, paper editor, literature map and project canvas](docs/assets/readme-tour.gif)
 
