@@ -38,12 +38,16 @@ Does the new version of your model make fewer mistakes on long documents? Decide
 
 ### What’s new in Beta
 
+Beta introduces the [ResearcherOS IDE](#researcheros-desktop-app) with a redesigned workspace for research trees, experiments and agent conversations. You can also keep using [your own IDE](#use-your-own-ide) with ResearcherOS skills.
+
 | Area | Update |
 |------|--------|
-| **Experiment tracking** | Filter the Kanban board, tag experiments and check progress on each card. |
-| **Research chat** | Keep each conversation linked to its research tree or experiment. |
-| **Git sync** | Choose which research changes to share while keeping your staged code intact. |
-| **Paper drafts** | Create and compile a NeurIPS draft locally without an AI agent. |
+| **Research trees** | Rename trees across the workspace. If setup is interrupted, resume where you left off or start over. |
+| **Kanban** | Switch board views, filter cards, tag experiments and track progress. When you close an experiment card, you return to the board. |
+| **Agent skills** | Agents now follow ResearcherOS skills more consistently. Progress updates go to the monitor so reports stay focused on methods, results and conclusions. |
+| **Research chat** | Conversations stay linked to their tree or experiment. When you switch trees, chat filters and new conversations follow your selection. |
+| **Git sync** | Choose which research changes to share. ResearcherOS checks outgoing commits and keeps your staged code intact. |
+| **Paper drafts** | Create and compile a NeurIPS draft locally without an AI agent. The desktop app now includes the NeurIPS style file. |
 | **Language settings** | Choose English or Russian for the interface and built-in skills. |
 
 <details>
