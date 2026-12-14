@@ -61,9 +61,9 @@ Does the new version of your model make fewer mistakes on long documents? Decide
 
 ### Prerequisites
 
-- **Git 2.42.0 or later.** ResearcherOS uses `git worktree add --orphan` to create a research branch with its own history. Check your version with `git --version` or [download Git](https://git-scm.com/downloads).
-- **One AI agent.** Install and configure [Codex CLI](https://developers.openai.com/codex/cli/), [Cursor CLI](https://cursor.com/docs/cli/installation), [Claude Code](https://www.anthropic.com/claude-code) or [OpenCode CLI](https://opencode.ai/docs/).
-- **A project.** Use a local Git repository with at least one commit.
+- **Git 2.42.0 or later**<br>ResearcherOS uses `git worktree add --orphan` to create a research branch with its own history. Check your version with `git --version` or [download Git](https://git-scm.com/downloads).
+- **One AI agent**<br>Install and configure [Codex CLI](https://developers.openai.com/codex/cli/), [Cursor CLI](https://cursor.com/docs/cli/installation), [Claude Code](https://www.anthropic.com/claude-code) or [OpenCode CLI](https://opencode.ai/docs/).
+- **A project**<br>Use a local Git repository with at least one commit.
 
 ### ResearcherOS desktop app
 
