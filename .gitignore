@@ -29,3 +29,9 @@ REFACTORING_PLAN.md
 /specs-for-ai/
 
 *.zip
+
+# Local landing page video assets and editing files
+/docs/site/landing/*.mp4
+/docs/site/landing/*.webm
+/docs/site/landing/*.mov
+/landing-video/

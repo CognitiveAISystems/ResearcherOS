@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="396" height="292" viewBox="0 0 396 292" fill="none" stroke="#637087" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+ <defs>
+  <path id="star" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10Z"/>
+  <g id="atom"><ellipse rx="28" ry="10"/><ellipse rx="28" ry="10" transform="rotate(60)"/><ellipse rx="28" ry="10" transform="rotate(-60)"/><circle r="3"/></g>
+  <g id="bot"><path d="M0-16v-6M-14-15h28a15 15 0 0 1 0 30h-28a15 15 0 0 1 0-30ZM-29-8q-9 8 0 16M29-8q9 8 0 16"/><circle cy="-25" r="3"/><use href="#star" transform="translate(-11) scale(.65)"/><use href="#star" transform="translate(11) scale(.65)"/></g>
+  <g id="flask"><path d="M-10-20h20v4h-3v12l14 22q3 6-5 6h-32q-8 0-5-6L-7-4v-12h-3zM-13 7q6-4 14 0t12 0M-7-16h14"/><circle cx="-6" cy="14" r="2"/><circle cx="5" cy="18" r="1"/><circle cy="-27" r="2.5"/></g>
+  <g id="book"><path d="M0 15q-10-6-22-3v-30q13-3 22 3q9-6 22-3v30q-12-3-22 3v-30M-26-14v31q13-3 26 3q13-6 26-3v-31M-16-12l9 1m-9 5 9 1m14-6 9-1m-9 7 9-1"/></g>
+  <g id="tree"><circle cy="-13" r="6"/><circle cx="-15" cy="13" r="6"/><circle cx="15" cy="13" r="6"/><path d="M0-7V0M-15 7V0h30v7"/></g>
+ </defs>
+ <use href="#bot" transform="translate(52 49) rotate(-23)"/>
+ <use href="#star" x="106" y="74"/><use href="#flask" transform="translate(157 40) rotate(19) scale(.8)"/>
+ <use href="#tree" transform="translate(255 49) rotate(-18)"/>
+ <use href="#atom" transform="translate(349 41) rotate(16)"/>
+ <use href="#star" x="199" y="91"/><use href="#star" x="310" y="97"/>
+ <use href="#book" transform="translate(41 139) rotate(16) scale(.9)"/>
+ <use href="#atom" transform="translate(133 140) rotate(27) scale(.69)"/>
+ <use href="#bot" transform="translate(239 149) rotate(18) scale(1.21)"/>
+ <use href="#flask" transform="translate(354 148) rotate(-25)"/>
+ <use href="#star" x="83" y="200"/><use href="#star" x="181" y="185"/>
+ <use href="#tree" transform="translate(35 242) rotate(25) scale(.82)"/>
+ <use href="#bot" transform="translate(128 247) rotate(-13) scale(.85)"/>
+ <use href="#book" transform="translate(225 245) rotate(-23)"/>
+ <use href="#star" x="291" y="215"/><use href="#bot" transform="translate(347 252) rotate(26) scale(.84)"/>
+ <path d="M101 21v9m-5-5h10m100 3v9m-5-5h10M85 143v9m-5-5h10m217 3v9m-5-5h10M24 82v9m-5-5h10m257 174v9m-5-5h10m-113-42v9m-5-5h10"/>
+</svg>

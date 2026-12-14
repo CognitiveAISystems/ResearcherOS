@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ResearcherOS — Research with AI agents</title>
+<link rel="icon" href="bot.svg">
+<link rel="stylesheet" href="landing.css">
+<script defer src="landing.js"></script>
+<main>
+  <div class="lab">
+    <header>
+      <div class="origin"><div class="traveller"><img src="bot.svg" alt="" width="150"></div></div>
+      <h1>ResearcherOS</h1>
+      <h2>Every experiment should make<br>the next one smarter.</h2>
+      <p>ResearcherOS lets your team and AI agents test different answers to the same research question in parallel. See who’s testing what and trace each finding back to its experiment.</p>
+      <small>Free and open source</small>
+      <nav>
+        <a class="primary" href="#install">Download <span aria-hidden="true">↓</span></a>
+        <a href="https://github.com/CognitiveAISystems/ResearcherOS">GitHub ↗</a>
+      </nav>
+      <a class="watch" href="#demo">See how it works <span aria-hidden="true">↓</span></a>
+    </header>
+    <section id="demo" aria-label="From idea to discovery">
+      <div class="demo-head">
+        <div class="guide">
+          <span class="dock"></span>
+          <p class="speech" role="status"></p>
+        </div>
+        <div class="steps" role="group" aria-label="Research progress">
+          <button data-file="make_method.mp4" aria-pressed="true"><span>1</span>Choose a method</button>
+          <button data-file="experiment_setup.mp4" aria-pressed="false"><span>2</span>Define the experiment</button>
+          <button data-file="run_experiment.mp4" aria-pressed="false"><span>3</span>Run it with an AI agent</button>
+          <button data-file="exp_results.mp4" aria-pressed="false"><span>4</span>Review the findings</button>
+          <button data-file="receive.mp4" aria-pressed="false"><span>5</span>Accept team updates</button>
+        </div>
+      </div>
+      <video muted playsinline controls preload="metadata" src="make_method.mp4" aria-label="ResearcherOS demo in Russian"></video>
+      <div class="caption">
+        <button aria-label="Previous recording">←</button>
+        <h2 aria-live="polite">Add a research method</h2>
+        <button aria-label="Next recording">→</button>
+      </div>
+    </section>
+  </div>
+  <section class="team" aria-label="Research together">
+    <article><img src="bot.svg#up" alt=""><h2>Researchers</h2><p>Plan a test with your agent, run it and use the report to write your paper.</p></article>
+    <article><img src="bot.svg" alt=""><h2>Students</h2><p>Ask your agent what the team has already tried before you plan your first experiment.</p></article>
+    <article><img src="bot.svg#wise" alt=""><h2>Lab leads</h2><p>Spot open questions in the research tree and review the evidence with your team.</p></article>
+  </section>
+  <section id="install">
+    <small>Early beta</small>
+    <h2>Ready for your next discovery?</h2>
+    <a class="primary" href="https://github.com/CognitiveAISystems/ResearcherOS/releases">Download ResearcherOS ↓</a>
+    <p>Prefer your own IDE? <a href="https://github.com/CognitiveAISystems/ResearcherOS/blob/main/skills-instalation.md">Install agent skills ↗</a></p>
+  </section>
+</main>
+<footer>Built by researchers, for researchers. <a href="../start/index.html">Documentation ↗</a></footer>
+</html>
