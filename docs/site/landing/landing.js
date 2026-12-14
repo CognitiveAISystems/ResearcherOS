@@ -25,7 +25,6 @@ window.onYouTubeIframeAPIReady = () => {
       if (!youtube || youtube.getVideoData().video_id !== steps[current].dataset.id) return;
       if (data === YT.PlayerState.ENDED) show(current + 1);
       if (data === YT.PlayerState.PLAYING) {
-        clearTimeout(readingTimer);
         ticker = setInterval(updateProgress, 200);
       }
     }
@@ -36,8 +35,6 @@ api.src = 'https://www.youtube.com/iframe_api';
 document.head.append(api);
 
 function show(index) {
-  clearTimeout(readingTimer);
-  heldCue = null;
   current = (index + steps.length) % steps.length;
   steps.forEach((button, i) => {
     button.setAttribute('aria-pressed', i === current);
@@ -150,23 +147,11 @@ function comment(time) {
     if (!motion.matches) speech.animate([{transform:'translateY(4px)'},{transform:'none'}], 200);
   }
 }
-// Let the action start before holding the frame for the reader.
-let readingTimer;
-let heldCue;
 function updateProgress() {
   const time = youtube.getCurrentTime();
   const duration = youtube.getDuration();
   if (duration > 0) steps[current].style.setProperty('--played', time / duration * 100 + '%');
   comment(time);
-  const elapsed = time - cue[0];
-  if (heldCue === cue || elapsed < 0.45) return;
-  heldCue = cue;
-  if (elapsed > 1.2 || progress < 1) return;
-  youtube.pauseVideo();
-  readingTimer = setTimeout(() => {
-    if (youtube.getPlayerState() === YT.PlayerState.PAUSED &&
-        Math.abs(youtube.getCurrentTime() - time) < 0.5) youtube.playVideo();
-  }, 1500);
 }
 comment(0);
 
