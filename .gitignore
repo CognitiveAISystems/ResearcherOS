@@ -38,3 +38,9 @@ REFACTORING_PLAN.md
 
 # Local previews, diagnostics and generated documents
 /output/
+
+# Intermediate files for the agent presentation
+/docs/presentation-koi-agents.bbl
+/docs/presentation-koi-agents.nav
+/docs/presentation-koi-agents.snm
+/docs/presentation-koi-agents.synctex.gz
