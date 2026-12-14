@@ -67,11 +67,13 @@ Does the new version of your model make fewer mistakes on long documents? Decide
 
 ### ResearcherOS desktop app
 
-Open [GitHub Releases](https://github.com/CognitiveAISystems/ResearcherOS/releases), choose a release and download the file for your system under **Assets**.
+Choose your platform to open [GitHub Releases](https://github.com/CognitiveAISystems/ResearcherOS/releases). Under **Assets**, download the matching file for your system.
 
-| macOS | Windows | Linux · x86_64 |
-|:---:|:---:|:---:|
-| [DMG for Apple Silicon (`arm64`) or Intel (`x64`)](https://github.com/CognitiveAISystems/ResearcherOS/releases) | [`.exe` installer](https://github.com/CognitiveAISystems/ResearcherOS/releases) | [`.AppImage` file](https://github.com/CognitiveAISystems/ResearcherOS/releases) |
+<p align="center">
+  <a href="https://github.com/CognitiveAISystems/ResearcherOS/releases"><img src="docs/assets/download-mac.png" width="260" alt="macOS — .dmg for Apple Silicon (arm64) or Intel (x64)"></a>
+  <a href="https://github.com/CognitiveAISystems/ResearcherOS/releases"><img src="docs/assets/download-windows.png" width="260" alt="Windows — .exe installer"></a>
+  <a href="https://github.com/CognitiveAISystems/ResearcherOS/releases"><img src="docs/assets/download-linux.png" width="260" alt="Linux — .AppImage for x86_64"></a>
+</p>
 
 <details>
 <summary><strong>macOS — installation and first launch</strong></summary>
