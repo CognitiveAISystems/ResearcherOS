@@ -35,6 +35,8 @@ api.src = 'https://www.youtube.com/iframe_api';
 document.head.append(api);
 
 function show(index) {
+  restoreSpeed();
+  slowedCue = null;
   current = (index + steps.length) % steps.length;
   steps.forEach((button, i) => {
     button.setAttribute('aria-pressed', i === current);
@@ -147,11 +149,34 @@ function comment(time) {
     if (!motion.matches) speech.animate([{transform:'translateY(4px)'},{transform:'none'}], 200);
   }
 }
+
+let slowedCue;
+let speedTimer;
+let previousSpeed;
+
+function restoreSpeed() {
+  clearTimeout(speedTimer);
+  if (previousSpeed && youtube.getPlaybackRate() === 0.25) {
+    youtube.setPlaybackRate(previousSpeed);
+  }
+  previousSpeed = null;
+}
+
 function updateProgress() {
   const time = youtube.getCurrentTime();
   const duration = youtube.getDuration();
   if (duration > 0) steps[current].style.setProperty('--played', time / duration * 100 + '%');
   comment(time);
+  const elapsed = time - cue[0];
+  if (previousSpeed && (cue !== slowedCue || elapsed > 1.5)) restoreSpeed();
+  if (progress < 1 || cue === slowedCue || elapsed < 0.45 || elapsed > 1.2) return;
+  slowedCue = cue;
+  const rate = youtube.getPlaybackRate();
+  if (rate <= 0.25 || !youtube.getAvailablePlaybackRates().includes(0.25)) return;
+  previousSpeed = rate;
+  youtube.setPlaybackRate(0.25);
+  // Two seconds at quarter speed give the reader 1.5 extra seconds at normal speed.
+  speedTimer = setTimeout(restoreSpeed, 2000);
 }
 comment(0);
 
