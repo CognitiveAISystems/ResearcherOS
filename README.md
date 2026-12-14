@@ -21,8 +21,6 @@ Add a hypothesis to the research tree and plan an experiment with an AI agent. T
 
 ![ResearcherOS tour — research tree, experiment board, findings, paper editor, literature map and project canvas](docs/assets/readme-tour.gif)
 
-[Watch the demo on YouTube](https://youtu.be/FZC6wRcdMI8)
-
 ## Features
 
 - **Experiment logging.** Agents update the task checklist and record progress in the experiment monitor. Each report brings together the question, method, metrics, results and conclusions.
