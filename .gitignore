@@ -35,3 +35,6 @@ REFACTORING_PLAN.md
 /docs/site/landing/*.webm
 /docs/site/landing/*.mov
 /landing-video/
+
+# Local previews, diagnostics and generated documents
+/output/
