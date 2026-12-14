@@ -4,14 +4,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-for (const file of ['web/app.js', 'web/variants/light/app.js']) {
+for (const file of ['web/app.js']) {
   test(`${file}: external graph edits redraw and failed loads retry`, async () => {
     const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
     const fresh = {id: 'sample', nodes: [{id: 'new-node'}]};
     const revisions = [], renders = [];
     let fail = true;
     const scope = vm.createContext({
-      projectDiscoveryRevision: 0,
+      projectDiscoveryRevision: 0, agentRevisions: {},
       state: {project: {id: 'sample'}, lab: {}},
       KoiApi: {getProjectDiscovery: async since => {
         revisions.push(since);

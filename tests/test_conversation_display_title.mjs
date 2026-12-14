@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-const source = await readFile(new URL('../web/chat-conversations.js', import.meta.url), 'utf8');
-const { conversationDisplayTitle: clean } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import { conversationDisplayTitle as clean } from '../web/chat-conversations.js';
 assert.equal(clean('/[koi-reader-rewrite](/Users/zoya/project...'), 'koi-reader-rewrite');
 assert.equal(clean('/[koi-reader-rewrite] (/Users/zoya/project...'), 'koi-reader-rewrite');
 assert.equal(clean('[Документ](/home/user/report.md) — обсудим'), 'Документ — обсудим');

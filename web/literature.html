@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261101-report-answer1" />
+  <link rel="stylesheet" href="app-shell.css" />
   <link rel="stylesheet" href="research-tools.css" />
   <script>
     (function () {
@@ -112,6 +113,9 @@
               />
               <label class="sr-only" for="literature-cli-agent">Агент для обзора литературы</label>
               <select class="agent-cli-select" id="literature-cli-agent" title="Выбрать агента"><option value="">Автоматически</option></select>
+              <button type="button" class="agent-chat-tool" id="literature-model-settings" aria-label="Параметры модели" title="Параметры модели" aria-expanded="false" disabled>
+                <span class="liquid-icon liquid-icon--Settings" aria-hidden="true"></span>
+              </button>
               <button type="submit" id="literature-search-button" class="rw-search-submit btn btn-primary" aria-label="Начать исследование" title="Отправить запрос">
                 <svg class="rw-search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
@@ -327,7 +331,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@upsetjs/venn.js@2.0.0/build/venn.min.js"></script>
-  <script type="module" src="literature.js?v=20261101-report-answer1"></script>
+  <script type="module" src="literature.js?v=20261213-model"></script>
   <script type="module" src="tooltips.js"></script>
   <script src="english.js"></script>
   <script src="language.js"></script>

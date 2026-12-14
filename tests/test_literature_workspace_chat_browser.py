@@ -32,7 +32,7 @@ async def smoke(url):
     async with async_playwright() as p:
         browser = await p.chromium.launch()
         for width, height in [(1440, 900), (390, 844)]:
-            page = await browser.new_page(viewport={'width': width, 'height': height})
+            page = await browser.new_page(locale='ru-RU', viewport={'width': width, 'height': height})
             await page.route('https://fonts.**/*', lambda route: route.abort())
             await page.route('**/projects/demo/literature', lambda r: r.fulfill(json={'runs': [run]}))
             await page.route('**/projects/demo/literature/architecture', lambda r: r.fulfill(json=run))
@@ -56,7 +56,9 @@ async def smoke(url):
             panel_width = (await panel.bounding_box())["width"]
             await page.locator('#btn-related-work').click()
             await asyncio.wait_for(loading.wait(), 5)
-            await expect(draft).to_be_visible()
+            await expect(draft).to_be_hidden()
+            await page.locator('.conversation-rail .program-folder[data-program-id="agents"]').click()
+            await expect(page.locator('#agent-chat-conversations')).to_be_visible()
             release.set()
             assert abs((await panel.bounding_box())["width"] - panel_width) < 2
             reader = page.frame_locator('#literature-workspace')
@@ -67,7 +69,7 @@ async def smoke(url):
             await expect(reader.locator('#rw-workspace')).to_have_js_property('inert', True)
             await expect(reader.locator('#rw-report-layer > .modal-backdrop')).to_be_visible()
             await expect(reader.get_by_role('heading', name=run['question'])).to_be_visible()
-            await expect(draft).to_be_visible()
+            await expect(page.locator('#agent-chat-conversations')).to_be_visible()
             entries = page.locator('.research-chat-entries')
             await expect(entries.locator(f'[data-conversation="{review["id"]}"]')).to_have_count(1)
             await expect(entries.locator(f'[data-conversation="{overview["id"]}"]')).to_have_count(0)

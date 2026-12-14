@@ -197,3 +197,16 @@ def test_blank_document_create_edit_and_rename(tmp_path, monkeypatch):
         assert error.value.status_code == 409
     assert (tmp_path / second).read_bytes() == b""
     assert (tmp_path / renamed).read_text(encoding="utf-8") == edit.content
+
+
+def test_method_without_cause_contributes_to_knowledge(knowledge_project, tmp_path):
+    method = knowledge_project.nodes[-1]
+    method.parent_id = "problem-1"
+    knowledge.write_project_knowledge(knowledge_project)
+    root = tmp_path / "demo"
+    for name in ("knowledge/hypotheses.md", "KNOWLEDGE.md"):
+        markdown = (root / name).read_text()
+        assert "инсайтов: 1" in markdown
+        assert "Controlled benchmark" in markdown
+        assert markdown.count("card-1.run.md") == 1
+    assert "Did the metric improve?" in (root / "KNOWLEDGE_LOG.md").read_text()

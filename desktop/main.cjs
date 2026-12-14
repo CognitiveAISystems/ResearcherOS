@@ -164,6 +164,28 @@ function createWindow(url) {
   }
 }
 
+// The local server gets a new port on restart, so localStorage cannot span launches.
+const canvasPath = () => path.join(app.getPath('userData'), 'canvas-organizer.v1.json');
+ipcMain.on('researchos:load-canvas', event => {
+  try {
+    event.returnValue = fs.readFileSync(canvasPath(), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Cannot load canvas', error);
+    event.returnValue = null;
+  }
+});
+ipcMain.on('researchos:save-canvas', (event, data) => {
+  try {
+    const file = canvasPath();
+    fs.writeFileSync(file + '.tmp', data, { mode: 0o600 });
+    fs.renameSync(file + '.tmp', file);
+    event.returnValue = true;
+  } catch (error) {
+    console.error('Cannot save canvas', error);
+    event.returnValue = false;
+  }
+});
+
 const languagePath = () => path.join(app.getPath('userData'), 'language.txt');
 ipcMain.on('researchos:language', event => {
   let language;

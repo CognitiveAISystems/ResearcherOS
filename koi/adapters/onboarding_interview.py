@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -23,10 +24,11 @@ from koi.core.models import EdgeType, KanbanBoard, Node, NodeType, Project
 
 _LOCK = threading.RLock()
 AGENT_TIMEOUT_SECONDS = 120
+TREE_DEADLINE_SECONDS = 180
 DRAFT_FOLLOWUP = (
     "Верни сейчас черновик дерева по тому, что уже успел узнать. "
-    "Не запускай дополнительные поиски и команды. Отметь неизвестное и предположения в брифе. "
-    "Верни полный JSON по исходной схеме. Если без уточнения пока нельзя выбрать метод, задай один вопрос."
+    "Немедленно построй дерево. Не продолжай анализ, не запускай дополнительные поиски и команды. Отметь неизвестное и предположения в брифе. "
+    "Верни полный JSON по исходной схеме. Предложи стартовый метод как предположение, если он неизвестен."
 )
 SKILL_PATH = Path(__file__).resolve().parents[2] / "agents/skills/koi-project-onboard/SKILL.md"
 TREE_APPROVAL_MESSAGE = "Можно отредактировать дерево вручную. **Пришли ОК, если одобряешь дерево, или напиши, что поправить.**"
@@ -183,13 +185,13 @@ def _json_reply(text: str | None) -> dict[str, Any]:
 
 
 def _cursor_cli_text(
-    prompt: str, repo: Path, *, model: str | None = None, on_event=None, resume_session: str | None = None,
+    prompt: str, repo: Path, *, model: str | None = None, on_event=None, resume_session: str | None = None, timeout: float = AGENT_TIMEOUT_SECONDS,
 ) -> str | None:
     """Cursor CLI first: Codex is one backend, and it can be out of credits."""
     from koi.agent_chat.runner import _run_local_agent
 
     text, _backend = _run_local_agent(
-        prompt, "onboarding", mode="ask", force=False, cwd=repo, timeout=AGENT_TIMEOUT_SECONDS, fallback=False,
+        prompt, "onboarding", mode="ask", force=False, cwd=repo, timeout=timeout, fallback=False,
         cli_agent="cursor", log_activity=False, **({"model": model} if model else {}),
         cli_on_event=on_event, raise_on_timeout=on_event is not None or bool(resume_session),
         resume_session=resume_session,
@@ -204,6 +206,7 @@ AGENT_CHOICE_ERROR = "Выберите агента: " + ", ".join(INTERVIEW_AGE
 def _ask_agent(
     prompt: str, repo: Path, *, cli_agent: str = "cursor", cli_model: str | None = None,
     observe_timeout: bool = False, resume_session: str | None = None,
+    timeout: float = AGENT_TIMEOUT_SECONDS, progress=None, claude_low_effort: bool = False,
     attachment_paths: list[str] | None = None, codex_options: dict | None = None,
 ) -> dict[str, Any]:
     if cli_agent not in INTERVIEW_AGENTS:
@@ -211,12 +214,16 @@ def _ask_agent(
     options = {"model": cli_model} if cli_model else {}
     if attachment_paths:
         prompt += "\nВложения пользователя для этого ответа (пути к файлам):\n" + json.dumps(attachment_paths, ensure_ascii=False)
+    if claude_low_effort and cli_agent == "claude":
+        options["claude_low_effort"] = True
     if codex_options and cli_agent == "codex":
         options["codex_options"] = codex_options
     session_id = None
 
     def receive(event):
         nonlocal session_id
+        if progress:
+            progress(event)
         if session_id is not None:
             return
         if cli_agent == "codex":
@@ -232,12 +239,14 @@ def _ask_agent(
         options["resume_session"] = resume_session
     try:
         if cli_agent == "cursor":
+            if observe_timeout:
+                options["timeout"] = timeout
             result = _cursor_cli_text(prompt, repo, **options)
         else:
             if observe_timeout or resume_session:
                 options["raise_on_timeout"] = True
             result, _backend = run_agent(
-                prompt, cwd=repo, backend=cli_agent, allow_edits=False, timeout=AGENT_TIMEOUT_SECONDS, **options,
+                prompt, cwd=repo, backend=cli_agent, allow_edits=False, timeout=timeout, **options,
             )
     except subprocess.TimeoutExpired as exc:
         raise InterviewTimeout(INTERVIEW_AGENTS[cli_agent], session_id) from exc
@@ -546,7 +555,7 @@ def _apply_reply(state: dict, reply: dict) -> None:
     else:
         message = TREE_APPROVAL_MESSAGE
         if state.get("tutorial_required") and not state.get("tutorial_seen"):
-            message = "Наведи на подсвеченный узел, чтобы увидеть «+»; двойной щелчок позволяет редактировать.\n\n" + TREE_APPROVAL_MESSAGE
+            message = "Выбери подсвеченный узел и нажми «+», чтобы добавить дочерний узел. Чтобы изменить название, дважды щёлкни по узлу или нажми на карандаш.\n\n" + TREE_APPROVAL_MESSAGE
         if state.get("language") == "en":
             message = "You can edit the tree manually. **Reply OK to approve it or tell me what to change.**"
             if state.get("tutorial_required") and not state.get("tutorial_seen"):
@@ -628,6 +637,8 @@ def _edit_draft(state: dict, decision: str, payload: dict | None) -> None:
         node = next((n for n in state["nodes"] if n["id"] == payload.get("id")), None)
         if node is None:
             raise InterviewError("Узел не найден.")
+        if node["parent_id"] is None and "node_type" in payload:
+            node["node_type"] = payload["node_type"]
         for key in ("title", "description", "edge_type", "edge_label"):
             if key in payload:
                 node[key] = payload[key]
@@ -718,7 +729,7 @@ def _program_dialog(state: dict, answer: str, repo: Path, *, cli_agent: str = "c
     state["messages"].append({"role": "assistant", "text": message})
 
 
-def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer", *, branch: str | None = None, phase: str | None = None, session_id: str | None = None, cli_agent: str | None = None, cli_model: str | None = None, node_payload: dict | None = None, attachment_paths: list[str] | None = None, codex_options: dict | None = None, language: str = "ru") -> dict:
+def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer", *, branch: str | None = None, phase: str | None = None, session_id: str | None = None, cli_agent: str | None = None, cli_model: str | None = None, node_payload: dict | None = None, attachment_paths: list[str] | None = None, codex_options: dict | None = None, language: str = "ru", progress=None) -> dict:
     if cli_agent is not None and cli_agent not in INTERVIEW_AGENTS:
         raise InterviewError(AGENT_CHOICE_ERROR)
     if decision not in {"answer", "edit_node", "add_node", "tutorial_seen"} or (decision == "answer" and (not isinstance(answer, str) or not answer.strip() or len(answer) > 12000)):
@@ -776,12 +787,41 @@ def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer",
             context += "\nСтарый черновик, только контекст: " + json.dumps(state["legacy_draft"], ensure_ascii=False)
         prompt = _prompt(draft, context)
         resume_session = None
-        for attempt in range(2):
+        if progress:
+            agent_options["progress"] = progress
+        started = time.monotonic()
+        urgent = False
+        attempt = 0
+        while True:
             try:
+                if attempt or urgent:
+                    limit = TREE_DEADLINE_SECONDS if urgent else AGENT_TIMEOUT_SECONDS
+                    remaining = limit - (time.monotonic() - started)
+                    if remaining <= 0:
+                        raise InterviewTimeout(INTERVIEW_AGENTS[cli_agent or "cursor"], resume_session)
+                    agent_options["timeout"] = min(remaining, TREE_DEADLINE_SECONDS - AGENT_TIMEOUT_SECONDS if urgent else limit)
                 reply = _ask_agent(prompt, repo, observe_timeout=True, resume_session=resume_session, **agent_options)
             except InterviewTimeout as exc:
-                if attempt:
-                    raise
+                if urgent:
+                    message = (
+                        "The agent tried hard but still couldn't build the tree in 180 seconds. "
+                        "Your draft is safe. Try again or choose another agent."
+                        if language == "en" else
+                        "Агент очень старался и долго думал, но за 180 секунд так и не придумал, "
+                        "как построить дерево. Черновик сохранён. Повтори отправку или выбери другого агента."
+                    )
+                    raise InterviewError(message) from exc
+                urgent = True
+                if progress:
+                    progress({"type": "draft_requested"})
+                if cli_agent == "codex":
+                    agent_options["codex_options"] = {**(codex_options or {}), "codex_effort": "low"}
+                elif cli_agent == "claude":
+                    agent_options["claude_low_effort"] = True
+                elif cli_model and cli_agent == "cursor":
+                    agent_options["cli_model"] = re.sub(r"([\[,])effort=(?:medium|high|xhigh|max)(?=[,\]])", r"\1effort=low", cli_model)
+                elif cli_model and cli_agent == "opencode":
+                    agent_options["cli_model"] = re.sub(r"#(?:medium|high|xhigh|max)$", "#low", cli_model)
                 resume_session = exc.session_id
                 prompt = DRAFT_FOLLOWUP if resume_session else f"{prompt}\n\n{DRAFT_FOLLOWUP}"
                 continue
@@ -791,8 +831,9 @@ def reply_interview(repo_raw: str | None, answer: str, decision: str = "answer",
             except InterviewError as exc:
                 # Keep rejected replies outside the draft so failures never alter the tree.
                 _save(path.with_suffix(".failure.json"), {"version": 2, "error": str(exc), "attempt": attempt + 1, "reply": reply})
-                if attempt:
+                if attempt or urgent:
                     raise
+                attempt += 1
                 prompt += (
                     "\nПредыдущий ответ не прошёл проверку: " + str(exc)
                     + "\nИсправь ответ целиком, сохраняя смысл запроса. До двух методов, по одному узлу остальных типов; "

@@ -9,13 +9,8 @@ from playwright.async_api import async_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 
 
-async def check(variant="chats"):
-    view_root = ROOT / "web" if variant == "chats" else ROOT / "web/variants/light"
-    source = (view_root / "app.js").read_text()
-    formatter = source[source.index("function formatAgentChatInline("):source.index("/** Drop redundant")]
+async def check():
     output = ROOT / ".run/ui-screenshots/setup-progress"
-    if variant != "chats":
-        output /= variant
     output.mkdir(parents=True, exist_ok=True)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
@@ -25,8 +20,6 @@ async def check(variant="chats"):
             from urllib.parse import urlparse
             name = urlparse(route.request.url).path.lstrip("/") or "index.html"
             path = ROOT / "web" / name
-            if (view_root / name).is_file():
-                path = view_root / name
             if not path.is_file():
                 await route.abort()
                 return
@@ -35,9 +28,10 @@ async def check(variant="chats"):
                 content = re.sub(rb"<script\b[^>]*>.*?</script>", b"", content, flags=re.S)
             await route.fulfill(body=content, content_type=mimetypes.guess_type(name)[0] or "text/javascript")
 
+        await page.route("https://**/*", lambda route: route.abort())
         await page.route("http://progress.test/**", serve)
         await page.goto("http://progress.test/", wait_until="domcontentloaded")
-        await page.add_script_tag(content=formatter)
+        await page.evaluate("""async () => { window.formatAgentChatReply = (await import("./chat-markdown.js")).formatAgentChatReply; }""")
         stages = ["Предложил черновик постановки — 1", "Уточняю детали и исправляю стиль", "Обновил черновик постановки — 2"]
         transcript = "\n\n".join(f"```setup-progress\n{stage}\n```" for stage in stages)
 
@@ -64,28 +58,38 @@ async def check(variant="chats"):
         await render('```setup-progress\n<img src=x onerror="window.injected=true">\n```')
         assert await page.locator(".agent-chat-progress img").count() == 0
         assert not await page.evaluate("Boolean(window.injected)")
+        await render("[опасная ссылка](javascript:alert(1)) <img src=x onerror=alert(1)>")
+        assert not await page.locator(".chat-markdown :is(a,img)").count()
+        await render("| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |")
+        await page.evaluate("""() => {
+            const box = document.querySelector('.chat-markdown');
+            document.body.append(box);
+            box.style.width = '240px';
+        }""")
+        assert await page.locator("body > .chat-markdown").evaluate("""box => {
+            const table = box.querySelector('table');
+            return box.scrollWidth === box.clientWidth && table.scrollWidth > table.clientWidth;
+        }""")
+        await page.locator("body > .chat-markdown").evaluate("box => box.remove()")
         await render(transcript + "\n\nПостановка готова к проверке.")
 
         for width in (1440, 390):
             await page.set_viewport_size({"width": width, "height": 900})
-            for theme in ("light", "dark"):
-                await page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
-                for surface in ("main", "card"):
-                    await page.evaluate("""surface => {
-                        document.getElementById('agent-chat-panel').classList.toggle('hidden', surface !== 'main');
-                        document.getElementById('card-report-modal').classList.toggle('hidden', surface !== 'card');
-                        document.getElementById('report-interview').hidden = false;
-                        document.getElementById('card-report-card-title').textContent = 'Постановка эксперимента';
-                    }""", surface)
-                    panel = page.locator("#agent-chat-panel" if surface == "main" else "#report-interview")
-                    await expect(panel).to_be_visible()
-                    for stage in await panel.locator(".agent-chat-progress").all():
-                        assert await stage.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
-                    await panel.screenshot(path=str(output / f"{surface}-{width}-{theme}.png"))
+            for surface in ("main", "card"):
+                await page.evaluate("""surface => {
+                    document.getElementById('agent-chat-panel').classList.toggle('hidden', surface !== 'main');
+                    document.getElementById('card-report-modal').classList.toggle('hidden', surface !== 'card');
+                    document.getElementById('report-interview').hidden = false;
+                    document.getElementById('card-report-card-title').textContent = 'Постановка эксперимента';
+                }""", surface)
+                panel = page.locator("#agent-chat-panel" if surface == "main" else "#report-interview")
+                await expect(panel).to_be_visible()
+                for stage in await panel.locator(".agent-chat-progress").all():
+                    assert await stage.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                await panel.screenshot(path=str(output / f"{surface}-{width}-light.png"))
         await browser.close()
-    print("PASS: streamed and saved stages, order, text formatting, HTML escaping; both chats, themes and widths")
+    print("PASS: streamed and saved stages, order, text formatting, HTML escaping; both chats and widths")
 
 
 if __name__ == "__main__":
     asyncio.run(check())
-    asyncio.run(check("light"))

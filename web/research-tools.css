@@ -1,5 +1,5 @@
 /* Shared controls and surfaces for the three research tools. */
-:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) {
+:is(.rw-body, #paper-modal, #knowledge-modal, .project-canvas) {
   --bg: var(--shell-workspace);
   --bg-elevated: var(--shell-surface);
   --text: var(--shell-text);
@@ -34,17 +34,17 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   border-radius: 12px;
 }
 
-:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(.btn, .paper-version-action, .card-report-mode-btn, .card-live-card-tab) {
+:is(.rw-body, #paper-modal, #knowledge-modal, .project-canvas) :is(.btn, .paper-version-action, .card-report-mode-btn, .card-live-card-tab) {
   border-radius: 8px;
 }
 
-:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit) {
+:is(.rw-body, #paper-modal, #knowledge-modal, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit) {
   background: var(--shell-accent);
   color: var(--shell-accent-text);
   border-color: var(--shell-accent);
   box-shadow: none;
 }
-:is(.rw-body, #paper-modal, #widgets-dialog, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit):hover:not(:disabled) {
+:is(.rw-body, #paper-modal, .project-canvas) :is(.btn-primary, .paper-version-action--primary, .rw-search-submit):hover:not(:disabled) {
   background: var(--shell-accent-hover);
 }
 
@@ -55,7 +55,7 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   box-shadow: none;
 }
 
-:is(.rw-body, #paper-modal, #knowledge-modal, #widgets-dialog, .project-canvas) :is(button, a, input, select, textarea):focus-visible {
+:is(.rw-body, #paper-modal, #knowledge-modal, .project-canvas) :is(button, a, input, select, textarea):focus-visible {
   outline: 2px solid var(--shell-accent);
   outline-offset: 2px;
 }
@@ -361,14 +361,6 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   --rw-cluster-4: #7b619b;
   --rw-cluster-5: #9d5260;
   --rw-cluster-6: #707a38;
-}
-:root:not([data-theme="light"]) {
-  --rw-cluster-1: #85b4e0;
-  --rw-cluster-2: #e5aa70;
-  --rw-cluster-3: #75c7b9;
-  --rw-cluster-4: #bca2d7;
-  --rw-cluster-5: #dd97a4;
-  --rw-cluster-6: #b8c681;
 }
 #rw-reading-page .rw-cluster-venn-legend-swatch {
   display: grid;

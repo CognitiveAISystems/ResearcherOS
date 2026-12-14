@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -373,7 +374,7 @@ def test_tree_timeout_automatically_requests_draft(repo, tmp_path, monkeypatch, 
 
     def run(command, prompt, *, timeout, on_event, **_kwargs):
         calls.append((command, prompt))
-        assert timeout == 120
+        assert timeout == (120 if len(calls) == 1 else 60)
         assert command[command.index('-m') + 1] == 'test-model'
         assert command[command.index('-s') + 1] == 'read-only'
         assert '--ephemeral' not in command
@@ -387,12 +388,15 @@ def test_tree_timeout_automatically_requests_draft(repo, tmp_path, monkeypatch, 
     monkeypatch.setattr(agent_backends, 'run_json', run)
     with TestClient(app) as client:
         start(client, repo, tmp_path / 'research')
-        state = answer(client, repo, description, cli_agent='codex', cli_model='test-model')
+        state = answer(client, repo, description, cli_agent='codex', cli_model='test-model', codex_effort='high')
         assert start(client, repo, tmp_path / 'research') == state
 
     assert len(calls) == 2
     assert description in calls[0][1]
     second_command, followup = calls[1]
+    assert 'model_reasoning_effort="high"' in calls[0][0]
+    assert 'model_reasoning_effort="low"' in second_command
+    assert 'model_reasoning_effort="high"' not in second_command
     assert 'Верни сейчас черновик дерева по тому, что уже успел узнать.' in followup
     if session:
         assert second_command[-3:] == ['resume', session, '-']
@@ -419,7 +423,7 @@ def test_repeated_tree_timeout_preserves_draft(repo, tmp_path, monkeypatch):
             'repo_path': str(repo), 'answer': 'Описание', 'cli_agent': 'codex',
         })
         assert response.status_code == 400
-        assert 'не успел ответить за 120 секунд' in response.json()['detail']
+        assert 'за 180 секунд так и не придумал' in response.json()['detail']
         assert start(client, repo, tmp_path / 'research') == original
     assert len(calls) == 2
 
@@ -728,3 +732,91 @@ def test_english_interview_uses_current_skill_and_keeps_markup():
     assert state["messages"][-1]["brief"][0]["title"] == "Task type"
     assert "[direction]" in state["messages"][-1]["tree_text"]
     assert {row[0] for row in interview.EN_BRIEF_FIELDS} == {row[0] for row in interview.BRIEF_FIELDS}
+
+
+def test_progress_is_scoped_and_claude_retry_only_uses_low_effort(repo, tmp_path, monkeypatch):
+    from uuid import uuid4
+    from koi.adapters import agent_backends
+
+    key = str(uuid4())
+    url = '/desktop/onboarding/interview/progress/' + key
+    calls = []
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "high")
+
+    def run(prompt, *, on_event, timeout, **options):
+        calls.append(timeout)
+        if len(calls) == 1:
+            assert 'mcp_env' not in options
+            on_event({'type': 'system', 'session_id': 'abc'})
+            on_event({'type': 'assistant', 'message': {'content': [
+                {'type': 'thinking', 'thinking': 'private'},
+                {'type': 'text', 'text': 'Читаю описание'},
+            ]}})
+            assert client.get(url).json()['message'] == 'Читаю описание'
+            assert not client.get('/desktop/onboarding/interview/progress/' + str(uuid4())).json()
+            raise subprocess.TimeoutExpired([], timeout)
+        assert options['resume_session'] == 'abc'
+        assert options['mcp_env']['CLAUDE_CODE_EFFORT_LEVEL'] == 'low'
+        assert client.get(url).json() == {'stage': 'draft', 'urgent': True, 'message': ''}
+        on_event({'type': 'item.completed', 'item': {'type': 'command_execution', 'exit_code': 0, 'aggregated_output': 'private'}})
+        assert client.get(url).json() == {'stage': 'done', 'urgent': True, 'message': ''}
+        return json.dumps(reply())
+
+    monkeypatch.setitem(agent_backends._RUNNERS, 'claude', run)
+    with TestClient(app) as client:
+        start(client, repo, tmp_path / 'research')
+        state = answer(client, repo, 'Описание', cli_agent='claude', progress_id=key)
+        assert state['nodes'] and calls == [120, 60]
+        assert client.get(url).json() == {}
+    assert os.environ['CLAUDE_CODE_EFFORT_LEVEL'] == 'high'
+
+
+@pytest.mark.parametrize('agent,model,expected', [
+    ('cursor', 'example[context=1m,effort=high,fast=false]', 'example[context=1m,effort=low,fast=false]'),
+    ('opencode', 'provider/model#high', 'provider/model#low'),
+    ('opencode', 'provider/model', 'provider/model'),
+])
+def test_timeout_does_not_change_model_or_mask_quota(repo, tmp_path, monkeypatch, agent, model, expected):
+    from koi.adapters.agent_backends import AgentBackendError
+    calls = []
+
+    def run(prompt, cwd=None, **options):
+        calls.append(options)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired([], options['timeout'])
+        raise AgentBackendError('Лимит запросов')
+
+    monkeypatch.setattr(interview, '_cursor_cli_text' if agent == 'cursor' else 'run_agent', run)
+    with TestClient(app) as client:
+        before = start(client, repo, tmp_path / 'research')
+        response = client.post('/desktop/onboarding/interview/reply', json={
+            'repo_path': str(repo), 'answer': 'Описание', 'cli_agent': agent, 'cli_model': model,
+        })
+        assert response.status_code == 400 and 'Лимит запросов' in response.text
+        assert '180 секунд' not in response.text
+        assert start(client, repo, tmp_path / 'research') == before
+    assert [call['model'] for call in calls] == [model, expected]
+
+
+@pytest.mark.parametrize('reason,detail', [('usage limit', 'лимита запросов'), ('not logged in', 'авторизацию')])
+def test_claude_error_during_urgent_retry_is_not_a_timeout(repo, tmp_path, monkeypatch, reason, detail):
+    from koi.adapters import agent_backends
+    calls = []
+
+    def run(command, prompt, *, timeout, on_event, **kwargs):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(command, timeout)
+        on_event({'type': 'result', 'is_error': True, 'result': reason + ' private diagnostic'})
+        return 1
+
+    monkeypatch.setattr(agent_backends, '_claude_bin', lambda: 'claude')
+    monkeypatch.setattr(agent_backends, 'run_json', run)
+    with TestClient(app) as client:
+        start(client, repo, tmp_path / 'research')
+        response = client.post('/desktop/onboarding/interview/reply', json={
+            'repo_path': str(repo), 'answer': 'Описание', 'cli_agent': 'claude',
+        })
+        assert calls == [120, 60]
+        assert response.status_code == 400 and detail in response.text
+        assert 'private diagnostic' not in response.text and '180 секунд' not in response.text

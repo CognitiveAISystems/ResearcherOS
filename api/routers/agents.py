@@ -463,6 +463,12 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
     }
 
 
+@router.get("/agent-chat/edits")
+def agent_edit_snapshot():
+    from koi.agent_chat.editing import edit_snapshot
+    return edit_snapshot()
+
+
 @router.get("/agent-chat/pending")
 def get_agent_chat_pending() -> dict:
     return {"items": list_pending()}

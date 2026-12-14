@@ -81,8 +81,8 @@ async def smoke(url):
         await fold.click()
         assert await fold.get_attribute('aria-expanded') == 'false'
         assert not await page.locator('#agent-chat-conversations').is_visible()
-        assert await page.locator('.conversation-rail #workspace-chat-fold').is_visible()
-        await fold.press('Enter')
+        assert not await fold.is_visible()
+        await page.locator('.conversation-rail .program-folder[data-program-id="agents"]').press('Enter')
         assert await fold.get_attribute('aria-expanded') == 'true'
         assert await page.locator('#agent-chat-conversations').is_visible()
         panel_toggle = page.locator('.conversation-rail #btn-agent-chat')

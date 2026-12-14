@@ -27,10 +27,27 @@ def seed_workspace_materials():
 
 
 async def smoke(url):
+    from koi.adapters import project_mount
+    other = Path(os.environ['KOI_WORKSPACE']) / 'other/koi-structure'
+    other.mkdir(parents=True)
+    (other / 'project.md').write_text("""---
+id: other
+title: Другое направление
+programs:
+- id: models
+  title: Модели
+---
+
+# problem: other-root
+
+Другие модели
+""")
+    (other / 'research.json').write_text('{"version":1,"questions":[]}')
+    project_mount.rescan_projects()
     seed_workspace_materials()
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={'width': 1360, 'height': 820})
+        page = await browser.new_page(locale='ru-RU', viewport={'width': 1360, 'height': 820})
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         await page.route('https://**/*', lambda route: route.abort())
@@ -51,6 +68,14 @@ async def smoke(url):
             box = await path.bounding_box()
             assert abs(box['x'] - anchor['x']) <= 1 and abs(box['y'] - anchor['y']) <= 1
             await expect(path.locator('.tree-context__divider')).to_have_text('/')
+            await expect(select).to_be_enabled()
+            current = await select.input_value()
+            for crumb in await path.locator('[data-path-level]').all():
+                await expect(crumb).to_be_disabled()
+                await expect(crumb).not_to_have_attribute('aria-current', 'location')
+                await crumb.dblclick(force=True)
+            await expect(label).not_to_have_attribute('contenteditable', 'true')
+            await expect(select).to_have_value(current)
         await expect(page.locator('[data-crumb="tree"]')).to_be_hidden()
         await page.get_by_role('button', name='Свернуть чат', exact=True).click()
         program = path.get_by_role('button', name='Исследования агентов', exact=True)
@@ -59,12 +84,43 @@ async def smoke(url):
         home = path.get_by_role('button', name='Все проекты', exact=True)
         await home.click()
         await expect(home).to_have_attribute('aria-current', 'location')
-        await page.get_by_role('button', name='Развернуть чат', exact=True).click()
+
+        async def map_layout():
+            return await page.locator('.lab-project-frame, .lab-project-nodes .node-wrap').evaluate_all(
+                'els => els.map(el => [el.dataset.projectId, el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight])'
+            )
+
+        overview = await map_layout()
+        assert len(overview) > 3
+
+        await page.locator('.conversation-rail .program-folder[data-program-id="agents"]').click()
         await expect(label).to_have_text('дерево 2')
-        await select.select_option('comparison')
+        async def change_programs():
+            for program_id, target in [('models', 'other'), ('agents', 'comparison')]:
+                folder = page.locator(f'.conversation-rail .program-folder[data-program-id="{program_id}"]')
+                await folder.click()
+                await expect(select).to_have_value(target)
+                await expect(select).to_be_enabled()
+                await expect(folder).to_have_attribute('aria-pressed', 'true')
+
+        await change_programs()
+        await expect(program).to_have_attribute('aria-current', 'location')
+        for project in ('comparison', 'demo'):
+            await expect(page.locator(f'.lab-project-frame[data-project-id="{project}"]')).to_be_in_viewport(ratio=0.99)
+        assert await map_layout() == overview
+        await page.screenshot(path=str(fixture.ROOT / '.run/program-row.png'))
         await expect(label).to_have_text('дерево 1')
         await expect(page.locator('.lab-project-frame.is-active')).to_have_attribute('data-project-id', 'comparison')
 
+        await select.select_option('demo')
+        await expect(label).to_have_attribute('aria-current', 'location')
+        await expect(page.locator('.lab-project-frame.is-active')).to_have_attribute('data-project-id', 'demo')
+        assert await map_layout() == overview
+        await home.click()
+        await label.press('Enter')
+        assert await map_layout() == overview
+        await expect(label).to_have_attribute('aria-current', 'location')
+        await select.select_option('comparison')
         await page.locator('#btn-knowledge').click()
         await check_path()
         await page.locator('[data-knowledge-path="knowledge/comparison.md"]').click()
@@ -78,28 +134,40 @@ async def smoke(url):
         out.mkdir(parents=True, exist_ok=True)
         await page.screenshot(path=str(out / 'knowledge.png'))
 
+        await change_programs()
+        await expect(page.locator('[data-knowledge-path="knowledge/comparison.md"]')).to_be_visible()
+        await select.select_option('demo')
         await page.locator('#btn-related-work').click()
         sources = page.frame_locator('#literature-workspace').locator('#literature-results')
         await expect(sources).to_contain_text('Источник demo')
-        await select.select_option('comparison')
+        fold = page.get_by_role('button', name='Свернуть чат', exact=True)
+        await expect(fold).to_be_hidden()
+        await change_programs()
         await expect(sources).to_contain_text('Источник comparison')
         await expect(sources).not_to_contain_text('Источник demo')
         frame = page.locator('#literature-workspace')
         await expect(frame).to_be_visible()
         await check_path()
+        await expect(frame).to_be_visible()
+        await select.press('Shift+Tab')
+        await expect(path.locator('[data-path-level]:focus')).to_have_count(0)
+        await page.keyboard.press('Tab')
+        await expect(select).to_be_focused()
+        await select.select_option('demo')
+        await expect(sources).to_contain_text('Источник demo')
+        await select.select_option('comparison')
+        await expect(sources).to_contain_text('Источник comparison')
         assert 'project=comparison' in await frame.get_attribute('src')
-        fold = page.get_by_role('button', name='Свернуть чат', exact=True)
         await expect(fold).to_be_visible()
-        # The opaque header above the iframe must start beyond the chat button.
-        background_left = await page.locator('#workspace').evaluate(
-            "el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el, '::after').left)"
-        )
-        bounds = await fold.bounding_box()
-        assert bounds['x'] + bounds['width'] <= background_left + 1
+        await page.wait_for_function("""() => {
+            const button = document.querySelector('#workspace-chat-fold');
+            const frame = document.querySelector('#literature-workspace');
+            return button.getBoundingClientRect().right <= frame.getBoundingClientRect().left + 1;
+        }""", timeout=3000)
         await fold.click()
         await expect(page.locator('#agent-chat-conversations')).to_be_hidden()
         await expect(sources).to_contain_text('Источник comparison')
-        await page.get_by_role('button', name='Развернуть чат', exact=True).click()
+        await page.locator('.conversation-rail .program-folder[data-program-id="agents"]').click()
         await expect(fold).to_be_visible()
 
 
@@ -119,9 +187,13 @@ async def smoke(url):
         await check_path()
         await expect(page.locator('#btn-paper')).to_have_attribute('aria-current', 'page')
 
+        await change_programs()
+        await expect(page.locator('#paper-tex-input')).to_have_value('Текст статьи comparison')
+        await select.select_option('demo')
         await page.locator('#btn-project-canvas').click()
+        await expect(page.locator("#agent-chat-conversations")).to_be_hidden()
         await expect(page.locator('.project-canvas[open]')).to_be_visible()
-        await select.select_option('comparison')
+        await change_programs()
         await expect(page.locator('#project-canvas-title')).to_contain_text('Языковые')
         await expect(page.locator('.project-canvas[open]')).to_have_count(1)
         await check_path()

@@ -15,8 +15,18 @@ from koi.knowledge.model import (
 GENERATED_DOC = "hypotheses.md"
 
 
+def _groups(project, causes):
+    covered = set()
+    for cause in causes:
+        methods = methods_under(project.nodes, cause.id)
+        covered.update(method.id for method in methods)
+        yield cause, methods
+    for method in project.nodes:
+        if method.research_questions and method.id not in covered:
+            yield None, [method]
+
+
 def render_hypotheses(project: Project, report_index: dict) -> str:
-    nodes = project.nodes
     causes, supported, refuted, insights = statistics(project)
     lines = [
         "# Гипотезы и результаты",
@@ -27,18 +37,21 @@ def render_hypotheses(project: Project, report_index: dict) -> str:
         "пересобирается при каждом сохранении проекта; не править руками.",
         "",
     ]
-    for cause in causes:
-        mark = VERDICT_MARK.get(cause.verdict, cause.verdict.value)
-        lines += [
-            f"## {cause.title}",
-            "",
-            f"Вердикт: {mark}  ·  узел `{cause.id}`",
-            "",
-        ]
-        if cause.description:
-            lines += [cause.description, ""]
+    for cause, methods in _groups(project, causes):
+        if cause:
+            mark = VERDICT_MARK.get(cause.verdict, cause.verdict.value)
+            lines += [
+                f"## {cause.title}",
+                "",
+                f"Вердикт: {mark}  ·  узел `{cause.id}`",
+                "",
+            ]
+            if cause.description:
+                lines += [cause.description, ""]
+        else:
+            lines += [f"## {methods[0].title}", ""]
         had_insights = False
-        for method in methods_under(nodes, cause.id):
+        for method in methods:
             for question in method.research_questions:
                 had_insights = True
                 source = f"метод `{method.id}`"
@@ -104,14 +117,25 @@ def render_project_index(
     lines += ["## Гипотезы — статус", ""]
     if not causes:
         lines += ["_Гипотез пока нет._", ""]
-    for cause in causes:
-        mark = VERDICT_MARK.get(cause.verdict, cause.verdict.value)
-        questions = [
-            question
-            for method in methods_under(project.nodes, cause.id)
-            for question in method.research_questions
-        ]
-        entry = f"- {mark} — [{cause.title}](knowledge/{GENERATED_DOC})"
+    standalone = False
+    for cause, methods in _groups(project, causes):
+        questions = [q for method in methods for q in method.research_questions]
+        if cause:
+            mark = VERDICT_MARK.get(cause.verdict, cause.verdict.value)
+            entry = f"- {mark} — [{cause.title}](knowledge/{GENERATED_DOC})"
+        else:
+            if not standalone:
+                lines += ["", "## Выводы по методам", ""]
+                standalone = True
+            lines.append(f"- [{methods[0].title}](knowledge/{GENERATED_DOC})")
+            for question in questions:
+                text = question.narrative or question.answer or question.question
+                source = f" · карточка `{question.card_id}`" if question.card_id else ""
+                report = report_index.get(question.card_id)
+                if report:
+                    source += f" · [отчёт](reports/{report})"
+                lines.append(f"  - {shorten(text, 200)}{source}")
+            continue
         if questions:
             entry += f" · инсайтов: {len(questions)}"
         report = next(

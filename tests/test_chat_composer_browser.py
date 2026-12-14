@@ -50,11 +50,11 @@ async def smoke(url):
 
         async with async_playwright() as playwright:
             browser = await playwright.chromium.launch()
-            page = await browser.new_page(viewport={"width": 1440, "height": 900})
+            page = await browser.new_page(locale="ru-RU", viewport={"width": 1440, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             await page.route("https://**/*", lambda route: route.abort())
-            await page.goto(url + "?desktop=1", wait_until="networkidle")
+            await page.goto(url + "?desktop=1", wait_until="load")
             await page.get_by_role("button", name="Общие чаты").click()
             await page.locator("[data-research-add-chat]").click()
 
@@ -135,7 +135,7 @@ async def smoke(url):
             await page.wait_for_function("document.querySelector('#btn-agent-chat-send').dataset.action === 'send'")
             assert await field.input_value() == "Сохранить черновик"
             await page.set_viewport_size({"width": 1440, "height": 900})
-            await page.reload(wait_until="networkidle")
+            await page.reload(wait_until="load")
             await page.get_by_role("button", name="Общие чаты").click()
             await page.locator(f'button[data-conversation="{conversation_id}"]').click()
             await log.get_by_text(FILE["name"], exact=True).wait_for()

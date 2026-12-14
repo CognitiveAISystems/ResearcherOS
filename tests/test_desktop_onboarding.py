@@ -353,8 +353,8 @@ def test_tree_locations_remember_previous_selections(tmp_path: Path, monkeypatch
     assert [tree['workspace_root'] for tree in found] == [str(second)]
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_second_tree_interview_preserves_existing_tree_and_code(interrupted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("interrupted, local_code", [(False, False), (True, False), (False, True)])
+def test_second_tree_interview_preserves_existing_tree_and_code(interrupted, local_code, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from koi.adapters import onboarding_interview
     response = {
         "nodes": [
@@ -368,6 +368,8 @@ def test_second_tree_interview_preserves_existing_tree_and_code(interrupted, tmp
     repo = code_repo(tmp_path)
     workspace = tmp_path / 'research'
     workspace.mkdir()
+    if local_code:
+        repo = repo.rename(workspace / repo.name)
     first = connect_git_project(str(repo), str(workspace), require_existing=False)
     first_tree = Path(first['install']['tree_koi'])
     (first_tree / 'keep.txt').write_text('old research notes')
@@ -422,6 +424,8 @@ def test_second_tree_interview_preserves_existing_tree_and_code(interrupted, tmp
     project_mount.rescan_projects()
     for project_id in ('example', 'example-2'):
         assert project_mount.get_mount(project_id).code_root == repo
+    from koi.agent_chat.cli import code_checkout
+    assert code_checkout('example-2') == {'code_root': str(repo), 'code_branch': 'main'}
     # Both choices reopen their own checkout without substituting the other tree.
     for selected in ('koi-project', branch):
         response = client.post('/desktop/onboarding/connect', json={
@@ -545,3 +549,36 @@ def test_local_tree_without_git_branch_offers_a_separate_free_tree(tmp_path: Pat
     assert (second / 'keep.txt').read_text() == 'Не менять'
     assert not (workspace / 'tree' / 'example-4').exists()
     assert subprocess.check_output(['git', '-C', str(repo), 'branch', '--show-current']).strip() == b'main'
+
+
+def test_local_second_tree_editor_can_write_only_linked_code(tmp_path, monkeypatch):
+    import sys
+    if sys.platform != "darwin":
+        pytest.skip("macOS Seatbelt")
+    from koi.agent_chat import conversations, filesystem_scope
+
+    repo = code_repo(tmp_path)
+    workspace = repo.parent
+    connect_git_project(str(repo), str(workspace), require_existing=False)
+    second = connect_git_project(str(repo), str(workspace), require_existing=False, branch="koi/research-2")
+    tree = Path(second["install"]["tree_koi"])
+    other = workspace / "unrelated"
+    other.mkdir()
+    monkeypatch.setattr(conversations, "find", lambda _: {"project_id": second["project_id"], "kind": "report"})
+    for editor in (False, True):
+        with filesystem_scope.for_conversation("chat"), filesystem_scope.codex_launch(
+            editor, tmp_path / "output", None
+        ):
+            command = filesystem_scope.command([sys.executable, "-c", """
+import sys
+from pathlib import Path
+for target in sys.argv[1:]:
+    try:
+        Path(target).write_text("ok")
+    except PermissionError:
+        pass
+""", str(repo / "experiment.py"), str(other / "experiment.py"), str(tree / "other.md")])
+            subprocess.run(command, check=True)
+        assert (repo / "experiment.py").exists() == editor
+        assert not (other / "experiment.py").exists()
+        assert not (tree / "other.md").exists()

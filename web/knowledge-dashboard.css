@@ -77,3 +77,14 @@
 .knowledge-shelf.is-expanded > * { min-width: 0; }
 .knowledge-shelf > [hidden], .knowledge-shelf-actions[hidden], .knowledge-shelf-actions button[hidden] { display: none; }
 .knowledge-shelf-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 2px 0; }
+
+.knowledge-finding.is-new {
+  border-inline-start-color: var(--shell-accent);
+  background: color-mix(in srgb, var(--shell-accent) 9%, var(--surface-input));
+}
+:lang(en) .knowledge-new .ru, :lang(ru) .knowledge-new .en { display: none; }
+
+
+.report-document:has(.knowledge-html) { display: flex; flex-direction: column; }
+#document-blocks:has(.knowledge-html) { flex: 1; min-height: 0; }
+.knowledge-html { display: block; width: 100%; height: 100%; border: 0; background: white; }

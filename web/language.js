@@ -23,7 +23,7 @@
   const reverse = new WeakMap();
   const attributes = ["title", "aria-label", "placeholder", "data-tooltip", "alt"];
   const userContent = '[translate="no"], [contenteditable], .node-title, .node-desc, .kanban-card-title, .conversation-title, .agent-chat-q, .agent-chat-reply, .markdown-preview, .research-quick-tree[data-tree-id]';
-  const controls = '.node-label, button, label, option, legend, [role="tab"], [role="menuitem"], [role="status"], .toast, .modal-title, .empty-state, .settings-label, .workspace-dock, .language-switch, #researcheros-tooltip, .chat-skills-title, .chat-skills-empty, .desktop-onboarding__lead, #desktop-onboarding-title, .settings-content h3, #app-variant-title, .research-chat-heading, .cli-install-dialog, .onboarding-interview';
+  const controls = '.node-label, button, label, option, legend, [role="tab"], [role="menuitem"], [role="status"], .toast, .modal-title, .empty-state, .settings-label, .workspace-dock, .language-switch, #researcheros-tooltip, .chat-skills-title, .chat-skills-empty, .desktop-onboarding__lead, .desktop-onboarding__path[data-empty], .col-empty, .conversation-list-empty, #desktop-onboarding-title, .settings-content h3, #app-variant-title, .research-chat-heading, .cli-install-dialog, .onboarding-interview';
   function localize(node, key, text) {
     if (!text) return;
     const record = reverse.get(node) || {};

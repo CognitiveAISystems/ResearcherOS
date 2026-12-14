@@ -43,12 +43,11 @@ def test_language_is_per_turn(tmp_path, monkeypatch):
 
 def test_light_only():
     web = Path(__file__).resolve().parents[1] / 'web'
-    for base in (web, web / 'variants/light'):
-        for page in ('index.html', 'tour.html', 'literature.html'):
-            html = (base / page).read_text()
-            assert 'data-theme="light"' in html
-            assert 'btn-theme' not in html and 'dark' not in html
-            assert 'language.js' in html
+    for page in ('index.html', 'tour.html', 'literature.html'):
+        html = (web / page).read_text()
+        assert 'data-theme="light"' in html
+        assert 'btn-theme' not in html and 'dark' not in html
+        assert 'language.js' in html
 
 
 def test_english_report_sections_and_binding():

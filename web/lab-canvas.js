@@ -300,6 +300,58 @@ export class MindmapCamera {
   }
 }
 
+const CARD_TITLE_WIDTH = 246;
+const CARD_WIDTH = 300;
+const EXP_SIZE = 48;
+let _measureCtx;
+
+function measureCtx() {
+  if (!_measureCtx) {
+    const canvas = document.createElement("canvas");
+    _measureCtx = canvas.getContext("2d");
+  }
+  return _measureCtx;
+}
+
+function wrapTitleLines(title, maxInnerW) {
+  const ctx = measureCtx();
+  ctx.font = "400 14px Inter, system-ui, sans-serif";
+  const words = (title || "").split(/\s+/).filter(Boolean);
+  if (!words.length) return [""];
+
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(test).width > maxInnerW) {
+      lines.push(line);
+      line = "";
+    }
+    if (ctx.measureText(word).width > maxInnerW) {
+      for (const character of word) {
+        if (line && ctx.measureText(line + character).width > maxInnerW) {
+          lines.push(line);
+          line = "";
+        }
+        line += character;
+      }
+    } else {
+      line = line ? `${line} ${word}` : word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+export function treeNodeSize(type, title) {
+  if (type === "experiment") {
+    return { w: EXP_SIZE, h: EXP_SIZE, round: "50%" };
+  }
+
+  const lines = wrapTitleLines(title, CARD_TITLE_WIDTH);
+  return { w: CARD_WIDTH, h: Math.max(84, 32 + lines.length * 22), round: "10px" };
+}
+
 export function openNodeMenu(event, menu, showMenu) {
   event.preventDefault();
   event.stopPropagation();
@@ -317,4 +369,187 @@ export function openNodeMenu(event, menu, showMenu) {
     return;
   }
   showMenu(event);
+}
+
+export function bindCanvasTitle(el, title, node, open, activate, selectOnClick, saveTitle, label, allowEmpty = false, locked = () => false) {
+  let original, clickTimer;
+  let editing = false;
+  const finish = async (cancel = false, restoreFocus = false) => {
+    if (!editing) return;
+    editing = false;
+    const next = title.textContent.trim();
+    title.removeAttribute("contenteditable");
+    title.removeAttribute("role");
+    title.removeAttribute("aria-label");
+    title.textContent = original;
+    if (!cancel && (next || allowEmpty) && next !== node.title) {
+      activate();
+      await saveTitle(next);
+      if (!allowEmpty && el.isConnected && node.title === next) title.textContent = next;
+    }
+    if (restoreFocus && el.isConnected) el.focus();
+  };
+  el.addEventListener("click", event => {
+    event.stopPropagation();
+    clearTimeout(clickTimer);
+    if (!editing && event.detail < 2) {
+      if (selectOnClick || event.detail === 0) open();
+      else clickTimer = setTimeout(open, 350);
+    }
+  });
+  el.addEventListener("dblclick", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimeout(clickTimer);
+    if (editing || locked()) return;
+    original = title.textContent;
+    editing = true;
+    title.textContent = node.title;
+    title.contentEditable = "plaintext-only";
+    title.setAttribute("role", "textbox");
+    title.setAttribute("aria-label", label);
+    title.focus();
+    const selection = window.getSelection();
+    selection.selectAllChildren(title);
+  });
+  title.addEventListener("keydown", event => {
+    if (!editing) return;
+    event.stopPropagation();
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      void finish(event.key === "Escape", true);
+    }
+  });
+  title.addEventListener("blur", () => void finish());
+}
+
+export function showChildTypes(host, anchorButton, types, labels, choose, drop = null, previewChild = () => {}, removeGhost = () => {}) {
+  const previous = document.getElementById("canvas-child-type-menu");
+  if (previous) { previous.hidePopover(); previous.remove(); }
+  const menu = document.createElement("div");
+  menu.id = "canvas-child-type-menu";
+  menu.className = "ctx canvas-child-type-menu";
+  menu.popover = "auto";
+  const heading = document.createElement("h5");
+  heading.textContent = drop ? "Создать связанный узел" : "Тип нового узла";
+  menu.append(heading);
+  menu.addEventListener("pointerleave", removeGhost);
+  for (const type of types) {
+    const option = document.createElement("button");
+    option.type = "button";
+    const swatch = document.createElement("span");
+    swatch.className = `sw graph-color-${type}`;
+    swatch.setAttribute("aria-hidden", "true");
+    option.append(swatch, labels[type] || type);
+    option.addEventListener("pointerenter", () => previewChild(type));
+    option.onclick = () => {
+      removeGhost();
+      menu.hidePopover();
+      choose(type);
+    };
+    menu.append(option);
+  }
+  host.append(menu);
+  const anchor = anchorButton.getBoundingClientRect();
+  menu.addEventListener("toggle", ({ newState }) => {
+    if (newState !== "closed") return;
+    removeGhost();
+    menu.remove();
+  });
+  menu.showPopover();
+  const left = Math.max(8, Math.min(drop?.x ?? anchor.right + 8, innerWidth - menu.offsetWidth - 8));
+  const top = Math.max(8, Math.min(drop?.y ?? anchor.top - 10, innerHeight - menu.offsetHeight - 8));
+  menu.style.inset = `${top}px auto auto ${left}px`;
+  menu.querySelector("button")?.focus({ preventScroll: true });
+  return menu;
+}
+
+export function canvasChildForm(type, label) {
+  const form = document.createElement("form");
+  form.className = `canvas-inline-child node editing graph-color-${type}`;
+  form.innerHTML = '<b></b><div class="card"><span contenteditable="plaintext-only" role="textbox" aria-label="Содержимое узла">Новый узел</span></div><div class="edit-actions"><button type="button" class="edit-cancel" title="Отменить (Esc)"><span class="liquid-icon liquid-icon--Cross" aria-hidden="true"></span>Отменить</button><button type="submit" class="edit-save" title="Сохранить (Ctrl+Enter)"><span class="liquid-icon liquid-icon--Confirm" aria-hidden="true"></span>Сохранить</button></div>';
+  form.querySelector("b").textContent = label || type;
+  return form;
+}
+
+export function canvasTools() {
+  const tool = (action, label, icon, hidden = false) =>
+    `<button type="button" data-${action} title="${label}" aria-label="${label}"${hidden ? " hidden" : ""}><span class="liquid-icon liquid-icon--${icon}" aria-hidden="true"></span></button>`;
+  return `
+      ${tool("edit", "Редактировать", "Pencil")}
+      ${tool("move", "Переместить узлы на холсте", "Move")}
+      ${tool("group", "Создать сабграф", "CreateSubgraph")}
+      ${tool("type", "Сменить тип корневого узла", "ChangeKnotType")}
+      ${tool("ungroup", "Разгруппировать", "UngroupSubgraph", true)}
+      ${tool("leave", "Назад", "Quit", true)}
+  `;
+}
+
+export function mountChildOutlet(wrap, viewport, edges, marker, open) {
+  const outlet = document.createElement("button");
+  outlet.type = "button";
+  outlet.className = "canvas-child-outlet";
+  outlet.setAttribute("aria-label", "Создать связанный узел");
+  outlet.onclick = event => {
+    event.stopPropagation();
+    if (event.detail === 0) {
+      open();
+    }
+  };
+  outlet.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const line = document.createElementNS(edges.namespaceURI, "line");
+    const rect = outlet.getBoundingClientRect();
+    const origin = new DOMPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const inverse = edges.getScreenCTM().inverse();
+    const start = origin.matrixTransform(inverse);
+    line.setAttribute("class", "canvas-pending-link");
+    line.setAttribute("marker-end", `url(#${marker})`);
+    line.setAttribute("x1", start.x);
+    line.setAttribute("y1", start.y);
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const cleanup = () => {
+      controller.abort();
+      line.remove();
+      if (outlet.hasPointerCapture(event.pointerId)) outlet.releasePointerCapture(event.pointerId);
+    };
+    const move = pointer => {
+      if (pointer.pointerId !== event.pointerId) return;
+      const end = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(inverse);
+      line.setAttribute("x2", end.x);
+      line.setAttribute("y2", end.y);
+    };
+    move(event);
+    edges.append(line);
+    outlet.setPointerCapture(event.pointerId);
+    outlet.addEventListener("pointermove", move, options);
+    outlet.addEventListener("lostpointercapture", cleanup, options);
+    window.addEventListener("blur", cleanup, options);
+    document.addEventListener("keydown", key => {
+      if (key.key === "Escape") cleanup();
+    }, options);
+    outlet.addEventListener("pointerup", end => {
+      if (end.pointerId !== event.pointerId) return;
+      const target = document.elementFromPoint(end.clientX, end.clientY);
+      const moved = Math.hypot(end.clientX - event.clientX, end.clientY - event.clientY) > 5;
+      if (!moved || !viewport.contains(target) || target?.closest(".node-wrap, .map-node, .lab-navigation, button:not(.lab-project-frame)")) {
+        cleanup();
+        return;
+      }
+      move(end);
+      controller.abort();
+      outlet.releasePointerCapture(end.pointerId);
+      const menu = open({
+        x: end.clientX, y: end.clientY, side: end.clientX < origin.x ? "left" : "right",
+      });
+      if (menu) menu.addEventListener("beforetoggle", e => {
+        if (e.newState === "closed") line.remove();
+      });
+      else line.remove();
+    }, options);
+  };
+  wrap.append(outlet);
 }

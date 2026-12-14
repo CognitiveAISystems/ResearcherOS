@@ -29,12 +29,16 @@ def test_literature_launch_uses_main_chat_worker(monkeypatch, tmp_path):
     monkeypatch.setattr(agents, "post_agent_chat", send)
     tasks = BackgroundTasks()
     result = review.post_project_literature_cluster_agent("demo", LiteratureClusterBody(
-        question="Question", papers=[{"title": "Paper"}], cli_agent="codex"), tasks)
+        question="Question", papers=[{"title": "Paper"}], cli_agent="codex",
+        cli_model="chosen", codex_profile="research", codex_effort="high"), tasks)
     assert result["conversation_id"] == "chat-1"
     assert seen["kind"] == "literature"
     assert seen["literature_run_id"] == "run-1"
     assert seen["body"].question == "Question"
     assert seen["body"].cli_agent == "codex"
+    assert seen["body"].cli_model == "chosen"
+    assert seen["body"].codex_profile == "research"
+    assert seen["body"].codex_effort == "high"
     assert seen["tasks"] is tasks
     assert (run_dir / "chat.json").read_text().find('chat-1') >= 0
 
@@ -92,6 +96,17 @@ def test_search_form_sends_request_without_prompt_modal():
         assert page.evaluate('calls') == [
             {"project": "demo", "payload": {"question": "question", "papers": [{"title": "Paper"}], "cli_agent": None}},
         ]
+        page.evaluate("""() => {
+            document.body.insertAdjacentHTML("beforeend",
+                '<select id="literature-cli-agent" data-model="chosen"><option>codex</option></select>');
+            window.codexOptions = () => ({codex_profile: "research", codex_effort: "high"});
+            window.workspaceGenerating = false;
+        }""")
+        page.evaluate('onLiteratureSearchSubmit({preventDefault() {}})')
+        assert page.evaluate('calls[1].payload') == {
+            "question": "question", "papers": [{"title": "Paper"}], "cli_agent": "codex",
+            "cli_model": "chosen", "codex_profile": "research", "codex_effort": "high",
+        }
         browser.close()
 
 

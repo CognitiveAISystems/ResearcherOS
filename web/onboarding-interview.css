@@ -1,8 +1,38 @@
-.onboarding-interview.desktop-onboarding__shell {
-  width: min(1180px, 100%);
-  height: min(92vh, 820px);
+.desktop-onboarding:has(> .onboarding-interview) { background: transparent; }
+dialog.onboarding-interview.desktop-onboarding__shell {
+  width: min(1440px, 94vw);
+  height: 92dvh;
+  max-width: none;
   max-height: none;
-  min-height: 610px;
+  margin: auto;
+  padding: 0;
+  color: inherit;
+}
+dialog.onboarding-interview::backdrop { background: color-mix(in srgb, var(--shell-text, var(--text)) 32%, transparent); }
+.onboarding-interview__canvas .interview-tools:not([hidden]) { bottom: 24px; }
+.onboarding-interview__node .canvas-node-plus { top: calc(50% - 15px); right: -38px; }
+.onboarding-interview__node.is-group-selected.map-node {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shell-accent, var(--pink)) 48%, transparent), 0 4px 14px var(--graph-shadow);
+}
+.onboarding-interview__node.is-node-moving { cursor: grab; }
+@media (max-width: 640px) {
+  dialog.onboarding-interview.desktop-onboarding__shell { width: 98vw; height: 97dvh; }
+}
+.onboarding-interview__row.is-ready > .agent-chat-reply { font-weight: 700; }
+.onboarding-interview__canvas { position: relative; min-width: 0; min-height: 0; }
+.onboarding-interview__canvas .onboarding-interview__map {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.onboarding-interview__map.is-panning { cursor: grabbing; }
+.onboarding-interview__canvas .desktop-onboarding__tree-tools {
+  flex-direction: column;
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  border-radius: 10px;
 }
 
 .onboarding-interview .desktop-onboarding__header { padding: 25px 38px 21px; }
@@ -11,7 +41,7 @@
 .onboarding-interview__repo strong { color: var(--onboarding-text); font-weight: 700; }
 .onboarding-interview .desktop-onboarding__header h1 { margin-top: 10px; font-size: 28px; }
 .onboarding-interview .desktop-onboarding__steps { margin-top: 19px; }
-.onboarding-interview__body { flex: 1 1 auto; display: grid; grid-template-columns: minmax(340px, 42%) minmax(0, 58%); min-height: 0; overflow: hidden; }
+.onboarding-interview__body { flex: 1 1 auto; display: grid; grid-template-columns: clamp(360px, 33vw, 500px) minmax(0, 1fr); min-height: 0; overflow: hidden; }
 .onboarding-interview__chat { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border); background: var(--onboarding-surface); }
 .onboarding-interview__messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px 30px 18px; }
 .onboarding-interview__row { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 17px; }
@@ -25,12 +55,22 @@
 .onboarding-interview__pick:disabled, .onboarding-interview__pick.is-static { cursor: default; }
 .onboarding-interview__pick.is-static { background: transparent; }
 .onboarding-interview__choice { padding-top: 3px; }
-.onboarding-interview__typing-label { font-size: 13px; }
-.onboarding-interview__dots { display: inline-flex; align-items: center; gap: 4px; }
-.onboarding-interview__dots i { width: 5px; height: 5px; border-radius: 50%; background: #8c5cb5; animation: onboarding-interview-dot 1.2s ease-in-out infinite; }
-.onboarding-interview__dots i:nth-child(2) { animation-delay: .15s; }
-.onboarding-interview__dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes onboarding-interview-dot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
+.onboarding-interview__row.agent-chat-typing {
+  align-items: center;
+  min-height: 0;
+  color: color-mix(in srgb, var(--onboarding-muted) 90%, var(--onboarding-surface));
+}
+.onboarding-interview__row[data-loading] > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  line-height: 1.45;
+}
+.onboarding-interview__elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--shell-muted);
+}
 .onboarding-interview__composer { flex: none; padding: 14px 22px 20px; }
 .onboarding-interview__input-wrap[hidden], .onboarding-interview__finish[hidden] { display: none; }
 .onboarding-interview__input-wrap:focus-within { border-color: var(--select-border); box-shadow: 0 0 0 2px var(--select-glow); }
@@ -40,8 +80,7 @@
 .onboarding-interview__send:disabled { opacity: .6; cursor: wait; }
 .onboarding-interview__finish { width: 100%; margin-top: 10px; }
 .onboarding-interview__error { min-height: 1em; margin: 8px 0 0; color: #a52835; font-size: 13px; }
-.onboarding-interview__map { position: relative; min-width: 0; min-height: 0; overflow: auto; background: var(--mindmap-surface, #f7f8fc); }
-.onboarding-interview__world { position: relative; width: 720px; height: 650px; margin: 0 auto; }
+.onboarding-interview__world { position: relative; margin: 0; transform-origin: 0 0; }
 .onboarding-interview__edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .onboarding-interview__node.map-node { position: absolute; transform: translate(-50%, -50%); cursor: default; }
 .onboarding-interview__node.map-node:hover { transform: translate(-50%, -50%); }
@@ -50,16 +89,12 @@
 .onboarding-interview__empty[hidden] { display: none; }
 .onboarding-interview__back { min-height: 36px; padding: 6px 0; border: 0; background: transparent; color: var(--onboarding-muted); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 @media (max-width: 800px) {
-  .onboarding-interview.desktop-onboarding__shell { height: min(96vh, 920px); min-height: 0; }
   .onboarding-interview .desktop-onboarding__header { padding: 20px 22px; }
   .onboarding-interview__body { display: flex; flex-direction: column; overflow: auto; }
   .onboarding-interview__chat { flex: 0 0 360px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .onboarding-interview__map { min-height: 410px; }
-  .onboarding-interview__world { margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .onboarding-interview__empty .method-activity-svg * { animation: none !important; }
-  .onboarding-interview__dots i { animation: none; opacity: .7; }
 }
 
 .onboarding-interview__step {
@@ -109,9 +144,6 @@
 .onboarding-interview__agent-controls .agent-cli-select { min-width: 0; max-width: 100%; background: transparent; color: var(--text); border-color: transparent; }
 .onboarding-interview__agent-controls .agent-cli-select:hover:not(:disabled) { background: color-mix(in srgb, var(--onboarding-purple) 6%, var(--onboarding-surface)); }
 .onboarding-interview__model { flex: 1 1 140px; }
- .onboarding-interview__actions { top: 100%; left: 0; opacity: 0; pointer-events: none; }
-.onboarding-interview__node:hover .onboarding-interview__actions,
-.onboarding-interview__node:focus-within .onboarding-interview__actions { opacity: 1; pointer-events: auto; }
 .onboarding-interview__node.is-tutorial { outline: 3px solid var(--onboarding-purple); outline-offset: 6px; animation: onboarding-node-hint 1.6s ease-in-out infinite; }
 @keyframes onboarding-node-hint { 50% { outline-color: transparent; outline-offset: 12px; } }
 .onboarding-interview__node:focus-visible { outline: 2px solid var(--onboarding-purple); outline-offset: 5px; }
@@ -127,10 +159,6 @@
 .onboarding-interview__brief-panel { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 24px; }
 .onboarding-interview__brief-panel .onboarding-interview__brief { padding: 0; }
 .onboarding-interview [hidden] { display: none !important; }
-
-@media (prefers-reduced-motion: reduce) {
-  .onboarding-interview__activity .method-activity-svg * { animation: none !important; }
-}
 
 .onboarding-interview__question + .onboarding-interview__question { margin-top: 12px; }
 
@@ -150,10 +178,10 @@
 .onboarding-interview__error:empty { display: none; }
 .onboarding-interview__chat .agent-chat-input { border: 0; padding: 2px; resize: none; background: transparent; color: var(--text); }
 .onboarding-interview__send { margin-inline-start: auto; }
-.onboarding-interview__world { margin-inline: auto; }
 @media (max-width: 800px) {
+  .onboarding-interview__canvas .desktop-onboarding__tree-tools { flex-direction: row; inset-block-end: 2px; }
+  .onboarding-interview__canvas .onboarding-interview__map { bottom: 48px; }
   .onboarding-interview__body { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; }
-  .onboarding-interview__map { min-height: 0; }
 }
 
 .onboarding-interview__close {

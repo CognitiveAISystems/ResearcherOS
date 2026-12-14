@@ -20,13 +20,13 @@ function section(title) {
   return { node, header };
 }
 
-export function mountKnowledgeDashboard(body, summary, { upload, createBlank, deleteDocument, openDocument, discuss, openPage, hookLinks }) {
+export function mountKnowledgeDashboard(body, summary, { newQuestions = new Set(), upload, createBlank, deleteDocument, openDocument, discuss, hookLinks }) {
   const view = element("div", "knowledge-overview");
   const docs = section("Документация");
   const input = element("input");
   input.type = "file";
-  input.setAttribute("aria-label", "Добавить документ Markdown или TXT");
-  input.accept = ".md,.markdown,.txt";
+  input.setAttribute("aria-label", "Добавить документ Markdown, HTML или TXT");
+  input.accept = ".md,.markdown,.txt,.html,.htm";
   input.hidden = true;
   const dialog = element("dialog", "widgets-dialog knowledge-add-dialog");
   dialog.setAttribute("aria-labelledby", "knowledge-add-heading");
@@ -116,7 +116,7 @@ export function mountKnowledgeDashboard(body, summary, { upload, createBlank, de
     const link = element("a", "knowledge-tile");
     link.href = doc.path;
     link.dataset.knowledgePath = doc.path;
-    link.append(element("span", "knowledge-file-mark", doc.generated ? "Сводка" : "Документ"),
+    link.append(element("span", "knowledge-file-mark", doc.generated ? "Сводка" : doc.path.endsWith(".html") ? "HTML" : "Документ"),
       element("strong", "", doc.title), element("span", "knowledge-excerpt", doc.summary));
     if (doc.generated || !deleteDocument) {
       shelf.append(link);
@@ -146,9 +146,9 @@ export function mountKnowledgeDashboard(body, summary, { upload, createBlank, de
     shelf.append(item);
   }
   for (const page of summary.pages || []) {
-    const button = action(page.title, () => openPage(page));
+    const button = action("", () => openDocument(page.path));
     button.className = "knowledge-tile";
-    button.prepend(element("span", "knowledge-file-mark", "Мастер-отчёт"));
+    button.append(element("span", "knowledge-file-mark", "HTML"), element("strong", "", page.title));
     shelf.append(button);
   }
   const controlsRow = element("div", "knowledge-shelf-actions");
@@ -184,6 +184,9 @@ export function mountKnowledgeDashboard(body, summary, { upload, createBlank, de
   const findings = section("Выводы по исследовательским вопросам");
   const rows = summary.findings ?? (summary.hypotheses || []).flatMap(h =>
     (h.insights || []).map(ins => ({ ...ins, cause_title: h.title })));
+  const ordered = newQuestions.size
+    ? [...rows].sort((a, b) => Number(newQuestions.has(b.id)) - Number(newQuestions.has(a.id)))
+    : rows;
   const filter = element("select", "knowledge-filter");
   filter.setAttribute("aria-label", "Фильтр выводов по степени уверенности");
   for (const [value, label] of [["all", "Все выводы"], ["definite", "Определённые"], ["tentative", "Предварительные"]]) {
@@ -193,10 +196,16 @@ export function mountKnowledgeDashboard(body, summary, { upload, createBlank, de
   const list = element("div", "knowledge-findings");
   function renderRows() {
     list.replaceChildren();
-    for (const ins of rows) {
+    for (const ins of ordered) {
       if (filter.value !== "all" && ins.certainty !== filter.value) continue;
       const card = element("article", "knowledge-finding");
       const head = element("div", "knowledge-question");
+      if (newQuestions.has(ins.id)) {
+        card.classList.add("is-new");
+        const badge = element("span", "knowledge-new");
+        badge.append(element("span", "ru", "Новое"), element("span", "en", "New"));
+        head.append(badge);
+      }
       head.append(element("h4", "", ins.question));
       if (ins.importance) {
         const rating = element("span", "knowledge-rating", "★ " + ins.importance + "/5");

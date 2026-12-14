@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 
-for (const file of ['web/app.js', 'web/variants/light/app.js']) {
+for (const file of ['web/app.js']) {
   for (const scenario of ['added card', 'changed status', 'unchanged board', 'closed board', 'failed refresh']) {
     test(`${file}: discovery refresh — ${scenario}`, async () => {
       const board = { id: 'board', cards: [{ id: 'existing', column_id: 'backlog' }] };
@@ -15,7 +15,7 @@ for (const file of ['web/app.js', 'web/variants/light/app.js']) {
       const renders = [];
       const context = vm.createContext({
         state: { project, kanbanNodeId: node.id },
-        projectDiscoveryRevision: 0,
+        projectDiscoveryRevision: 0, agentRevisions: {},
         KoiApi: { getProjectDiscovery: async () => ({ ok: true, revision: 1, changes: { changed: [{ id: project.id }] } }) },
         loadLab: async () => {
           if (scenario === 'failed refresh') throw new Error('offline');

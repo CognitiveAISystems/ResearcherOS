@@ -74,6 +74,8 @@ def perform(run_id, operation, args):
                 if args.get("board_id") != board_id or (card_id and args.get("card_id") != card_id):
                     raise ValueError("Операция выходит за область чата")
                 allowed = {"write_report", "complete_subtask", "publish_image"}
+                if area == "report" and card_id:
+                    allowed.add("conclusion")
                 if (area == "report" and card_id and args == {
                     "board_id": board_id, "card_id": card_id, "column_id": "done",
                 }):
@@ -278,11 +280,8 @@ def perform(run_id, operation, args):
             if operation == "conclusion":
                 if card.column_id != "done":
                     raise ValueError("Only a completed card can produce a final conclusion")
-                from koi.projects.done_research_cli import build_context
-                from koi.projects.done_research_auto import _save
-                from koi.adapters.done_research_queue import dequeue
-                conclusion = _save(build_context(project_id, board.id, card.id), args["conclusion"])
-                dequeue(project_id, board.id, card.id)
+                from koi.projects.done_research_auto import publish_conclusion
+                conclusion = publish_conclusion(project_id, board.id, card.id, args["conclusion"])
                 return {"question_id": conclusion.id, "card_id": card.id}
             allowed = {f.name for f in fields(commands.UpdateCardCommand)}
             payload = {k: v for k, v in args.items() if k in allowed}

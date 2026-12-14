@@ -165,3 +165,21 @@ def test_concurrency_limit_does_not_end_research_after_first_wave(state, monkeyp
         assert db.execute('SELECT launched FROM budgets WHERE run_id=?',(run,)).fetchone()['launched'] == 6
     with pytest.raises(ValueError, match='exhausted'):
         research_runtime.dispatch(run,tasks,timeout=10)
+
+
+def test_reviewer_uses_chat_model_and_keeps_failure(state, monkeypatch):
+    from koi.adapters import agent_chat_queue
+    run, tasks = state
+    monkeypatch.setattr(agent_chat_queue, "find_item", lambda _: {"cli_agent": "codex", "cli_model": "chat-model"})
+
+    def fail(prompt, **kwargs):
+        assert kwargs["model"] == "chat-model"
+        raise research_runtime.AgentBackendError("Модель Codex недоступна")
+
+    monkeypatch.setattr(research_runtime, "run_agent", fail)
+    result = research_runtime.execute(run, dict(tasks[0], readonly=True))
+    assert result["status"] == "failed"
+    assert result["result"] == "Модель Codex недоступна"
+    assert research.events("chat-a", result["id"])[-1]["message"] == result["result"]
+    with pytest.raises(ValueError):
+        research.update(result["id"], "unknown", "stale process check")

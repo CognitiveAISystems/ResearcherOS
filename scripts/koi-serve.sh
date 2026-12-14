@@ -133,28 +133,6 @@ start_web() {
   echo $! >"$WEB_PID"
 }
 
-start_cursor_usage_widget() {
-  if [[ "${KOI_CURSOR_USAGE_WIDGET:-0}" != "1" ]]; then
-    return 0
-  fi
-  if [[ "$(uname -s)" != "Darwin" ]]; then
-    echo "cursor usage widget: skipped (macOS overlay only for now)" >&2
-    return 0
-  fi
-  if [[ -f "$CURSOR_WIDGET_PID" ]]; then
-    local pid
-    pid="$(cat "$CURSOR_WIDGET_PID")"
-    if kill -0 "$pid" 2>/dev/null; then
-      return 0
-    fi
-    rm -f "$CURSOR_WIDGET_PID"
-  fi
-  ensure_venv
-  nohup "$VENV/bin/python" -m koi.cursor.widget \
-    >>"$LOG_DIR/cursor-usage-widget.log" 2>&1 &
-  echo $! >"$CURSOR_WIDGET_PID"
-}
-
 start_agent_worker() {
   if [[ -f "$WORKER_PID" ]] && kill -0 "$(cat "$WORKER_PID")" 2>/dev/null; then
     return 0
@@ -294,7 +272,6 @@ cmd_start() {
   start_api
   start_web
   start_agent_worker
-  start_cursor_usage_widget
   start_inbox_watcher
   for _ in $(seq 1 30); do
     if health_ok; then
@@ -305,9 +282,6 @@ cmd_start() {
         echo "  Chat inbox:     .run/logs/agent-chat-watch.log (AGENT_CHAT_WAKE)"
         echo "  Literature inbox: .run/logs/related-work-watch.log (RELATED_WORK_WAKE)"
         echo "  Paper inbox:    .run/logs/paper-watch.log (PAPER_WAKE)"
-      fi
-      if [[ "${KOI_CURSOR_USAGE_WIDGET:-0}" == "1" && "$(uname -s)" == "Darwin" ]]; then
-        echo "  Cursor desktop overlay: enabled (legacy; web widget is default in ResearchOS UI)"
       fi
       return 0
     fi

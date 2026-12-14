@@ -92,25 +92,34 @@ def test_classify_and_install_integrated(workspace: Path, monkeypatch):
     assert (workspace / "tree" / "TalkingHeads" / "koi-structure" / "project.md").is_file()
     assert (workspace / "tree" / "TalkingHeads" / ".git").exists()
     link = repo / "koi-research"
-    assert link.is_symlink()
+    assert link.is_symlink() or link.is_junction()
     assert link.resolve() == workspace / "tree" / "TalkingHeads"
     _git(repo, "check-ignore", "--quiet", "koi-research")
     agents = repo / "AGENTS.md"
     note = agents.read_text(encoding="utf-8")
+    assert install_project(repo, scan_root=workspace, push=False)["ok"]
+    assert link.resolve() == workspace / "tree" / "TalkingHeads"
+    assert agents.read_text(encoding="utf-8") == note
     assert "Never commit the symlink" in note
     assert "`koi/research`" in note
-    link.unlink()
+    if link.is_symlink():
+        link.unlink()
+    else:
+        link.rmdir()
     assert install_project(repo, scan_root=workspace, dry_run=True)["ok"]
-    assert not link.is_symlink()
+    assert not link.exists()
     assert install_project(repo, scan_root=workspace, push=False)["ok"]
-    assert link.is_symlink()
+    assert link.is_symlink() or link.is_junction()
     assert agents.read_text(encoding="utf-8") == note
-    link.unlink()
+    if link.is_symlink():
+        link.unlink()
+    else:
+        link.rmdir()
     agents.unlink()
     (repo / ".gitignore").unlink()
     repair_installed_research_links()
     repair_installed_research_links()
-    assert link.is_symlink()
+    assert link.is_symlink() or link.is_junction()
     _git(repo, "check-ignore", "--quiet", "koi-research")
     assert agents.read_text(encoding="utf-8") == note
     pm.rescan_projects()

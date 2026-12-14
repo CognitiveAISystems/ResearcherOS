@@ -205,10 +205,10 @@ export const KoiApi = {
       method: "POST",
       body: JSON.stringify({ question, refresh, download_pdfs, papers }),
     }),
-  launchLiteratureCluster: (projectId, { question = "", papers = [], cli_agent = null } = {}) =>
+  launchLiteratureCluster: (projectId, { question = "", papers = [], cli_agent = null, cli_model, codex_profile, codex_effort } = {}) =>
     api(`/projects/${encodeURIComponent(projectId)}/literature/cluster/agent`, {
       method: "POST",
-      body: JSON.stringify({ question, papers, cli_agent }),
+      body: JSON.stringify({ question, papers, cli_agent, cli_model, codex_profile, codex_effort }),
     }),
   stageLiteratureCluster: (
     projectId,
@@ -622,6 +622,7 @@ export const KoiApi = {
       : "";
     return api(`/sync/pull${q}`, { method: "POST" });
   },
+  agentEdits: () => api("/agent-chat/edits"),
   getProjectDiscovery: (since = 0) =>
     api(`/sync/project-discovery?since=${encodeURIComponent(since)}`),
   getRqDiscoveries: () => api("/sync/rq-discoveries"),
@@ -649,19 +650,6 @@ export const KoiApi = {
       body: JSON.stringify(body),
     }),
   getCursorUsage: () => api("/cursor/usage"),
-  listWidgets: () => api("/widgets"),
-  getWidgetData: (projectId, widgetId) =>
-    api(`/widgets/${encodeURIComponent(projectId)}/${encodeURIComponent(widgetId)}/data`),
-  postWidgetData: (projectId, widgetId, body) =>
-    api(`/widgets/${encodeURIComponent(projectId)}/${encodeURIComponent(widgetId)}/data`, {
-      method: "POST",
-      body: JSON.stringify(body || {}),
-    }),
-  setWidgetEnabled: (projectId, widgetId, enabled) =>
-    api(`/widgets/${encodeURIComponent(projectId)}/${encodeURIComponent(widgetId)}`, {
-      method: "PUT",
-      body: JSON.stringify({ enabled: Boolean(enabled) }),
-    }),
   baseUrl: apiBase,
   meta: () => api("/meta/node-types"),
 };

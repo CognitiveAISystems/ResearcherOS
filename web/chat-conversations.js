@@ -1,3 +1,4 @@
+import { formatAgentChatReply } from "./chat-markdown.js";
 // Clean display-only Markdown links, including paths cut off by stored title limits.
 export function conversationDisplayTitle(title) {
   return String(title || '')
@@ -89,6 +90,46 @@ export function renderMessageCard(button, { title, author, text, date, unread, d
     time.textContent = messageDate.format(timestamp);
   } else time.textContent = "Дата не указана";
   button.append(time);
+}
+
+function participantMessage(text, id, at, task = false) {
+  const article = document.createElement('article');
+  article.className = 'agent-chat-thread';
+  const bubble = document.createElement('div');
+  bubble.className = task ? 'agent-chat-q' : 'agent-chat-reply';
+  article.append(bubble);
+  let index = 0;
+  function attachment(content, extension) {
+    const link = document.createElement('a');
+    link.className = 'agent-chat-card-link';
+    link.download = `message-${id}-${++index}.${extension}`;
+    link.href = 'data:application/octet-stream;charset=utf-8,' + encodeURIComponent(content);
+    link.textContent = '↓ ' + link.download;
+    bubble.append(link);
+  }
+  let json = false;
+  if (/^\s*[[{]/.test(text)) {
+    try { JSON.parse(text); json = true; } catch { /* Keep incomplete data readable. */ }
+  }
+  if (json) attachment(text, 'json');
+  else {
+    let offset = 0;
+    for (const match of text.matchAll(/^```(json|jsonl|csv|tsv|yaml|yml|xml|toml|txt|md)[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/gim)) {
+      bubble.insertAdjacentHTML("beforeend", formatAgentChatReply(text.slice(offset, match.index)));
+      attachment(match[2], match[1].toLowerCase());
+      offset = match.index + match[0].length;
+    }
+    bubble.insertAdjacentHTML("beforeend", formatAgentChatReply(text.slice(offset)));
+  }
+  const date = new Date(at);
+  if (at && !isNaN(date)) {
+    const time = document.createElement('time');
+    time.dateTime = at;
+    time.title = date.toLocaleString();
+    time.textContent = date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    article.append(time);
+  }
+  return article;
 }
 
 export class ChatConversations {
@@ -445,6 +486,7 @@ export class ChatConversations {
     if (this.row?.id === row.id) { if (this.main) await this.changed(); this.input.focus(); return; }
     this.rememberDraft();
     this.row = row;
+    if (this.participantHost) this.renderParticipants([]);
     this.live = null; this.syncSendButton();
     this.epoch++;
     this.restoreDraft();
@@ -489,6 +531,7 @@ export class ChatConversations {
     this.closeNotification();
     this.rememberDraft();
     this.row = null;
+    if (this.participantHost) this.renderParticipants([]);
     this.live = null; this.syncSendButton();
     this.rows = [];
     this.epoch++;
@@ -543,7 +586,23 @@ export class ChatConversations {
       this.participantHost = document.createElement('section');
       this.participantHost.className = 'research-participants';
       this.participantHost.setAttribute('aria-label', 'Агенты исследования');
-      this.log.before(this.participantHost);
+      this.participantLog = document.createElement('div');
+      this.participantLog.className = 'agent-chat-log chatm research-agent-panel';
+      this.participantLog.setAttribute('role', 'log');
+      this.participantLog.hidden = true;
+      this.participantHint = document.createElement('div');
+      this.participantHint.className = 'research-agent-hint';
+      this.participantHint.textContent = document.documentElement.lang === 'en'
+        ? 'Read only. Select All to send a message.'
+        : 'Только просмотр. Чтобы написать, выберите «Все».';
+      this.participantHint.hidden = true;
+      this.log.before(this.participantHost, this.participantLog, this.participantHint);
+      this.input.form?.addEventListener('submit', event => {
+        if (this.selectedParticipant) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      }, true);
     }
     this.participantRows = rows;
     const signature = JSON.stringify([this.row?.id, rows.map(({updated_at, ...row}) => row)]);
@@ -560,8 +619,20 @@ export class ChatConversations {
     const toolbar = document.createElement('div'); toolbar.className = 'research-agent-toolbar';
     const strip = document.createElement('div'); strip.className = 'research-agent-strip';
     strip.setAttribute('aria-label', 'Список агентов');
-    const panel = document.createElement('div'); panel.className = 'research-agent-panel';
-    panel.hidden = true;
+    const panel = this.participantLog;
+    const select = id => {
+      if (id !== this.selectedParticipant) {
+        panel.replaceChildren();
+        panel.scrollTop = 0;
+      }
+      this.selectedParticipant = id;
+      this.participantHint.hidden = panel.hidden = !id;
+      this.log.hidden = Boolean(id);
+      if (this.input.form) this.input.form.inert = Boolean(id);
+      this.syncSendButton();
+    };
+    if (this.participantConversation !== this.row?.id || !rows.some(row => row.id === this.selectedParticipant)) select(null);
+    this.participantConversation = this.row?.id;
     toolbar.append(strip);
     const all = document.createElement("button");
     all.type = "button";
@@ -569,10 +640,8 @@ export class ChatConversations {
     all.innerHTML = '<span class="research-agent-avatar" aria-hidden="true">Все</span><span class="research-agent-name">Все</span>';
     all.setAttribute("aria-pressed", String(!rows.some((row) => row.id === this.selectedParticipant)));
     all.onclick = () => {
-      this.selectedParticipant = null;
+      select(null);
       all.setAttribute("aria-pressed", "true");
-      panel.hidden = true;
-      panel.replaceChildren();
       strip.querySelectorAll("details[open]").forEach((detail) => { detail.open = false; });
     };
     strip.append(all);
@@ -581,12 +650,14 @@ export class ChatConversations {
         event.preventDefault(); strip.scrollLeft += event.deltaY;
       }
     }, {passive: false});
-    this.participantHost.append(toolbar, panel);
+    this.participantHost.append(toolbar);
     const labels = {pending: 'Ожидает запуска', running: 'Работает', waiting: 'Ожидает',
       completed: 'Завершён', failed: 'Ошибка', cancelled: 'Остановлен', unknown: 'Состояние неизвестно'};
-    for (const [index, row] of rows.entries()) {
+    const ordered = [...rows.entries()].sort(([,a], [,b]) => Number(b.status === 'running') - Number(a.status === 'running'));
+    for (const [index, row] of ordered) {
       const detail = document.createElement('details');
       detail.dataset.agentId = row.id;
+      detail.dataset.status = row.status;
       const summary = document.createElement('summary');
       summary.setAttribute('aria-label', `${row.role}: ${labels[row.status] || row.status}`);
       const avatar = agentAvatar(index);
@@ -596,44 +667,72 @@ export class ChatConversations {
       portrait.innerHTML = avatar;
       summary.append(portrait, label);
       summary.title = `${row.role}: ${labels[row.status] || row.status}`;
-      const body = document.createElement('div');
-      const task = document.createElement('p'); task.textContent = row.task;
-      const status = document.createElement('p'); status.setAttribute('role', 'status');
-      const output = document.createElement('pre');
-      body.append(task, status, output);
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      let link;
+      let loading = false;
+      let previous;
       if (row.project_id && row.board_id && row.card_id) {
         const params = new URLSearchParams({project: row.project_id, board: row.board_id, card: row.card_id});
         if (new URLSearchParams(location.search).has('desktop')) params.set('desktop', '1');
-        const link = document.createElement('a');
+        link = document.createElement('a');
         link.className = 'agent-chat-card-link'; link.dataset.chatCardLink = '';
         link.href = `?${params}`; link.textContent = 'Открыть карточку и монитор';
-        body.append(link);
+
       }
       detail.append(summary);
       detail.open = this.selectedParticipant === row.id;
       detail.addEventListener('toggle', async () => {
+        if (!detail.isConnected) return;
         if (!detail.open) {
           if (this.selectedParticipant === row.id) {
-            this.selectedParticipant = null; panel.hidden = true; panel.replaceChildren();
+            select(null);
             all.setAttribute("aria-pressed", "true");
           }
           return;
         }
-        this.selectedParticipant = row.id;
+        select(row.id);
+        panel.setAttribute('aria-label', row.role);
         all.setAttribute("aria-pressed", "false");
-        panel.replaceChildren(body); panel.hidden = false;
+        if (loading) return;
         for (const other of this.participantHost.querySelectorAll('details')) {
           if (other !== detail) other.open = false;
         }
         const cid = this.row?.id;
-        status.textContent = 'Загружаем активность…';
+        loading = true;
+        if (!panel.childElementCount) {
+          previous = null;
+          if (row.task) panel.append(participantMessage(row.task, 'task', null, true));
+          status.textContent = 'Загружаем активность…';
+          panel.append(status);
+        }
+        const current = () => cid === this.row?.id && detail.isConnected && detail.open && this.selectedParticipant === row.id;
         try {
-          const result = await this.api.participantActivity(cid, row.id);
-          if (cid !== this.row?.id || !detail.isConnected) return;
-          output.textContent = result.events.map(e => `${e.at} · ${e.message}`).join('\n');
-          status.textContent = row.result || (result.events.length ? '' : 'Событий пока нет.');
+          const {events} = await this.api.participantActivity(cid, row.id);
+          if (!current()) return;
+          const signature = JSON.stringify(events);
+          if (previous === signature) return;
+          previous = signature;
+          const top = panel.scrollTop;
+          const follow = panel.scrollHeight - top - panel.clientHeight < 24;
+          const messages = [];
+          if (row.task) messages.push(participantMessage(row.task, 'task', null, true));
+          events.forEach((event, i) => messages.push(participantMessage(event.message, event.id ?? i, event.at)));
+          if (row.result && row.result !== events.at(-1)?.message) messages.push(participantMessage(row.result, 'result'));
+          if (!events.length && !row.result) {
+            status.textContent = 'Событий пока нет.';
+            messages.push(status);
+          }
+          if (link) messages.push(link);
+          panel.replaceChildren(...messages);
+          panel.scrollTop = follow ? panel.scrollHeight : top;
         } catch (error) {
+          if (!current()) return;
+          previous = null;
           status.textContent = `Не удалось загрузить активность: ${error.message}`;
+          panel.append(status);
+        } finally {
+          loading = false;
         }
       });
       strip.append(detail);
@@ -649,7 +748,7 @@ export class ChatConversations {
     const active = Boolean(this.live);
     const label = active ? (stopping ? "Останавливаем…" : "Остановить") : this.sendLabel;
     button.type = active ? "button" : "submit";
-    button.disabled = stopping || (!active && Boolean(this.sending || this.row?.pending));
+    button.disabled = Boolean(this.selectedParticipant) || stopping || (!active && Boolean(this.sending || this.row?.pending));
     button.setAttribute('aria-label', label); button.title = label;
     const state = active ? 'stop' : 'send';
     if (button.dataset.action !== state) {
@@ -731,11 +830,11 @@ export class ChatConversations {
         const dialog = document.createElement("section");
         dialog.className = "permission-card";
         dialog.setAttribute("role", "alertdialog");
-        dialog.setAttribute("aria-labelledby", "permission-card-title");
+        dialog.setAttribute("aria-labelledby", this.controls.id + "-permission-title");
         this.controls.append(dialog);
 
         const title = document.createElement("h2");
-        title.id = "permission-card-title";
+        title.id = this.controls.id + "-permission-title";
         title.className = "permission-card__title";
         title.textContent = live.permission.title;
         dialog.append(title);
@@ -762,16 +861,11 @@ export class ChatConversations {
         const actions = document.createElement("div");
         actions.className = "permission-card__actions";
         const options = live.permission.options || [];
-        options.forEach((option, index) => {
-          if (index > 0) {
-            const sep = document.createElement("span");
-            sep.className = "permission-card__sep";
-            sep.setAttribute("aria-hidden", "true");
-            actions.append(sep);
-          }
+        options.forEach(option => {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "permission-card__action";
+          if (option.optionId === "approve") button.classList.add("is-primary");
           button.dataset.permissionOption = option.optionId;
           button.dataset.permission = live.permission.id;
           button.textContent = option.name;

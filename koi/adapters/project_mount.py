@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -257,6 +258,31 @@ def _try_add_mount(
     )
 
 
+def _linked_code_repo(scan_root: Path, tree: Path) -> Path | None:
+    """Additional trees can have a different name from their shared code repo."""
+    if not (tree / ".git").is_file():
+        return None
+    try:
+        listing = subprocess.check_output(
+            ["git", "-C", str(tree), "worktree", "list", "--porcelain", "-z"],
+            stderr=subprocess.DEVNULL, timeout=3,
+        )
+        # Git lists the main worktree first. Require registration in both
+        # directions and never infer a writable path by stripping a suffix.
+        roots = [Path(os.fsdecode(field[9:])).resolve() for field in listing.split(b"\0")
+                 if field.startswith(b"worktree ")]
+        if not roots or tree.resolve() not in roots[1:]:
+            return None
+        repo = roots[0]
+        if (repo.parent == scan_root.resolve() and repo != ENGINE_ROOT.resolve()
+                and repo.name not in _SKIP_DIR_NAMES and not repo.name.startswith(".")
+                and (repo / ".git").is_dir()):
+            return repo
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return None
+    return None
+
+
 def _iter_mount_candidates(scan_root: Path) -> list[tuple[Path, Path]]:
     """Yield ``(repo_root, koi_root)`` pairs under a scan root.
 
@@ -293,7 +319,7 @@ def _iter_mount_candidates(scan_root: Path) -> list[tuple[Path, Path]]:
             if not (koi / PROJECT_MD).is_file():
                 continue
             code_sibling = scan_root / proj.name
-            repo_root = code_sibling if code_sibling.is_dir() else proj
+            repo_root = code_sibling if code_sibling.is_dir() else (_linked_code_repo(scan_root, proj) or proj)
             pairs.append((repo_root, koi))
             claimed_names.add(proj.name)
 

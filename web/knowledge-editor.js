@@ -119,6 +119,32 @@ export function mountKnowledgeEditor(host, project, initialPath, { close, rename
     title.value = filename().replace(/\.md$/i, "");
 
     status.textContent = "Загрузка…";
+    if (path.startsWith("pages/") || path.endsWith(".html")) {
+      const frame = document.createElement("iframe");
+      frame.className = "knowledge-html";
+      frame.setAttribute("sandbox", "allow-scripts");
+      if (path.startsWith("pages/")) {
+        const summary = await KoiApi.getKnowledgeSummary(project);
+        if (listeners.signal.aborted) return;
+        const page = summary.pages.find(item => item.path === path);
+        if (!page) throw new Error("Документ не найден");
+        title.value = page.title;
+        frame.src = KoiApi.pageFileUrl(project, page.id, path.split("/").slice(2).join("/"));
+      } else {
+        const html = await KoiApi.getKnowledgeFile(project, path);
+        if (listeners.signal.aborted) return;
+        title.value = filename().replace(/\.html$/, "");
+        const heading = html.match(/^\s*<h1>([^<]+)<\/h1>/i);
+        const content = heading?.[1].trim() === title.value ? html.slice(heading[0].length) : html;
+        const defaults = "<style>:where(body){margin:0;font:16px/1.6 system-ui,sans-serif}</style>";
+        frame.srcdoc = content.replace(/^(\s*<!doctype[^>]*>)?/i, "$&" + defaults);
+      }
+      frame.title = title.value;
+      host.querySelector(".report-toc").hidden = true;
+      blocks.append(frame);
+      status.textContent = "Только чтение";
+      return;
+    }
     savedText = await KoiApi.getKnowledgeFile(project, path);
     if (listeners.signal.aborted) return;
     editor = new ReportEditor(blocks, {
@@ -147,9 +173,22 @@ export function mountKnowledgeEditor(host, project, initialPath, { close, rename
   open().catch(error => { if (!listeners.signal.aborted) status.textContent = error.message; });
   return {
     flush,
+    async syncAgent(locked) {
+      if (!editor || dirty() || blocks.querySelector(".report-block-input")) return;
+      const readOnly = !editable || locked;
+      const repaint = editor.readOnly !== readOnly;
+      title.readOnly = editor.readOnly = readOnly;
+      if (repaint) editor.paint();
+      status.textContent = locked ? "Агент работает · только просмотр" : "";
+      const text = await KoiApi.getKnowledgeFile(project, path);
+      if (listeners.signal.aborted || dirty() || text === savedText || blocks.querySelector(".report-block-input")) return;
+      savedText = text;
+      editor.setValue(text);
+    },
     dispose() {
       clearTimeout(timer);
       listeners.abort();
+      blocks.querySelector(".knowledge-html")?.remove();
       editor?.dispose();
     },
   };

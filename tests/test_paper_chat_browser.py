@@ -35,12 +35,14 @@ async def check_ui(url, existing, root):
 
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={"width": 1440, "height": 900})
+        page = await browser.new_page(locale='ru-RU', viewport={"width": 1440, "height": 900})
         await page.route("https://**/*", lambda route: route.abort())
         await page.goto(url + "?desktop=1&project=demo", wait_until="networkidle")
         await page.locator("#btn-paper").click()
         entries = page.locator(".research-chat-entries [data-conversation]")
         await expect(page.get_by_role("tab", name="ZeroHero arxiv")).to_be_visible()
+        await expect(page.locator('#agent-chat-conversations')).to_be_hidden()
+        await page.locator('.conversation-rail .program-folder[data-program-id="agents"]').click()
         await expect(entries).to_have_count(0)
         await page.get_by_role("button", name="Новый чат статьи", exact=True).click()
         await page.locator("#agent-chat-input").fill("Какая версия рукописи открыта?")
@@ -50,10 +52,10 @@ async def check_ui(url, existing, root):
         message, = conversations.messages(chat["id"])
         context = build_context(message["id"])
         assert context["paper"]["source_excerpt"] == "% Manuscript arxiv"
-        assert context["paper"]["directory"] == str(root / "arxiv")
+        assert Path(context["paper"]["directory"]).resolve() == (root / "arxiv").resolve()
         await page.locator("#agent-chat-input").fill("Черновик для arxiv")
         hide_chat = page.get_by_role("button", name="Свернуть чат", exact=True)
-        show_chat = page.get_by_role("button", name="Развернуть чат", exact=True)
+        show_chat = page.locator('.conversation-rail .program-folder[data-program-id="agents"]')
         await expect(page.locator(".agent-chat-header #workspace-chat-fold")).to_be_visible()
         await hide_chat.click()
         await expect(page.locator("#agent-chat-input")).to_be_hidden()
@@ -63,6 +65,7 @@ async def check_ui(url, existing, root):
         assert path["x"] + path["width"] <= tab["x"] + 1
         assert abs((path["y"] + path["height"]/2) - (tab["y"] + tab["height"]/2)) < 4
         await show_chat.click()
+        await page.locator(f'.research-chat-entries [data-conversation="{chat["id"]}"]').click()
         await expect(page.locator("#agent-chat-input")).to_have_value("Черновик для arxiv")
         await hide_chat.click()
         await page.get_by_role("tab", name="ZeroHero iclr").click()

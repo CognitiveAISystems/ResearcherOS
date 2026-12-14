@@ -115,6 +115,8 @@ def update(agent_id, status, message, *, result=None):
     if status not in STATES:
         raise ValueError("Unknown participant status")
     with _db() as db:
+        # Serialize the terminal-state check with reconciliation of an exited CLI.
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT p.*, r.item_id FROM participants p JOIN runs r ON r.id=p.run_id WHERE p.id=?", (agent_id,)).fetchone()
         if row is None:
             raise KeyError(agent_id)
@@ -414,6 +416,14 @@ def delegation_prompt(run_id, agent_id):
             'Это общий сервис ResearcherOS; не полагайся на встроенный сервис подагентов провайдера. '
             'Вложенные вызовы разрешены. Указывай parent_id из контекста. '
             'Для критика указывай readonly=true; не выдавай самопроверку за независимое ревью. '
+            'Когда добавляешь узел, передай его критику сразу после выбора родителя. '
+            'В конце task для readonly-критика добавь отдельной строкой JSON для показа черновика '
+            'на карте: {"new_node":{"parent_id":"ID родителя","node_type":"method","title":"Заголовок"},'
+            '"new_card":{"title":"Заголовок первой карточки"}}. Подставь реальные значения и тип, '
+            'пропусти new_card, если карточки нет. Не используй этот блок для правок существующего узла. '
+            'Сохраняй каждое готовое изменение сразу после обязательных проверок и согласований. '
+            'Публикуй узел, карточку и разделы отчёта по мере готовности, не жди финального ответа. '
+            'Не сохраняй заглушки или невалидные промежуточные данные. '
             'Все участники, их статусы, журнал и результат видны в исходном чате. '
             'Если нужно явное согласие пользователя, в том числе после третьего FAIL '
             'koi-prose-style, вызови mcp__researcheros__request_approval с вопросом в title '

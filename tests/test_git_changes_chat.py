@@ -718,3 +718,54 @@ def test_sync_merges_independent_updates_and_excludes_widget_code(tree):
     assert git(remote, "show", "koi/research:koi-structure/project.md") == "Incoming change"
     assert git(remote, "show", "koi/research:koi-structure/results.md") == "Local results"
     assert "widget.js" not in git(remote, "ls-tree", "-r", "koi/research")
+
+
+@pytest.mark.parametrize("via_chat", [True, False])
+def test_merge_publishes_colleague_finding_only_after_acceptance(tree, monkeypatch, via_chat):
+    from koi.projects.sync import _discover_ref_changes
+    from koi.adapters import project_mount, rq_discoveries_feed as feed
+
+    mount, remote = tree
+    monkeypatch.setattr(feed, "FEED_PATH", remote.parent / "feed.json")
+    other = ProjectMount("other", mount.repo_root, remote.parent / "other" / "koi-structure",
+                         mount.repo_root, (), True, "koi/other")
+    monkeypatch.setattr(project_mount, "list_mounts", lambda: [other, mount])
+    clone = remote.parent / "colleague"
+    git(remote.parent, "clone", "--branch", "koi/research", str(remote), str(clone))
+    root = clone / "koi-structure"
+    (root / "project.md").write_text("""# direction: root
+
+Forecast
+
+## method: weights
+
+Weights
+
+<!-- koi:kanban board-weights -->
+| backlog | running | done |
+| --- | --- | --- |
+|  |  | Compare trees <!-- id:c-12345678 --> |
+""")
+    (root / "research.json").write_text(
+        '{"questions":[{"id":"rq-1","method_id":"weights","card_id":"c-12345678",'
+        '"question":"Did weights help?","narrative":"The error fell."}]}'
+    )
+    git(clone, "-c", "user.name=Colleague", "-c", "user.email=c@example.invalid",
+        "commit", "-am", "Finish experiment")
+    git(clone, "push", "origin", "koi/research")
+    git(mount.repo_root, "fetch", "origin", "koi/research")
+    chat = notice(mount)
+    assert not feed.list_feed()
+    if via_chat:
+        assert "объединены" in command(chat, "да")["answer"]
+    else:
+        result = changes.sync.pull_mount(mount, discover_ref_changes=_discover_ref_changes)
+        assert result["ok"] and len(result["rq_discoveries"]) == 1
+    [item] = feed.list_feed()
+    assert (item["project_id"], item["question_id"], item["answer"], item["author"]) == (
+        "demo", "rq-1", "The error fell.", "Colleague")
+    if via_chat:
+        command(conversations.find(chat["id"]), "Объединить изменения")
+    else:
+        assert not changes.sync.pull_mount(mount, discover_ref_changes=_discover_ref_changes)["rq_discoveries"]
+    assert feed.list_feed() == [item]

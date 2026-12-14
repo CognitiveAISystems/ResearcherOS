@@ -33,11 +33,18 @@ def test_language_switch():
             assert root.get_attribute('lang') == expected
             assert root.get_attribute('data-theme') == 'light'
             assert page.locator('#btn-theme').count() == 0
+            page.evaluate('''document.body.insertAdjacentHTML('beforeend',
+                '<output class="desktop-onboarding__path" data-empty>Папка не выбрана</output>' +
+                '<span class="col-empty">Перетащите сюда</span>')''')
+            assert page.locator('.desktop-onboarding__path[data-empty]').text_content() == (
+                'Folder not selected' if expected == 'en' else 'Папка не выбрана')
             draft = page.locator('#agent-chat-input')
             draft.evaluate("node => node.value = 'Удалить'")
             for language in ['ru', 'en', 'ru' if expected == 'en' else 'en']:
                 page.locator(f'.language-switch [lang={language}]').click()
                 assert root.get_attribute('lang') == language
+                assert page.locator('.col-empty').last.text_content() == (
+                    'Drag it over here' if language == 'en' else 'Перетащите сюда')
                 assert draft.input_value() == 'Удалить'
                 assert page.locator('#btn-agent-chat').get_attribute('aria-label') == (
                     'Open chat' if language == 'en' else 'Открыть чат')

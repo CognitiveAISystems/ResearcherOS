@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from base64 import b64decode
 from contextlib import ExitStack
+from uuid import UUID
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -57,6 +58,7 @@ class DesktopConnectBody(BaseModel):
 
 
 class DesktopInterviewReplyBody(BaseModel):
+    progress_id: UUID | None = None
     language: Literal["ru", "en"] = "ru"
     repo_path: str | None = None
     answer: str = Field(default="", max_length=12000)
@@ -188,6 +190,44 @@ def post_start_interview(body: TreeInterviewStartBody) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
 
+# Only the caller knows this per-turn ID. Never retain CLI output or tool arguments.
+_interview_progress: dict[UUID, dict] = {}
+
+
+def _interview_update(event: dict) -> dict | None:
+    kind = event.get("type")
+    item = event.get("item") or {}
+    if kind == "draft_requested":
+        return {"urgent": True, "stage": "draft", "message": ""}
+    if kind in ("item.started", "item.completed") and item.get("type") == "command_execution":
+        if kind == "item.started":
+            return {"stage": "command"}
+        return {"stage": "done" if item.get("exit_code") == 0 else "failed"}
+    if kind in ("tool_call", "tool_use") or item.get("type") == "mcp_tool_call":
+        return {"stage": "tool"}
+    if kind == "assistant":
+        parts = event.get("message", {}).get("content", [])
+        text = "".join(p.get("text", "") for p in parts if p.get("type") == "text")
+        if not text and any(p.get("type") == "tool_use" for p in parts):
+            return {"stage": "tool"}
+    elif kind == "item.completed" and item.get("type") == "agent_message":
+        text = item.get("text")
+    elif kind == "text":
+        text = (event.get("part") or {}).get("text")
+    else:
+        return None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if any(mark in text for mark in ("{", "}", "`" * 3)):
+        return {"stage": "building", "message": ""}
+    return {"stage": "message", "message": text.strip()[:500]}
+
+
+@router.get("/desktop/onboarding/interview/progress/{progress_id}")
+async def interview_progress(progress_id: UUID) -> dict:
+    return _interview_progress.get(progress_id, {})
+
+
 @router.post("/desktop/onboarding/interview/reply")
 def post_interview_reply(body: DesktopInterviewReplyBody) -> dict:
     try:
@@ -206,10 +246,23 @@ def post_interview_reply(body: DesktopInterviewReplyBody) -> dict:
                     target.write_bytes(data)
                     paths.append(str(target))
             codex = {key: getattr(body, key) for key in ("codex_profile", "codex_effort") if getattr(body, key)}
+            progress = None
+            if body.progress_id:
+                key = body.progress_id
+                if key in _interview_progress:
+                    raise ValueError("Этот запрос уже выполняется.")
+                _interview_progress[key] = {}
+                stack.callback(_interview_progress.pop, key, None)
+
+                def progress(event):
+                    update = _interview_update(event)
+                    if update:
+                        _interview_progress[key] = {**_interview_progress[key], **update}
+
             return reply_interview(body.repo_path, body.answer, body.decision, branch=body.branch,
                                    phase=body.phase, session_id=body.session_id, cli_agent=body.cli_agent,
                                    cli_model=body.cli_model, node_payload=body.node,
-                                   attachment_paths=paths, codex_options=codex, language=body.language)
+                                   attachment_paths=paths, codex_options=codex, language=body.language, progress=progress)
 
     except (ValueError, InterviewError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc

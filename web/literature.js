@@ -1,4 +1,5 @@
-import { KoiApi } from "./api.js?v=20261101-background4";
+import { KoiApi } from "./api.js?v=20261213-model";
+import { bindModelSettings, codexOptions } from "./chat-model-settings.js";
 import {
   showKoiLoader,
   hideKoiLoader,
@@ -65,6 +66,23 @@ async function loadLiteratureAgents() {
     try { saved = localStorage.getItem("koi-chat-cli-agent") || ""; } catch { /* private mode */ }
     if (available.some(a => a.id === saved)) select.value = saved;
     select.disabled = !available.length;
+    const settings = document.getElementById("literature-model-settings");
+    if (!settings || select.disabled) return;
+    const modelKey = agent => "koi-chat-cli-model:" + agent;
+    function restoreModel() {
+      select.dataset.model = "";
+      try { select.dataset.model = localStorage.getItem(modelKey(select.value)) || ""; } catch { /* private mode */ }
+    }
+    restoreModel();
+    select.addEventListener("change", restoreModel);
+    bindModelSettings(select, settings, async agent => {
+      try { return (await KoiApi.getAgentModels(agent)).models || []; }
+      catch { return []; }
+    }, (agent, model) => {
+      select.dataset.model = model;
+      try { localStorage.setItem(modelKey(agent), model); } catch { /* private mode */ }
+    });
+    settings.disabled = false;
   } catch { select.disabled = true; }
 }
 
@@ -90,16 +108,11 @@ async function refreshLiteratureAgent() {
     permissionRoot.className = "permission-inline";
     const actions = document.createElement("div");
     actions.className = "permission-card__actions";
-    (permission.options || []).forEach((option, index) => {
-      if (index > 0) {
-        const sep = document.createElement("span");
-        sep.className = "permission-card__sep";
-        sep.setAttribute("aria-hidden", "true");
-        actions.append(sep);
-      }
+    (permission.options || []).forEach(option => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "permission-card__action";
+      if (option.optionId === "approve") button.classList.add("is-primary");
       button.textContent = option.name;
       button.addEventListener("click", async () => {
         try {
@@ -2504,7 +2517,7 @@ function renderLiteratureResults(results = [], _query = "") {
       return `
         <article class="rw-library-item${selectedClass}">
           <label class="rw-library-item-check" title="Выбрать">
-            <input type="checkbox" class="literature-result-checkbox" aria-label="Выбрать статью: ${escapeHtml(paper.title)}" data-paper-url="${escapeHtml(paper.arxiv_url)}" ${checkedAttr} />
+            <input type="checkbox" class="literature-result-checkbox" ${agentSelectionBusy ? "inert" : ""} aria-label="Выбрать статью: ${escapeHtml(paper.title)}" data-paper-url="${escapeHtml(paper.arxiv_url)}" ${checkedAttr} />
           </label>
           <div class="rw-library-item-body">
             <a class="rw-library-item-title" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(paper.title)}</a>
@@ -2782,7 +2795,29 @@ async function flushSelection() {
   }
 }
 
-async function loadProjectSelection(projectId) {
+let agentSelectionBusy = false;
+window.addEventListener("message", async event => {
+  if (event.source !== parent || event.origin !== location.origin || event.data?.type !== "agent-edit") return;
+  const {projectId, busy} = event.data;
+  if (!projectId || projectId !== selectedProjectId()) return;
+  agentSelectionBusy = busy;
+  for (const control of document.querySelectorAll(".literature-result-checkbox, #literature-select-all, #literature-clear-selection, #rw-library-add")) {
+    control.inert = busy;
+  }
+  if (pendingSelection) return;
+  await loadProjectSelection(projectId, true);
+  if (projectId !== selectedProjectId()) return;
+  if (isHistoryView()) await refreshLiteratureHistory();
+  const runId = latestPaperAnswerRun && literatureRunId(latestPaperAnswerRun);
+  if (runId && isWorkspaceSplit() && !literatureClusterPendingHash) {
+    try {
+      const run = await KoiApi.getLiteratureRun(projectId, runId);
+      if (projectId === selectedProjectId() && latestPaperAnswerRun && runId === literatureRunId(latestPaperAnswerRun)) showAgentReview(run);
+    } catch { /* Keep the current view during a partial write. */ }
+  }
+});
+
+async function loadProjectSelection(projectId, live = false) {
   const token = ++selectionLoadToken;
   if (!projectId) {
     selectedPaperUrls = new Set();
@@ -2800,6 +2835,8 @@ async function loadProjectSelection(projectId) {
     return;
   }
   if (token !== selectionLoadToken || selectedProjectId() !== projectId) return;
+  if (live && JSON.stringify(papers) === JSON.stringify(selectionPayload())) return;
+  const showingSaved = literatureResults.every(paper => projectPaperRecords.has(paper.arxiv_url));
   projectPaperRecords = new Map();
   selectedPaperUrls = new Set();
   for (const paper of papers) {
@@ -2813,6 +2850,7 @@ async function loadProjectSelection(projectId) {
       year: paper.year ? String(paper.year) : "",
     });
   }
+  if (live && showingSaved) literatureResults = papers.map(paper => ({...paper, arxiv_url: paper.url}));
   renderLiteratureResults(literatureResults);
   renderProjectPaperList();
 }
@@ -3956,10 +3994,14 @@ async function onLiteratureSearchSubmit(e) {
 
     setLiteratureStatus(`Запускаем анализ ${papersForAgent.length} статей…`);
     showLoader("Отправляем вопрос агенту…");
+    const agent = document.getElementById("literature-cli-agent");
+    const model = agent?.dataset.model || undefined;
     const staged = await KoiApi.launchLiteratureCluster(projectId, {
       question: clusterQuestion,
       papers: papersForAgent,
-      cli_agent: document.getElementById("literature-cli-agent")?.value || null,
+      cli_agent: agent?.value || null,
+      ...(model ? { cli_model: model } : {}),
+      ...(agent ? codexOptions(agent.value, model) : {}),
     });
     latestPaperAnswerRun = {
       run_id: staged.run_id || staged.query_hash,
@@ -4014,6 +4056,15 @@ function applyLiteratureClusterRun(run) {
   return true;
 }
 
+function showAgentReview(run) {
+  if (!isWorkspaceSplit() || (!run.report_markdown && !run.clusters?.length)) return;
+  const current = latestPaperAnswerRun;
+  if (current && current.report_markdown === run.report_markdown &&
+      current.related_work_markdown === run.related_work_markdown &&
+      JSON.stringify(current.clusters) === JSON.stringify(run.clusters)) return;
+  applyLiteratureClusterRun(run);
+}
+
 async function pollLiteratureClusterOnce(projectId, runId) {
   if (!projectId || !runId) return;
   try {
@@ -4021,7 +4072,10 @@ async function pollLiteratureClusterOnce(projectId, runId) {
     if (run.conversation_id) {
       if (literatureConversationId !== run.conversation_id) watchLiteratureAgent(run.conversation_id);
       await refreshLiteratureAgent();
-      if (literatureAgentBusy) return;
+      if (literatureAgentBusy) {
+        if (selectedProjectId() === projectId && literatureClusterPendingHash === runId) showAgentReview(run);
+        return;
+      }
       if (!run.report_markdown) {
         stopLiteratureClusterPoll();
         setGeneratingMode(false);

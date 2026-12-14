@@ -680,11 +680,17 @@ def _which_tool(name: str) -> str | None:
     return None
 
 
+_INSTALL_LATEX = (
+    "Установите LaTeX (TeX Live с pdfLaTeX), перезапустите ResearcherOS "
+    "и нажмите «Собрать PDF». Исходник сохранён."
+)
+
+
 def _compile_pdflatex_bibtex(tex_dir: Path) -> tuple[bool, str, str]:
     pdflatex = _which_tool("pdflatex")
     bibtex = _which_tool("bibtex")
     if not pdflatex:
-        return False, "", "Не найден pdflatex в PATH."
+        return False, "", _INSTALL_LATEX
 
     base = Path(TEX_NAME).stem
     logs: list[str] = []
@@ -753,17 +759,31 @@ def _find_engine() -> Optional[tuple[str, str]]:
 def _compile_tex(tex_dir: Path) -> tuple[bool, str, str]:
     """Скомпилировать main.tex → paper.pdf. Возвращает (ok, engine, log_tail)."""
     engine = _find_engine()
+    source = (tex_dir / TEX_NAME).read_text(encoding="utf-8", errors="replace")
+    # Use the Unicode engine for our template, including older saved drafts.
+    cyrillic = PREAMBLE in source and re.search(r"[А-Яа-яЁё]", source)
+    if cyrillic or not engine:
+        xelatex = _which_tool("xelatex")
+        if xelatex and (cyrillic or PREAMBLE in source):
+            engine = "xelatex", xelatex
     if engine is None:
-        return False, "", (
-            "Не найден LaTeX-движок: положите tectonic в .tools/tectonic, "
-            "задайте KOI_TECTONIC_BIN или установите pdflatex."
-        )
+        return False, "", _INSTALL_LATEX
     name, bin_path = engine
     if name == "tectonic":
         cmd = [bin_path, "-X", "compile", TEX_NAME]
         runs = 1
     else:
         cmd = [bin_path, "-interaction=nonstopmode", "-halt-on-error", TEX_NAME]
+        if cyrillic and name == "xelatex":
+            # Keep main.tex untouched. Select the font after the template sets Latin Modern.
+            cmd[-1:] = ["-jobname=main", (
+                r"\AtBeginDocument{\IfFontExistsTF{Times New Roman}"
+                r"{\setmainfont{Times New Roman}}"
+                r"{\IfFontExistsTF{DejaVu Serif}{\setmainfont{DejaVu Serif}}"
+                r"{\setmainfont{LinLibertine_R.otf}}}}\input{main.tex}"
+            )]
+        elif cyrillic and name == "pdflatex":
+            cmd[-1:] = ["-jobname=main", r"\PassOptionsToPackage{T2A}{fontenc}\input{main.tex}"]
         runs = 2
     log = ""
     for _ in range(runs):
@@ -772,7 +792,7 @@ def _compile_tex(tex_dir: Path) -> tuple[bool, str, str]:
                 cmd,
                 cwd=str(tex_dir),
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=COMPILE_TIMEOUT_S,
             )
         except (OSError, subprocess.TimeoutExpired) as e:

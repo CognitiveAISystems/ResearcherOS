@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
-for (const file of ['web/app.js', 'web/variants/light/app.js']) {
+for (const file of ['web/app.js']) {
   test(`${file}: each overlay monitor opens its own project, board and card`, () => {
     const buttons = ['card-a', 'card-b'].map(cardId => ({
       dataset: {cardId},
@@ -17,7 +17,7 @@ for (const file of ['web/app.js', 'web/variants/light/app.js']) {
     const projects = Object.fromEntries(items.map(item => [item.projectId, {id: item.projectId}]));
     const opened = [];
     const scope = vm.createContext({
-      document: {getElementById: id => id === 'method-activity-overlay'
+      document: {documentElement: {dataset: {}}, getElementById: id => id === 'method-activity-overlay'
         ? {children: pins, querySelectorAll: () => buttons} : {}},
       labCamera: {}, state: {lab: {projectsById: projects}}, cardLiveUi: {},
       collectRunningActivityItems: () => items,

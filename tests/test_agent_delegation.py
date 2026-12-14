@@ -64,6 +64,8 @@ def test_normal_chat_nested_readonly_mcp_and_visibility(chat, max_parallel):
         result = research_runtime.dispatch(run, [task], timeout=20, parent_id=parent)
     assert result[0]['status'] == 'completed', result
     assert result[0]['result'] == 'Nested result: Independent leaf review'
+    journal = cwd / "agent-chat-activity" / f"{item['id']}.jsonl"
+    assert "Критик: Ожидает результатов подагентов" in journal.read_text(encoding="utf-8")
     rows = research.participants(item['conversation_id'])
     assert len(rows) == 3
     root, child, grandchild = rows

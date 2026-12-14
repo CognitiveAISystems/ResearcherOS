@@ -198,7 +198,7 @@ def _base_sdk_prompt(item_id: str) -> str:
             "Проверь и улучши текст текущей карточки и отчёта по koi-prose-style. "
             "Сохрани факты, числа, ссылки, статусы и структуру. Не запускай эксперимент."
             if ctx["purpose"] == "prose" else
-            "Выполни текущую карточку по koi-execute-card: переведи в running, "
+            "Выполни текущую карточку по koi-execute-card: "
             "выполни план, фиксируй проверки и результаты, затем итоговый статус. "
             "Не ставь done, пока работа или удалённая джоба не завершена."
         )
@@ -316,7 +316,8 @@ def _local_agent_chain() -> tuple[str, ...]:
 
 
 def _stream_options(item_id):
-    if not item_id.startswith("aq-") or not find_item(item_id):
+    item = find_item(item_id) if item_id.startswith("aq-") else None
+    if not item:
         return {}
     from koi.agent_chat import research
     coordinator = research.coordinator_for_item(item_id)
@@ -325,6 +326,22 @@ def _stream_options(item_id):
     def receive(event):
         nonlocal output, message_id
         kind = event.get("type")
+        if item.get("purpose") == "run":
+            phase = None
+            if kind == "item.started":
+                phase = {"command_execution": ("Выполняю команду…", "Running a command…"),
+                         "file_change": ("Обновляю файлы…", "Updating files…"),
+                         "mcp_tool_call": ("Ожидаю результат инструмента…", "Waiting for the tool…")}.get(event.get("item", {}).get("type"))
+            elif kind == "item.completed" and event.get("item", {}).get("type") == "command_execution":
+                if event["item"].get("exit_code") == 0:
+                    phase = ("Команда завершена. Проверяю результат…", "Command finished. Checking the result…")
+                else:
+                    phase = ("Команда завершилась с ошибкой.", "Command failed.")
+            elif kind == "tool_call" and event.get("subtype") == "started":
+                phase = ("Вызываю инструмент…", "Calling a tool…")
+            if phase:
+                live.publish(item_id, (output + "\n\n" if output else "") + phase[item.get("language") == "en"])
+                return
         if kind == "item.completed" and event.get("item", {}).get("type") == "agent_message":
             message = event["item"].get("text", "")
             output += ("\n\n" if output else "") + message
@@ -523,6 +540,13 @@ def process_item(item_id: str) -> bool:
         finish_coordinator(item_id, "cancelled" if cancelled else "completed" if success else "failed",
                            "Координатор остановлен" if cancelled else "Ход координатора завершён; состояние исследования сохранено")
         clear_processing_pid(item_id)
+        if success and item.get("card_id"):
+            # A chat tool can finish a card without going through the HTTP move handler.
+            from koi.adapters.done_research_queue import list_pending as pending_findings
+            if any(all(entry[k] == item.get(k) for k in ("project_id", "board_id", "card_id"))
+                   for entry in pending_findings()):
+                from koi.projects.done_research_auto import kick_recent
+                kick_recent()
 
 
 def _process_item(item_id: str) -> bool:
@@ -543,6 +567,25 @@ def _process_item(item_id: str) -> bool:
     mark_processing(item_id)
     if live.cancelled(item_id):
         raise AgentCancelled
+
+    if item.get("purpose") == "run":
+        from koi.projects.commands import start_card
+        english = item.get("language") == "en"
+        try:
+            moved = start_card(item["project_id"], item["board_id"], item["card_id"])
+        except (LookupError, ValueError, OSError) as exc:
+            record(item_id, f"Ошибка перевода в running: {type(exc).__name__}")
+            submit_answer(item_id, "Could not start the card. Check its column and write access." if english else
+                          "Не удалось взять карточку в работу. Проверьте колонку и доступ на запись.", answer_kind="warning")
+            return True
+        if english:
+            message = "Moved the card to Running." if moved else "The card is already in Running."
+            message += " Preparing the agent."
+        else:
+            message = "Перенёс карточку в работу." if moved else "Карточка уже в работе."
+            message += " Подготавливаю запуск агента."
+        live.publish(item_id, message)
+        record(item_id, message)
 
     general_chat = item.get("purpose", "agent") in ("agent", "prose", "compress", "run")
     chosen = (item.get("cli_agent") or "").strip().lower() or None
@@ -587,6 +630,11 @@ def _process_item(item_id: str) -> bool:
         )
     try:
         prompt = _sdk_prompt(item_id)
+        if item.get("purpose") == "run":
+            prompt += ("\n\nКарточка уже в running. Первым сообщением до вызовов инструментов скажи, "
+                       "что проверишь сначала и зачем. Перед каждой длительной операцией сообщай, "
+                       "что запускаешь. При ожидании сообщай, чего ждёшь, при ошибке — что не получилось "
+                       "и что попробуешь дальше. Отправляй промежуточные сообщения в чат по ходу работы.")
         if general_chat:
             prompt += ("\n\nПеред длительными действиями и по мере появления важных результатов "
                        "отправляй короткие промежуточные сообщения для пользователя. "

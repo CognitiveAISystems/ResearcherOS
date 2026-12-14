@@ -53,7 +53,7 @@ def test_research_tree_render(legacy):
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
+            page = browser.new_page(locale="ru-RU", viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.route("http://127.0.0.1:8010/**", api)
@@ -75,7 +75,7 @@ def test_research_tree_render(legacy):
             expect(caption).to_contain_text("Память уменьшит повторы")
             caption.dblclick()
             editor.fill("Память уменьшит повторение ошибок")
-            for theme in ("light", "dark"):
+            for theme in ("light",):
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 out = ROOT / ".run/ui-screenshots"
                 out.mkdir(parents=True, exist_ok=True)
@@ -91,7 +91,7 @@ def test_research_tree_render(legacy):
             expect(page.get_by_role("button", name="Гипотеза: Проверяем память", exact=True)).to_be_visible()
             if not legacy:
                 assert project["nodes"][4]["edge_type"] == "hypothesis"
-            for theme in ("light", "dark"):
+            for theme in ("light",):
                 page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
                 assert page.evaluate("""() => {
                     const css = s => getComputedStyle(document.querySelector(s));
@@ -99,8 +99,8 @@ def test_research_tree_render(legacy):
                     const paths = [...document.querySelectorAll('.tree-edge')];
                     const colors = {
                         topic: 'rgb(185, 36, 97)',
-                        problem: 'rgb(224, 72, 79)',
-                        direction: 'rgb(224, 72, 79)',
+                        problem: 'rgb(118, 116, 177)',
+                        direction: 'rgb(118, 116, 177)',
                         method: 'rgb(69, 182, 201)',
                         program: 'rgb(47, 125, 225)',
                     };
@@ -134,6 +134,7 @@ def test_research_tree_render(legacy):
                 out.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(out / f"research-tree-{'legacy' if legacy else 'new'}-{theme}.png"))
             page.get_by_role("button", name="Метод Память ошибок", exact=True).click()
+            page.locator('.is-group-selected .method-kanban-enter').click(timeout=4000)
             expect(page.locator('#kanban-modal')).to_be_visible()
             assert not errors, errors
             browser.close()

@@ -108,7 +108,12 @@ def _project_id_for_repo_path(repo_root: Path, git_path: str) -> Optional[str]:
         return path.parts[1]
     if git_path.endswith(f"{KOI_STRUCTURE_PREFIX}research.json"):
         resolved = repo_root.resolve()
-        for mount in list_mounts():
+        mounts = list_mounts()
+        # Multiple research worktrees can share the same code repository.
+        for mount in mounts:
+            if mount.koi_root.resolve() == (resolved / path.parent).resolve():
+                return mount.project_id
+        for mount in mounts:
             if mount.repo_root.resolve() == resolved:
                 return mount.project_id
     return None

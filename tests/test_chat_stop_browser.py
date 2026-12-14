@@ -55,7 +55,7 @@ async def smoke(url):
                         assert await button.get_attribute('aria-label') == 'Остановить'
                         assert await button.is_enabled()
                         assert await log.locator('.agent-chat-typing').count() == 1
-                        assert await log.locator('.agent-chat-typing').inner_text() == 'Агент отвечает…'
+                        assert await log.locator('.agent-chat-typing').inner_text() == 'Агент отвечает'
                         await field.fill('Черновик следующего сообщения')
                         count = len(queue._load())
                         await field.press('Control+Enter')

@@ -50,13 +50,23 @@ def test_canvas_child_round_trip(tmp_path, monkeypatch):
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 960}, reduced_motion="reduce")
+            page = browser.new_page(locale="ru-RU", viewport={"width": 1440, "height": 960}, reduced_motion="reduce")
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.route("http://127.0.0.1:8010/**", api)
             page.add_init_script("localStorage.setItem('koi-app-variant','quick')")
             page.goto(f"http://127.0.0.1:{server.server_port}/?project=demo")
             parent = page.locator('.node-wrap[data-node-id="p"]')
+            actions = page.locator(".node-action-menu:popover-open")
+            for dismiss in ("keyboard", "outside"):
+                parent.locator(".map-node").click(button="right")
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                expect(actions).to_be_visible(timeout=1500)
+                if dismiss == "keyboard":
+                    page.keyboard.press("Escape")
+                else:
+                    page.mouse.click(620, 250)
+                expect(actions).to_have_count(0)
             parent.locator(".map-node").click()
             plus = parent.get_by_role("button", name="Добавить узел")
             plus.click()

@@ -192,12 +192,13 @@ export class ReportEditor {
       preview.className = "report-formula-preview";
       preview.setAttribute("aria-label", "Предпросмотр формулы");
       const details = document.createElement("details"); details.open = focus;
-      const summary = document.createElement("summary"); summary.textContent = "Редактировать формулу · LaTeX";
-      const label = document.createElement("label"); label.textContent = "Формула LaTeX";
+      const english = document.documentElement.lang === "en";
+      const summary = document.createElement("summary"); summary.textContent = english ? "Edit formula · LaTeX" : "Редактировать формулу · LaTeX";
+      const label = document.createElement("label"); label.textContent = english ? "LaTeX formula" : "Формула LaTeX";
       const field = document.createElement("textarea");
       field.className = "report-formula-input";
       field.value = (math[1] ?? math[2]).trim();
-      field.rows = 3; field.placeholder = "Например: E = mc^2";
+      field.rows = 3; field.placeholder = english ? "Example: E = mc^2" : "Например: E = mc^2";
       label.append(field);
       const update = () => { preview.innerHTML = this.render(`$$\n${field.value || "\\phantom{x}"}\n$$`); };
       field.oninput = () => { save(`$$\n${field.value}\n$$`); update(); };
@@ -496,7 +497,7 @@ export class ReportEditor {
     const add = document.createElement("button");
     add.className = "report-block-placeholder";
     add.type = "button";
-    add.textContent = "Добавить блок";
+    add.textContent = document.documentElement.lang === "en" ? "Add block" : "Добавить блок";
     add.onclick = () => {
       if (this.blocks.length) this.blocks.at(-1).raw = this.blocks.at(-1).raw.trimEnd() + "\n\n";
       this.blocks.push({ raw: "", type: "paragraph" }); this.paint(this.blocks.length - 1);

@@ -432,7 +432,8 @@ def test_card_auto_run_reaches_opencode(monkeypatch, tmp_path):
     from koi.projects import done_research_auto as auto
 
     monkeypatch.setattr(auto, "_cursor_cli", lambda *_a, **_kw: None)
-    monkeypatch.setattr(auto, "build_context", lambda *_a, **_kw: {})
+    monkeypatch.setattr(auto, "build_context", lambda *_a, **_kw: {
+        "card": {"column_id": "done"}, "method": {"research_questions": []}})
     monkeypatch.setattr(auto, "_prompt", lambda *_a, **_kw: "Задание")
     monkeypatch.setattr(auto, "_log", lambda *_a, **_kw: None)
     taken = []

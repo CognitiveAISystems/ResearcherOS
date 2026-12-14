@@ -61,5 +61,32 @@ class PaperCompileRecipeTests(unittest.TestCase):
                     self.assertEqual(_which_tool("pdflatex"), str(tool))
 
 
+def test_missing_latex_preserves_draft(tmp_path):
+    from koi.paper import generator as g
+
+    source = g.draft_tex("Ёж")
+    (tmp_path / TEX_NAME).write_text(source, encoding="utf-8")
+    with patch.object(g, "_find_engine", return_value=None), patch.object(g, "_which_tool", return_value=None):
+        ok, _, message = g.compile_paper_slot(tmp_path)
+    assert not ok and "Установите LaTeX" in message and "Собрать PDF" in message
+    assert (tmp_path / TEX_NAME).read_text(encoding="utf-8") == source
+
+
+def test_cyrillic_body_uses_unicode_engine(tmp_path):
+    from koi.paper import generator as g
+    from subprocess import CompletedProcess
+
+    source = g.draft_tex("Study").replace(r"\end{document}", "Ёж и ёлка\n" + r"\end{document}")
+    (tmp_path / TEX_NAME).write_text(source, encoding="utf-8")
+    with patch.object(g, "_find_engine", return_value=("pdflatex", "pdflatex")), \
+         patch.object(g, "_which_tool", return_value="xelatex"), \
+         patch.object(g.subprocess, "run", return_value=CompletedProcess([], 0, "", "")) as run:
+        (tmp_path / "main.pdf").write_bytes(b"%PDF-1.4")
+        ok, engine, _ = g.compile_paper_slot(tmp_path)
+    assert ok and engine == "xelatex"
+    assert "setmainfont" in run.call_args.args[0][-1]
+    assert (tmp_path / TEX_NAME).read_text(encoding="utf-8") == source
+
+
 if __name__ == "__main__":
     unittest.main()

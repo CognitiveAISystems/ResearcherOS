@@ -28,7 +28,7 @@ async def smoke(url):
     agents.get_agent_chat_mode = lambda: "local"
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={"width": 1500, "height": 920})
+        page = await browser.new_page(locale="ru-RU", viewport={"width": 1500, "height": 920})
         await page.add_init_script("if(window===top){localStorage.setItem('koi-app-variant','quick')}")
         await page.goto(url + "?desktop=1&project=demo", wait_until="domcontentloaded")
         await page.locator("#btn-project-canvas").click()

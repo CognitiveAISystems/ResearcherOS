@@ -11,6 +11,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from koi.adapters import agent_chat_activity
 from koi.agent_chat import research, research_runtime
 
 
@@ -145,6 +146,8 @@ def call(run_id, parent_id, name, args):
 def main(argv=None):
     run_id, parent_id, registry = (sys.argv[1:] if argv is None else argv)
     research.PATH = Path(registry)
+    # The CLI may omit KOI_DATA_DIR. Keep the journal beside the host registry.
+    agent_chat_activity.ACTIVITY_DIR = research.PATH.parent / "agent-chat-activity"
     for line in sys.stdin:
         response = rpc_response(run_id, parent_id, line)
         if response is not None:

@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from koi.adapters.desktop_workspace import recent_workspace_roots, set_workspace_root
-from koi.adapters.project_install import install_project
+from koi.adapters.project_install import install_project, link_directory
 from koi.adapters.project_mount import rescan_projects
 from koi.core.md_io import parse_project_md
 
@@ -310,13 +310,7 @@ def connect_git_project(
             raise ValueError(f"В выбранной папке уже есть другой проект с именем {repo.name}.")
     elif repo.parent != workspace:
         try:
-            if os.name == "nt":
-                # Local directory junctions work without symlink privileges.
-                import _winapi
-
-                _winapi.CreateJunction(str(repo), str(code_link))
-            else:
-                code_link.symlink_to(repo, target_is_directory=True)
+            link_directory(code_link, repo)
         except OSError as exc:
             raise ValueError("Не удалось создать ссылку на репозиторий в выбранной папке.") from exc
 

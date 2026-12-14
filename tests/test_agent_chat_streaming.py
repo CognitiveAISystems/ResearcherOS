@@ -1,4 +1,5 @@
 """Real subprocesses verify CLI progress, cancellation and child cleanup offline."""
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -164,3 +165,45 @@ def test_git_analysis_uses_the_same_progress_and_cancel_signals(state, monkeypat
         assert agents.cancel_agent_chat_item(item["id"])["ok"]
         with pytest.raises(AgentCancelled):
             result.result(timeout=3)
+
+
+@pytest.mark.parametrize("column", ["backlog", "running", "done"])
+def test_run_before_prompt_and_silent_tool_progress(state, monkeypatch, column):
+    from koi.projects import commands
+    from koi.agent_chat import research
+
+    monkeypatch.setattr(research, "PATH", state / "runs.sqlite3")
+    card = SimpleNamespace(id="c", title="Task", column_id=column, created_at=None)
+    project = SimpleNamespace(id="demo", boards=[SimpleNamespace(id="b", cards=[card])])
+    saved = []
+    monkeypatch.setattr(commands, "_require_project", lambda pid: project)
+    monkeypatch.setattr(commands.repository, "save_project", lambda p: saved.append(card.column_id))
+    monkeypatch.setattr(commands, "_enqueue_sync", lambda *args: None)
+    item = queue.enqueue_question("demo", "Выполни карточку", purpose="run", board_id="b", card_id="c", cli_agent="codex")
+    iid = item["id"]
+    observed = []
+
+    def prompt(key):
+        observed.append((card.column_id, live.text(key)))
+        return "task"
+
+    def execute(prompt, key, **kwargs):
+        receive = runner._stream_options(key)["on_event"]
+        receive({"type":"item.started", "item":{"type":"command_execution","command":"PRIVATE"}})
+        observed.append(live.text(key))
+        path = live._path(key, ".live.json")
+        os.utime(path, (time.time()-41, time.time()-41))
+        observed.append(live.snapshot(queue.find_item(key))["text"])
+        receive({"type":"item.completed","item":{"type":"agent_message","text":"Проверяю результат."}})
+        observed.append(live.snapshot(queue.find_item(key))["text"])
+        return "Готово", "codex"
+
+    monkeypatch.setattr(runner, "_sdk_prompt", prompt)
+    monkeypatch.setattr(runner, "_run_local_agent", execute)
+    assert runner.process_item(iid)
+    assert saved == ([] if column == "running" else ["running"])
+    assert observed[0][0] == "running" and "работ" in observed[0][1]
+    assert observed[1] == "Выполняю команду…"
+    assert "40 с." in observed[2]
+    assert observed[3] == "Проверяю результат."
+    assert queue.find_item(iid)["answer"] == "Готово"

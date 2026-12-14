@@ -10,14 +10,16 @@
     ]);
 
     let selection = "";
-    let editor;
+    let editor, renderEditor;
     let version = 0;
     let signature;
 
     window.addEventListener("message", async ({ source, data, ports }) => {
       if (source !== window.parent) return;
       if (data?.type === "canvas-init" && !editor) {
-        createRoot(document.getElementById("editor")).render(createElement(Excalidraw, {
+        const root = createRoot(document.getElementById("editor"));
+        renderEditor = busy => root.render(createElement(Excalidraw, {
+          viewModeEnabled: busy,
           initialData: { ...data.scene, scrollToContent: true },
           langCode: data.language === "en" ? "en" : "ru-RU",
           theme: "light",
@@ -37,6 +39,9 @@
             signature = next;
           },
         }));
+        renderEditor(false);
+      } else if (data?.type === "canvas-readonly" && renderEditor) {
+        renderEditor(data.busy);
       } else if (data?.type === "canvas-attach" && editor) {
         try {
           const selected = editor.getAppState().selectedElementIds;

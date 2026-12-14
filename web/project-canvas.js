@@ -70,6 +70,12 @@ export function openProjectCanvas(projectId, title) {
   let pending;
   let failure = "";
   let leaving = false;
+  let agentBusy = false;
+  dialog.setAgentBusy = busy => {
+    if (agentBusy === busy) return;
+    agentBusy = busy;
+    if (ready) frame.contentWindow.postMessage({type: "canvas-readonly", busy}, "*");
+  };
 
   function beforeUnload(event) {
     if (version === savedVersion && !pending) return;
@@ -170,6 +176,7 @@ export function openProjectCanvas(projectId, title) {
     } else if (message?.type === "canvas-ready" && revision !== undefined) {
       clearTimeout(loadTimer);
       ready = true;
+      if (agentBusy) frame.contentWindow.postMessage({type: "canvas-readonly", busy: true}, "*");
       loader.hidden = true;
       status.textContent = "";
     } else if (message?.type === "canvas-changed" && ready) {

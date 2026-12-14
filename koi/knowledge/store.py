@@ -18,7 +18,6 @@ from koi.knowledge.model import (
     KnowledgeDocument,
     VERDICT_MARK,
     causes,
-    methods_under,
     shorten,
 )
 from koi.knowledge.rendering import render_hypotheses, render_project_index
@@ -52,6 +51,8 @@ def _report_index(project_id: str) -> dict:
 
 
 def _doc_meta(path: Path) -> tuple[str, str]:
+    if path.suffix == ".html":
+        return path.stem, ""
     title, summary = path.stem, ""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -78,7 +79,8 @@ def _list_doc_paths(project_id: str) -> list[Path]:
     if not directory.is_dir():
         return []
     curated = sorted(
-        path for path in directory.glob("*.md") if path.name != GENERATED_DOC
+        path for path in directory.iterdir()
+        if path.suffix in {".md", ".html"} and path.name != GENERATED_DOC and path.is_file()
     )
     generated = directory / GENERATED_DOC
     return curated + ([generated] if generated.exists() else [])
@@ -165,14 +167,14 @@ def _snapshot(project: Project, docs: list[Path]) -> dict:
     verdicts, questions = {}, {}
     for cause in causes(project):
         verdicts[cause.id] = {"verdict": cause.verdict.value, "title": cause.title}
-        for method in methods_under(project.nodes, cause.id):
-            for question in method.research_questions:
-                questions[question.id] = {
-                    "question": question.question,
-                    "card_id": question.card_id or "",
-                    "method_title": method.title,
-                    "fp": _question_fingerprint(question),
-                }
+    for method in project.nodes:
+        for question in method.research_questions:
+            questions[question.id] = {
+                "question": question.question,
+                "card_id": question.card_id or "",
+                "method_title": method.title,
+                "fp": _question_fingerprint(question),
+            }
     return {
         "version": 1,
         "verdicts": verdicts,

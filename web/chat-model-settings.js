@@ -38,10 +38,13 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     <p data-default>Конфигурация запуска не задана.</p>
     <div class="aq-actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="aq-save">Сохранить</button></div>
   </form></dialog>`;
+  menus.className = 'chat-menu-layer';
+  menus.popover = 'manual';
   host.append(menus);
   const main = menus.querySelector('.agent-quick');
   const sub = menus.querySelector('.agent-quick-sub');
   const dialog = menus.querySelector('dialog');
+  host.append(dialog);
   trigger.setAttribute('aria-controls', main.id);
   let listeners;
   const field = dialog.querySelector("form");
@@ -53,6 +56,7 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     listeners?.abort();
     generation++;
     main.hidden = sub.hidden = true;
+    menus.hidePopover();
     section = null;
     trigger.setAttribute("aria-expanded", "false");
   }
@@ -184,6 +188,7 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     agent = select.value;
     const version = ++generation;
     models = null;
+    menus.showPopover();
     main.hidden = false;
     render();
     const rect = trigger.getBoundingClientRect();

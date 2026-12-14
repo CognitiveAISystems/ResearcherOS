@@ -26,6 +26,7 @@ from koi.projects.commands import ResearchQuestionInput, UpdateNodeCommand, upda
 from koi.projects.done_research_cli import build_context
 
 _lock = threading.Lock()
+_publish_lock = threading.Lock()
 _MAX_AGE_S = 6 * 3600
 _MAX_REPORT = 12000
 
@@ -75,9 +76,10 @@ def _parse_payload(text: str) -> dict | None:
 def _prompt(ctx: dict) -> str:
     report = ctx.get("report_markdown") or ""
     if len(report) > _MAX_REPORT:
-        ctx = {**ctx, "report_markdown": report[:_MAX_REPORT] + "\n…[truncated]"}
+        ctx = {**ctx, "report_markdown": report[:3000] + "\n…[truncated]\n" + report[-(_MAX_REPORT - 3000):]}
     return (
         "Сформулируй один исследовательский вывод по карточке, перенесённой в done.\n"
+        "Используй результаты актуального отчёта. Прежний вывод этой карточки мог устареть.\n"
         "question и narrative — обычным языком, без аббревиатур и названий метрик. "
         "Сырые числа только в answer.\n"
         "certainty: definite, если в отчёте есть ясный результат; иначе tentative.\n"
@@ -141,11 +143,8 @@ def _save(ctx: dict, payload: dict) -> ResearchQuestionInput:
                 )
             )
     if not replaced:
-        if len(existing) >= 3:
-            worst = min(range(len(existing)), key=lambda i: existing[i].importance)
-            existing[worst] = fresh
-        else:
-            existing.append(fresh)
+        # A card chat cannot evict the finding of another card.
+        existing.append(fresh)
     update_node(
         ctx["project_id"],
         method["id"],
@@ -181,10 +180,63 @@ def _cursor_cli(prompt: str) -> str | None:
     return None
 
 
+def _pending(project_id, board_id, card_id):
+    return next((item for item in list_pending()
+                 if (item["project_id"], item["board_id"], item["card_id"])
+                 == (project_id, board_id, card_id)), None)
+
+
+def publish_conclusion(project_id, board_id, card_id, payload, *, automatic=False, request=None):
+    """Recheck the card after generation and publish through one path for chat and UI."""
+    with _publish_lock:
+        ctx = build_context(project_id, board_id, card_id)
+        if ctx["card"]["column_id"] != "done":
+            raise ValueError("Only a completed card can produce a final conclusion")
+        if automatic and request != _pending(project_id, board_id, card_id):
+            return None  # The chat published first or a later run superseded this one.
+        if automatic and not (request or {}).get("refresh") and any(q.get("card_id") == card_id for q in ctx["method"]["research_questions"]):
+            dequeue(project_id, board_id, card_id)
+            return None
+        question = _save(ctx, payload)
+        _announce(project_id, card_id, question, request or _pending(project_id, board_id, card_id))
+        dequeue(project_id, board_id, card_id)
+        return question
+
+
+def _announce(project_id, card_id, question, request):
+    signature = hashlib.sha256(
+        (question.narrative or question.answer).encode("utf-8")
+    ).hexdigest()[:16]
+    key = f"{project_id}:{question.id}:{signature}"
+    if request and request.get("refresh"):
+        key += ":" + request["enqueued_at"]
+    append_discoveries(
+        [
+            {
+                "project_id": project_id,
+                "question_id": question.id,
+                "card_id": card_id,
+                "question": question.question,
+                "answer": question.narrative or question.answer,
+                "author": os.environ.get("USER", "ResearcherOS"),
+                "signature": signature,
+                "key": key,
+            }
+        ]
+    )
+
+
 def process_card(project_id: str, board_id: str, card_id: str) -> bool:
     """Write one research question and drop the card from the queue."""
     load_env_file()
     ctx = build_context(project_id, board_id, card_id)
+    request = _pending(project_id, board_id, card_id)
+    existing = any(
+        q.get("card_id") == card_id for q in ctx["method"]["research_questions"]
+    )
+    if ctx["card"]["column_id"] != "done" or (existing and not (request or {}).get("refresh")):
+        dequeue(project_id, board_id, card_id)
+        return True
     prompt = _prompt(ctx)
     text = _cursor_cli(prompt)
     backend = "Cursor CLI"
@@ -198,52 +250,32 @@ def process_card(project_id: str, board_id: str, card_id: str) -> bool:
         _log(f"не JSON ({backend}) для {card_id}")
         return False
     if payload.get("skip"):
-        dequeue(project_id, board_id, card_id)
+        if request == _pending(project_id, board_id, card_id):
+            dequeue(project_id, board_id, card_id)
         _log(f"пропуск {card_id}")
         return True
     try:
-        question = _save(ctx, payload)
+        saved = publish_conclusion(project_id, board_id, card_id, payload, automatic=True, request=request)
     except Exception as exc:  # noqa: BLE001
         _log(f"не сохранилось {card_id}: {exc}")
         return False
-    dequeue(project_id, board_id, card_id)
-    signature = hashlib.sha256(
-        (question.narrative or question.answer).encode("utf-8")
-    ).hexdigest()[:16]
-    append_discoveries(
-        [
-            {
-                "project_id": project_id,
-                "question_id": question.id,
-                "card_id": card_id,
-                "question": question.question,
-                "answer": question.narrative or question.answer,
-                "author": os.environ.get("USER", "ResearcherOS"),
-                "signature": signature,
-                "key": f"{project_id}:{question.id}:{signature}",
-            }
-        ]
-    )
-    _log(f"вывод записан для {card_id} через {backend}")
+    if saved:
+        _log(f"вывод записан для {card_id} через {backend}")
     return True
 
 
 def process_recent() -> int:
     """Headless pass over cards queued in the last six hours. Newest first."""
-    if not _lock.acquire(blocking=False):
-        return 0
     done = 0
-    try:
+    with _lock:
         for item in _recent(list_pending())[:3]:
             try:
                 ok = process_card(item["project_id"], item["board_id"], item["card_id"])
-            except Exception as exc:  # noqa: BLE001
+            except (Exception, SystemExit) as exc:
                 _log(f"сбой {item.get('card_id')}: {exc}")
                 ok = False
             if ok:
                 done += 1
-    finally:
-        _lock.release()
     return done
 
 

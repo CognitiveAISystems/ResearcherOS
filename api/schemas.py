@@ -134,8 +134,14 @@ class PaperQuestionAgentBody(BaseModel):
     papers: list[dict] = Field(default_factory=list)
 
 
-class LiteratureClusterBody(BaseModel):
+class CliSettings(BaseModel):
     cli_agent: Optional[str] = None
+    cli_model: Optional[str] = None
+    codex_profile: Optional[str] = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+    codex_effort: Optional[Literal["low", "medium", "high", "xhigh"]] = None
+
+
+class LiteratureClusterBody(CliSettings):
     question: str = Field(min_length=1)
     refresh: bool = False
     download_pdfs: bool = True
@@ -205,7 +211,7 @@ class AgentChatAttachment(BaseModel):
     data: str = Field(max_length=MAX_CHAT_ATTACHMENT_BASE64)
 
 
-class AgentChatBody(BaseModel):
+class AgentChatBody(CliSettings):
     language: Literal["ru", "en"] = "ru"
     research_scope: Optional[Literal["tree", "method"]] = None
     project_id: Optional[str] = Field(default=None, min_length=1)
@@ -216,10 +222,6 @@ class AgentChatBody(BaseModel):
     board_id: Optional[str] = None
     card_id: Optional[str] = None
     report_markdown: str = ""
-    cli_agent: Optional[str] = None
-    cli_model: Optional[str] = None
-    codex_profile: Optional[str] = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-    codex_effort: Optional[Literal["low", "medium", "high", "xhigh"]] = None
     conversation_id: Optional[str] = None
     git_selection: Optional[list[str]] = None
     git_snapshot: Optional[str] = None

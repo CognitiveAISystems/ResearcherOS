@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from koi.adapters import agent_chat_activity as activity
 
 
@@ -37,7 +38,16 @@ def request_cancel(item_id):
 def snapshot(item):
     if item["status"] == "answered":
         return None
-    return {"item_id": item["id"], "text": text(item["id"]),
+    progress = text(item["id"])
+    if item.get("purpose") == "run" and progress:
+        try:
+            elapsed = int(time.time() - _path(item["id"], ".live.json").stat().st_mtime)
+        except OSError:
+            elapsed = 0
+        if elapsed >= 30:
+            progress += ("\n\nNo updates for %d s." if item.get("language") == "en"
+                         else "\n\nБез новых сообщений уже %d с.") % (elapsed // 10 * 10)
+    return {"item_id": item["id"], "text": progress,
             "cancelled": cancelled(item["id"]), "permission": None}
 
 

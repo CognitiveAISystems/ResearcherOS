@@ -12,7 +12,7 @@ from koi.adapters import onboarding_interview as interview
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('theme', ['dark', 'light'])
+@pytest.mark.parametrize('theme', ['light'])
 @pytest.mark.parametrize('source', ['repository', 'local'])
 @pytest.mark.parametrize('scenario', ['success', 'failure', 'resume'])
 def test_description_tree_brief_and_method_question(theme, source, scenario, monkeypatch):
@@ -33,6 +33,10 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
     fail_next = [failure]
     def route_api(route):
         url = route.request.url
+        if '/progress/' in url:
+            assert url.endswith(waiting[0].request.post_data_json['progress_id'])
+            route.fulfill(json={'stage': 'draft', 'urgent': True})
+            return
         payload = route.request.post_data_json
         if url.endswith('/reply') and pause_reply[0]:
             waiting.append(route)
@@ -75,7 +79,7 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            page = browser.new_page(viewport={'width': 1440, 'height': 1000})
+            page = browser.new_page(locale='ru-RU', viewport={'width': 1440, 'height': 1000})
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.route('**/agent/backends', lambda route: route.fulfill(json={'cli': [
@@ -86,14 +90,11 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
                 {'id': 'test-model', 'label': 'Тестовая модель'},
             ]}))
             page.route('**/api/desktop/onboarding/interview/**', route_api)
-            if scenario == 'resume':
-                page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
-                page.route('**/app.js*', lambda route: route.fulfill(content_type='application/javascript', body=''))
-            else:
-                page.route(f'http://127.0.0.1:{server.server_port}/', lambda route: route.fulfill(content_type='text/html', body='<html><head><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/desktop-onboarding.css"><link rel="stylesheet" href="/onboarding-interview.css"></head><body></body></html>'))
+            page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+            page.route('**/app.js*', lambda route: route.fulfill(content_type='application/javascript', body=''))
             page.goto(f'http://127.0.0.1:{server.server_port}/')
             page.evaluate('''async ({theme, source, tutorial}) => {
-                document.documentElement.dataset.theme = theme;
+                document.documentElement.classList.add('desktop-onboarding-active');
                 const {runOnboardingInterview} = await import('/onboarding-interview.js');
                 const overlay = document.createElement('div');
                 overlay.className = 'desktop-onboarding'; document.body.append(overlay);
@@ -101,7 +102,7 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             }''', {'theme': theme, 'source': source, 'tutorial': tutorial})
             textarea = page.get_by_role('textbox', name='Ваш ответ')
             if scenario == 'resume':
-                dialog = page.locator('dialog[open]')
+                dialog = page.locator('.onboarding-interview dialog[open]')
                 shots = ROOT / '.run/ui-screenshots'
                 shots.mkdir(exist_ok=True, parents=True)
                 page.screenshot(path=str(shots / f'resume-{theme}.png'))
@@ -129,9 +130,11 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             agent_select = page.get_by_role('combobox', name='Выбрать агента')
             expect(agent_select).to_be_visible()
             agent_select.select_option('codex')
-            model_select = page.get_by_role('combobox', name='Выбрать модель')
+            model_select = page.get_by_role('button', name='Параметры модели')
             expect(model_select).to_be_enabled()
-            model_select.select_option('test-model')
+            model_select.click()
+            page.locator('[data-section="model"]:visible').click()
+            page.get_by_role('menuitemradio', name='Тестовая модель').click()
             shots = ROOT / '.run/ui-screenshots'
             shots.mkdir(exist_ok=True, parents=True)
             page.screenshot(path=str(shots / f'onboarding-model-{source}-{theme}.png'))
@@ -142,15 +145,24 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             expect(textarea).to_be_disabled()
             expect(agent_select).to_be_disabled()
             expect(model_select).to_be_disabled()
-            expect(page.get_by_text('Агент погружается в ваше исследование', exact=True)).to_be_visible()
-            if theme == 'light' and source == 'repository' and not failure:
-                shots = ROOT / '.run/ui-screenshots'
-                shots.mkdir(exist_ok=True, parents=True)
-                for index, caption in enumerate(['Агент погружается в ваше исследование', 'Агент выстраивает дерево', 'Агент выбирает программу'], 1):
-                    expect(page.get_by_text(caption, exact=True)).to_be_visible(timeout=7000)
-                    page.screenshot(path=str(shots / f'onboarding-loading-{index}.png'))
-                activity = page.locator('[data-loading] .ma-core')
-                assert activity.evaluate("node => getComputedStyle(node).animationName") != 'none'
+            status = page.locator('[data-loading]')
+            expect(status).to_have_text('Агент печатает')
+            expect(status).to_have_css('border-top-width', '0px')
+            expect(status).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+            dots = status.locator('.agent-chat-typing-dots i')
+            expect(dots).to_have_count(3)
+            caption = status.locator('span').first.bounding_box()
+            dot = dots.first.bounding_box()
+            assert dot['x'] > caption['x'] + caption['width']
+            assert caption['y'] < dot['y'] < caption['y'] + caption['height'] - dot['height']
+            expect(dots.first).not_to_have_css('animation-name', 'none')
+            if source == 'repository' and not failure:
+                page.locator('.onboarding-interview__messages').screenshot(path=str(shots / f'onboarding-loading-{theme}.png'))
+                page.emulate_media(reduced_motion='reduce')
+                expect(dots.first).to_have_css('animation-name', 'none')
+                page.emulate_media(reduced_motion='no-preference')
+                expect(status).to_contain_text('сразу построить дерево')
+                page.screenshot(path=str(shots / 'onboarding-urgent.png'))
             pause_reply[0] = False
             route_api(waiting.pop())
             if failure:
@@ -163,7 +175,7 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             tree = page.get_by_role('region', name='Дерево исследования')
             expect(tree.locator('.map-node')).to_have_count(1)
             expect(tree.locator('.node-title')).to_have_text('Адаптивные рассуждения агента')
-            expect(tree.locator('.node-label')).to_have_text('[Направление]')
+            expect(tree.locator('.node-label')).to_have_text('Направление')
             expect(page.locator('.onboarding-interview__messages').get_by_text('Есть ли у тебя подход или метод, с которого хочешь начать?', exact=True)).to_be_visible()
             expect(page.get_by_role('heading', name='Инженерная задача или исследовательская', exact=True)).to_be_hidden()
             textarea.fill('Сохраняемый черновик')
@@ -185,8 +197,12 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             textarea.press('Enter')
             expect(tree.locator('.map-node')).to_have_count(2)
             expect(tree.locator('.node-title')).to_have_text(['Адаптивные рассуждения агента', 'Обучение с учётом риска'])
-            expect(tree.locator('.node-label')).to_have_text(['[Направление]', '[Метод]'])
-            expect(tree.locator('.onboarding-interview__edge')).to_have_count(1)
+            expect(tree.locator('.node-label')).to_have_text(['Направление', 'Метод'])
+            for card in tree.locator('.map-node').all():
+                expect(card).to_have_css('background-image', 'none')
+                expect(card).to_have_css('border-inline-start-width', '16px')
+                expect(card.locator('.node-label')).to_have_css('position', 'absolute')
+            expect(tree.locator('.onboarding-interview__edges .tree-edge')).to_have_count(1)
             expect(page.get_by_role('button', name='Дерево подходит — продолжить')).to_be_hidden()
             expect(page.get_by_role('button', name='Бриф', exact=True)).to_have_count(1)
             expect(page.locator('.onboarding-interview__tabs').get_by_role('button', name='Бриф')).to_be_visible()
@@ -221,24 +237,50 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
                 expect(tree.get_by_text('Уточнённое направление', exact=True)).to_be_visible()
                 root = tree.locator('[data-node-id="root"]')
                 root.hover()
-                root.get_by_role('button', name='Действия с узлом «Уточнённое направление»').click()
+                root.click()
+                expect(page.locator('.onboarding-interview:modal')).to_be_visible()
+                tools = page.locator('.interview-tools')
+                tools.locator('[data-type]').click()
+                expect(page.get_by_label('Начальный узел', exact=True)).to_be_focused()
+                page.keyboard.press('Escape')
+                expect(page.locator('.onboarding-interview dialog[open]')).to_have_count(0)
+                tools.locator('[data-move]').click()
+                box = root.bounding_box()
+                page.mouse.move(box['x'] + 30, box['y'] + 30)
+                page.mouse.down()
+                page.mouse.move(box['x'] + 50, box['y'] + 30, steps=4)
+                page.mouse.up()
+                assert root.bounding_box()['x'] == pytest.approx(box['x'] + 20, abs=1)
+                tools.locator('[data-move]').click()
+                tools.locator('[data-edit]').click()
+                expect(title_editor).to_be_focused()
+                title_editor.press('Escape')
+                outlet = root.locator('.canvas-child-outlet').bounding_box()
+                x, y = outlet['x'] + outlet['width'] / 2, outlet['y'] + outlet['height'] / 2
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x - 180, y + 38, steps=4)
+                page.mouse.up()
+                expect(tree.locator('.canvas-child-type-menu')).to_be_visible()
+                page.keyboard.press('Escape')
+                expect(tree.locator('.canvas-child-type-menu')).to_have_count(0)
+                root.get_by_role('button', name='Добавить узел').click()
                 page.screenshot(path=str(output / 'tree-node-actions-light.png'))
-                page.get_by_role('button', name='Добавить: Метод', exact=True).click()
-                editor = page.get_by_role('dialog', name='Добавить узел', exact=True)
-                expect(editor.get_by_label('Название', exact=True)).to_be_focused()
-                for width, height in [(1440, 1000), (1280, 750), (320, 640)]:
-                    page.set_viewport_size({'width': width, 'height': height})
-                    box = editor.bounding_box()
-                    assert box['width'] <= 480
-                    assert abs(box['x'] + box['width'] / 2 - width / 2) <= 1
-                    assert abs(box['y'] + box['height'] / 2 - height / 2) <= 1
-                    assert box['height'] <= height - 32
-                page.set_viewport_size({'width': 1280, 'height': 750})
-                page.screenshot(path=str(output / 'tree-add-node-centered-light.png'))
-                page.set_viewport_size({'width': 1440, 'height': 1000})
-                editor.get_by_label('Тип узла', exact=True).select_option('method')
-                editor.get_by_label('Название', exact=True).fill('Второй метод')
-                editor.get_by_role('button', name='Добавить узел', exact=True).click()
+                page.locator('.canvas-child-type-menu').get_by_role('button', name='Метод', exact=True).click()
+                editor = tree.locator('.canvas-inline-child')
+                field = editor.get_by_role('textbox', name='Содержимое узла')
+                expect(field).to_be_focused()
+                page.screenshot(path=str(output / 'tree-add-node-inline.png'))
+                field.press('Escape')
+                expect(editor).to_have_count(0)
+                root.click()
+                root.get_by_role('button', name='Добавить узел').click()
+                choice = page.locator('.canvas-child-type-menu').get_by_role('button', name='Метод', exact=True)
+                choice.hover()
+                expect(tree.locator('.canvas-child-ghost')).to_be_visible()
+                choice.click()
+                field.fill('Второй метод')
+                editor.get_by_role('button', name='Сохранить').click()
                 expect(editor).to_have_count(0)
                 expect(tree.locator('.map-node.method')).to_have_count(2)
                 textarea.fill('Сохрани ручные дополнения при уточнении описания.')
@@ -254,7 +296,7 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             expect(page.get_by_text('Общее направление объединяет несколько тем исследования.', exact=False)).to_be_visible()
             expect(page.locator('.onboarding-interview__messages strong').filter(has_text='Пришли короткое обозначение общего направления')).to_be_visible()
             expect(textarea).to_have_attribute('placeholder', 'Что думаешь о названии?')
-            expect(agent_select).to_be_hidden()
+            expect(agent_select).to_be_enabled()
             expect(page.get_by_role('button', name='Дерево подходит — продолжить')).to_be_hidden()
             if theme == 'light' and source == 'repository' and not failure:
                 page.screenshot(path=str(output / 'onboarding-program-required.png'))
@@ -265,16 +307,42 @@ def test_description_tree_brief_and_method_question(theme, source, scenario, mon
             assert len(requests) == before_empty
             textarea.fill('Название хорошее, но лучше ML')
             textarea.press('Enter')
-            expect(page.get_by_text('Тогда выбираем', exact=False)).to_be_visible()
+            expect(page.get_by_text('ML (машинное обучение)', exact=True)).to_be_visible()
             expect(page.get_by_role('button', name='Перейти к исследованию')).to_be_hidden()
             expect(textarea).to_have_attribute('placeholder', 'Да, нет или правка')
             if theme == 'light' and source == 'repository' and not failure:
                 page.screenshot(path=str(output / 'onboarding-program-confirmation.png'))
+            ready = page.locator('.onboarding-interview__row.is-ready .agent-chat-reply')
+            expect(ready).to_have_count(0)
             textarea.fill('да')
             textarea.press('Enter')
-            expect(page.get_by_role('button', name='Перейти к исследованию')).to_be_visible()
+            finish = page.get_by_role('button', name='Перейти к исследованию')
+            expect(finish).to_be_enabled()
+            expect(ready).to_have_count(1)
+            expect(ready).to_contain_text('Можно перейти к исследованию')
+            expect(ready).to_have_css('font-weight', '700')
+            normal = page.locator('.onboarding-interview__row.is-agent .agent-chat-reply').first
+            for prop in ('background-color', 'border-color'):
+                expect(ready).to_have_css(prop, normal.evaluate('(e, prop) => getComputedStyle(e).getPropertyValue(prop)', prop))
+            expect(finish).to_have_css('background-color', 'rgb(185, 36, 97)')
+            expect(finish).to_have_css('color', 'rgb(255, 255, 255)')
             if theme == 'light' and source == 'repository' and not failure:
                 page.screenshot(path=str(output / 'onboarding-program-confirmed.png'))
+            page.set_viewport_size({'width': 390, 'height': 844})
+            expect(ready).to_be_in_viewport(ratio=1)
+            expect(finish).to_be_in_viewport(ratio=1)
+            page.set_viewport_size({'width': 1440, 'height': 1000})
+            method = tree.locator('.map-node.method').first
+            method.click(button='right')
+            menu = tree.locator('.node-action-menu:popover-open')
+            expect(menu.get_by_text('Редактировать узел')).to_be_visible()
+            expect(menu.get_by_text('Удалить узел')).to_have_count(0)
+            page.keyboard.press('Escape')
+            initial = method.bounding_box()['width']
+            page.get_by_role('button', name='Уменьшить дерево').click()
+            assert method.bounding_box()['width'] < initial
+            page.get_by_role('button', name='Показать целиком').click()
+            assert method.bounding_box()['width'] == pytest.approx(initial, abs=1)
             page.route('**/api/desktop/onboarding/interview/finish', lambda route: route.fulfill(status=400, json={'detail': 'Проверка сохранения'}))
             with page.expect_request('**/api/desktop/onboarding/interview/finish') as saving:
                 page.get_by_role('button', name='Перейти к исследованию').click()

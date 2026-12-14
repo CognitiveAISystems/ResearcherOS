@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("theme", ["light"])
 @pytest.mark.parametrize("existing", ["git", "local", "interrupted"])
 def test_new_tree_uses_onboarding(theme, existing):
     class Handler(SimpleHTTPRequestHandler):
@@ -22,7 +22,7 @@ def test_new_tree_uses_onboarding(theme, existing):
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
-            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page = browser.new_page(locale="ru-RU", viewport={"width": 1440, "height": 1000})
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.route("**/api/**", lambda route: route.fulfill(json={
@@ -88,7 +88,8 @@ def test_new_tree_uses_onboarding(theme, existing):
                 assert not errors
                 for node in page.locator('.desktop-onboarding__tree-preview .map-node').all():
                     assert node.evaluate('(el) => getComputedStyle(el).position') == 'absolute'
-                assert node.evaluate('(el) => getComputedStyle(el).borderInlineStartWidth') == '16px'
+                    expect(node).to_have_css('border-inline-start-width', '16px')
+                    expect(node).to_have_css('background-image', 'none')
                 page.screenshot(path=str(output / f'existing-local-tree-{theme}.png'))
             expect(page.get_by_role("button", name="Создать новое дерево")).to_be_visible()
             page.get_by_role("button", name="Назад", exact=True).click()

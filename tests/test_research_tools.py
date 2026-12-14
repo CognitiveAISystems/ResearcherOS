@@ -385,3 +385,36 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_text("verified")
     finally:
         filesystem_scope._active.reset(token)
     assert report.read_text() == ("edited" if editor else "draft")
+
+
+def test_report_chat_publishes_only_own_done_finding(progress_card, monkeypatch, tmp_path):
+    from koi.agent_chat import conversations
+    from koi.adapters import done_research_queue as queue, rq_discoveries_feed as feed
+    from koi.projects import done_research_cli, done_research_auto
+    from koi.knowledge.summary import build_summary
+
+    run, project, ref = progress_card
+    monkeypatch.setattr(conversations, "find", lambda _: {"kind": "report", **ref})
+    monkeypatch.setattr(done_research_cli, "load_project", lambda *a, **kw: project)
+    monkeypatch.setattr(queue, "QUEUE_PATH", tmp_path / "queue.json")
+    monkeypatch.setattr(feed, "FEED_PATH", tmp_path / "feed.json")
+    args = {**ref, "conclusion": {"question": "Better?", "narrative": "No.", "answer": "Score +1"}}
+    with pytest.raises(ValueError, match="completed"):
+        research_tools.perform(run, "conclusion", args)
+    for task in ("Prepare", "Evaluate"):
+        research_tools.perform(run, "complete_subtask", {**ref, "task": task})
+    research_tools.perform(run, "update_card", {**ref, "column_id": "done"})
+    queue.enqueue_done_card("demo", "board", "card")
+    with pytest.raises(ValueError, match="за область"):
+        research_tools.perform(run, "conclusion", {**args, "card_id": "other"})
+    with pytest.raises(ValueError):
+        research_tools.perform(run, "conclusion", {**ref, "conclusion": {}})
+    assert queue.list_pending()
+    result = research_tools.perform(run, "conclusion", args)
+    assert not queue.list_pending()
+    assert research_tools.perform(run, "conclusion", args) == result
+    assert len(feed.list_feed()) == 1
+    assert feed.list_feed()[0]["question_id"] == result["question_id"]
+    done_research_auto.publish_conclusion("demo", "board", "card", {"question":"Stale", "narrative":"Yes"}, automatic=True)
+    findings = build_summary(project, report_index={}, documents=[], recent_log=[])["findings"]
+    assert [(q["card_id"], q["narrative"]) for q in findings] == [("card", "No.")]

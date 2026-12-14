@@ -21,6 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="chat-markdown.css" />
   <link rel="stylesheet" href="styles.css?v=20261111-permission-card" />
   <link rel="stylesheet" href="research-tools.css" />
   <link rel="stylesheet" href="app-shell.css" />
@@ -89,6 +90,10 @@
           <select id="tree-context-select" aria-label="Выбрать дерево"></select>
         </label>
       </div>
+      <span id="agent-edit-status" role="status" title="Агент работает · только просмотр" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+        <span class="sr-only">Агент работает · только просмотр</span>
+      </span>
     </nav>
     <div class="projects-drawer">
       <aside id="projects-sidebar" class="projects-sidebar" aria-label="Проекты">
@@ -177,18 +182,18 @@
           <p id="canvas-hint" class="sr-only" aria-live="polite"></p>
         </div>
         <nav class="workspace-dock" aria-label="Панель инструментов">
-          <a href="literature.html" id="btn-related-work" class="workspace-dock__item" title="Related work — литература и обзор статей" aria-label="Related work — литература и обзор статей">
+          <button type="button" id="btn-knowledge" class="workspace-dock__item" title="База знаний проекта" aria-label="База знаний проекта">
             <span class="liquid-icon liquid-icon--Copy" aria-hidden="true"></span>
-            <span class="workspace-dock__label">RelatedWork</span>
-          </a>
+            <span class="workspace-dock__label">Knowledge</span>
+          </button>
           <button type="button" id="btn-paper" class="workspace-dock__item" title="Черновик статьи (NeurIPS, PDF)" aria-label="Черновик статьи (NeurIPS, PDF)">
             <span class="liquid-icon liquid-icon--Edit" aria-hidden="true"></span>
             <span class="workspace-dock__label">PaperDraft</span>
           </button>
-          <button type="button" id="btn-knowledge" class="workspace-dock__item" title="База знаний проекта" aria-label="База знаний проекта">
+          <a href="literature.html" id="btn-related-work" class="workspace-dock__item" title="Related work — литература и обзор статей" aria-label="Related work — литература и обзор статей">
             <span class="liquid-icon liquid-icon--Book" aria-hidden="true"></span>
-            <span class="workspace-dock__label">Knowledge</span>
-          </button>
+            <span class="workspace-dock__label">RelatedWork</span>
+          </a>
           <button type="button" id="btn-project-canvas" class="workspace-dock__item" title="Холст дерева" aria-label="Холст дерева" aria-haspopup="dialog" disabled>
             <span class="liquid-icon liquid-icon--Graph" aria-hidden="true"></span>
             <span class="workspace-dock__label">Холст</span>
@@ -250,7 +255,6 @@
         <p id="agent-chat-form-status" class="agent-chat-form-status" role="status" aria-live="polite" hidden></p>
       </form>
     </div><nav id="agent-chat-conversations" class="conversation-sidebar" aria-label="Список чатов"></nav><div class="conversation-rail" role="group" aria-label="Инструменты разговора"><button type="button" id="global-glossary-settings" class="conversation-icon-button" aria-label="Словарь для всех деревьев" title="Словарь для всех деревьев"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H4Zm16 0h-4a3 3 0 0 0-3 3v14a4 4 0 0 1 4-3h3Z"/></svg></button><button type="button" class="conversation-icon-button conversation-nav-toggle" data-chat-navigation aria-label="Открыть список чатов" title="Открыть список чатов" aria-controls="agent-chat-conversations" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></button><button type="button" class="conversation-icon-button" data-current-project aria-label="Показывать только текущий проект" title="Показывать только текущий проект" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8Z"/></svg></button></div></div></aside>
-    <div id="koi-widgets-root" aria-live="polite"></div>
   </div>
 
   <!-- Настройки -->
@@ -354,13 +358,6 @@
           </button>
           <button type="button" id="btn-delete-node" class="btn btn-danger hidden">Удалить узел</button>
         </div>
-        <section id="node-pages-block" class="node-pages-block" aria-label="Мастер-отчёты">
-          <div class="node-pages-head">
-            <h3 class="node-pages-title">Мастер-отчёты</h3>
-            <button type="button" id="btn-add-master-page" class="btn btn-primary btn-small">+ Добавить</button>
-          </div>
-          <div id="node-pages-table" class="node-pages-table"></div>
-        </section>
       </div>
       <div id="add-child-block" class="add-child-block hidden">
         <h3 id="node-modal-title"></h3>
@@ -584,6 +581,7 @@
         </div><nav id="report-interview-conversations" class="conversation-sidebar" aria-label="Список чатов"></nav><div class="conversation-rail" role="group" aria-label="Инструменты разговора"><button type="button" class="conversation-icon-button conversation-nav-toggle" data-chat-navigation aria-label="Открыть список чатов" title="Открыть список чатов" aria-controls="report-interview-conversations" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></button><button type="button" id="report-interview-tab-activity" class="conversation-icon-button" aria-label="Журнал работы агента" title="Журнал работы агента" aria-pressed="false" aria-controls="report-interview-activity"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button></div></div></aside>
         <div class="report-document">
           <h2 id="card-report-card-title" class="inline-edit-title"></h2>
+          <div id="report-edit-note" class="agent-edit-note" role="status" hidden>Агент работает · только просмотр</div>
           <div id="card-report-tags" class="card-tags"></div>
           <div class="report-toolbar">
             <button type="button" id="report-agent-open" class="btn">Сформулировать постановку</button>
@@ -609,35 +607,6 @@
           <button type="button" id="card-report-save" class="btn btn-primary">Сохранить</button>
         </div>
       </footer>
-    </div>
-  </div>
-
-  <!-- Выбор / создание мастер-отчёта -->
-  <div id="master-page-pick-modal" class="modal hidden" role="dialog" aria-labelledby="master-page-pick-title">
-    <div class="modal-backdrop" data-close="master-page-pick-modal"></div>
-    <div class="modal-panel modal-panel--narrow">
-      <button type="button" class="modal-close" data-close="master-page-pick-modal" aria-label="Закрыть">×</button>
-      <p class="modal-type">Мастер-отчёт</p>
-      <h2 id="master-page-pick-title">Добавить к узлу</h2>
-      <div class="master-page-pick-actions">
-        <button type="button" id="btn-master-page-create" class="btn btn-primary">Создать пустой HTML</button>
-      </div>
-      <p class="master-page-pick-lead">или выбрать из <code>pages/</code>:</p>
-      <div id="master-page-pick-list" class="master-page-pick-list"></div>
-    </div>
-  </div>
-
-  <!-- Просмотр мастер-отчёта (HTML) -->
-  <div id="master-page-view-modal" class="modal hidden" role="dialog" aria-labelledby="master-page-view-title">
-    <div class="modal-backdrop" data-close="master-page-view-modal"></div>
-    <div class="modal-panel modal-panel--page">
-      <button type="button" class="modal-close" data-close="master-page-view-modal" aria-label="Закрыть">×</button>
-      <header class="master-page-view-header">
-        <p class="modal-type">Мастер-отчёт</p>
-        <h2 id="master-page-view-title" class="inline-edit-title"></h2>
-        <a id="master-page-view-open" class="btn btn-small" href="#" target="_blank" rel="noopener">Открыть в вкладке</a>
-      </header>
-      <iframe id="master-page-view-frame" class="master-page-view-frame" title="Мастер-отчёт"></iframe>
     </div>
   </div>
 
@@ -896,22 +865,8 @@
     aria-relevant="additions"
   ></div>
 
-  <dialog id="widgets-dialog" class="widgets-dialog" aria-labelledby="widgets-title" aria-describedby="widgets-description">
-    <button type="button" class="modal-close" data-widgets-close aria-label="Закрыть">×</button>
-    <h2 id="widgets-title">☆ Виджеты</h2>
-    <p id="widgets-description">Выберите, что показывать в рабочем пространстве.</p>
-    <input type="search" class="widgets-search" placeholder="Поиск виджета…" aria-label="Поиск виджета" />
-    <div class="widgets-list"></div>
-    <p class="widgets-status" role="status"></p>
-    <div class="widgets-actions">
-      <button type="button" class="btn widgets-reload">Обновить</button>
-      <button type="button" class="btn widgets-hide-all">Скрыть все</button>
-      <button type="button" class="btn btn-primary" data-widgets-close>Готово</button>
-    </div>
-  </dialog>
-
   <script type="module" src="desktop-onboarding.js"></script>
-  <script type="module" src="app.js?v=20261101node-actions"></script>
+  <script type="module" src="app.js?v=20261214workspace"></script>
   <script type="module" src="tooltips.js"></script>
 
   <script src="english.js"></script>

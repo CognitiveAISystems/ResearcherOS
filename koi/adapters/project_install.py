@@ -293,12 +293,23 @@ def repair_installed_research_links() -> None:
             logging.getLogger(__name__).warning("Could not link %s: %s", worktree, exc)
 
 
+def link_directory(link: Path, target: Path, *, relative: bool = False) -> None:
+    if os.name == "nt":
+        # Directory junctions do not require the Windows symlink privilege.
+        import _winapi
+
+        _winapi.CreateJunction(str(target.resolve()), str(link))
+    else:
+        link.symlink_to(os.path.relpath(target, link.parent) if relative else target, target_is_directory=True)
+
+
 def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
     # The single code-side shortcut belongs to the primary tree.
     if branch.startswith("koi/research-") and branch.removeprefix("koi/research-").isdigit():
         return
     link = code_root / "koi-research"
-    if link.is_symlink():
+    linked = link.is_symlink() or (os.name == "nt" and link.is_junction())
+    if linked:
         if link.resolve() != worktree.resolve():
             raise ValueError(f"{link} points to a different worktree")
     elif link.exists():
@@ -307,6 +318,9 @@ def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
     _ensure_gitignore(code_root, "/koi-research")
     if _run_git(code_root, "check-ignore", "--quiet", "--", link.name).returncode:
         raise ValueError(f"{link} must be untracked and ignored before linking")
+
+    if not linked:
+        link_directory(link, worktree, relative=True)
 
     agents = code_root / "AGENTS.md"
     note = (
@@ -320,8 +334,6 @@ def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
     if note not in existing:
         with agents.open("a", encoding="utf-8") as file:
             file.write(("\n\n" if existing else "") + note + "\n")
-    if not link.is_symlink():
-        link.symlink_to(os.path.relpath(worktree, code_root), target_is_directory=True)
 
 
 def _remove_worktree(repo: Path, path: Path) -> None:

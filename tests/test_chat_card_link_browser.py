@@ -52,7 +52,7 @@ async def smoke(url):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         await page.route('https://**/*', lambda route: route.abort())
-        await page.goto(url+'?desktop=1', wait_until='networkidle')
+        await page.goto(url+'?desktop=1', wait_until='load')
         await page.locator('.research-program[data-focus-key=program-global]').click()
         await page.locator(f'.research-chat-entries [data-conversation="{general["id"]}"]').click()
         await page.wait_for_function('document.querySelector("#agent-chat-log")?.textContent.includes("Ответ без привязки")')
@@ -79,7 +79,7 @@ async def smoke(url):
         for theme in ('light', 'dark'):
             await page.evaluate('theme=>document.documentElement.dataset.theme=theme', theme)
             await page.screenshot(path=str(output/f'created-{theme}.png'))
-        await page.reload(wait_until='networkidle')
+        await page.reload(wait_until='load')
         await page.locator('.lab-project-frame[data-project-id=demo]').focus()
         await page.keyboard.press('Enter')
         await page.locator('.research-program[data-focus-key=program-agents]').click()
@@ -146,10 +146,10 @@ async def smoke(url):
 
         copied = await browser.new_page()
         copied.on('pageerror', lambda error: errors.append(str(error)))
-        await copied.goto(url+href, wait_until='networkidle')
+        await copied.goto(url+href, wait_until='load')
         await copied.locator('#card-report-modal:not(.hidden)').wait_for()
         assert await copied.locator('#card-report-card-title').inner_text() == 'Проверка чатов'
-        await copied.reload(wait_until='networkidle')
+        await copied.reload(wait_until='load')
         await copied.locator('#card-report-modal:not(.hidden)').wait_for()
         await copied.keyboard.press('Escape')
         await copied.locator('#kanban-modal:not(.hidden)').wait_for()
@@ -160,7 +160,7 @@ async def smoke(url):
         response = await page.request.delete(url+'api/projects/demo/boards/board/cards/card')
         assert response.ok
         missing = await browser.new_page()
-        await missing.goto(url+href, wait_until='networkidle')
+        await missing.goto(url+href, wait_until='load')
         await missing.wait_for_function('document.body.textContent.includes("Не удалось открыть карточку.")')
         assert await missing.locator('#card-report-modal').is_hidden()
         await missing.close()

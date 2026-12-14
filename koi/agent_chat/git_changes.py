@@ -475,6 +475,12 @@ def _execute(mount, state, action):
     if conflicts:
         paths = ", ".join(path for path in conflicts.splitlines() if _safe(path))
         raise MergeConflict(f"Входящие коммиты получены. Не удалось совместить локальные правки в файлах: {paths}. Какие версии сохранить для этих файлов: локальные или входящие? Git сохранил резервную копию локальных правок.")
+    # Compare local commits: fetch may already have advanced the remote ref.
+    try:
+        from koi.projects.sync import _discover_ref_changes
+        _discover_ref_changes(state["head"], _git(cwd, "rev-parse", "HEAD"), cwd)
+    except Exception:
+        log.exception("Failed to record discoveries after merge for %s", mount.project_id)
     return "Изменения объединены. Отправка в Git не выполнялась."
 
 

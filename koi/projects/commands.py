@@ -328,6 +328,19 @@ def create_card(project_id: str, board_id: str, command: CreateCardCommand) -> P
     return project
 
 
+def start_card(project_id: str, board_id: str, card_id: str) -> bool:
+    """Start or reopen a card on /run without resetting an existing run."""
+    project = _require_project(project_id)
+    board = _require_board(project, board_id)
+    card = _require_card(board, card_id)
+    if card.column_id == "running":
+        return False
+    if card.column_id not in ("backlog", "done"):
+        raise ValueError("Unknown card column")
+    _apply_card_update(project, board, card, UpdateCardCommand(column_id="running"))
+    return True
+
+
 def update_card(
     project_id: str,
     board_id: str,
@@ -337,6 +350,11 @@ def update_card(
     project = _require_project(project_id)
     board = _require_board(project, board_id)
     card = _require_card(board, card_id)
+    return _apply_card_update(project, board, card, command)
+
+
+def _apply_card_update(project: Project, board: KanbanBoard, card: ExperimentCard, command: UpdateCardCommand) -> Project:
+    project_id, board_id, card_id = project.id, board.id, card.id
     old_title = card.title
     old_column = card.column_id
     dependencies_changed = False

@@ -11,7 +11,7 @@ from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from koi.adapters.agent_backends import CLI_AGENTS, run_agent
+from koi.adapters.agent_backends import AgentBackendError, CLI_AGENTS, run_agent
 from koi.adapters.agent_process import AgentCancelled
 from koi.agent_chat import live, research
 
@@ -132,9 +132,12 @@ def execute(run_id, task, *, timeout=1800):
             if message:
                 research.update(agent_id, 'running', message)
         from koi.agent_chat.filesystem_scope import for_conversation
+        options = {}
+        if item.get("cli_agent") == backend and item.get("cli_model"):
+            options["model"] = item["cli_model"]
         with for_conversation(run["conversation_id"]):
             result, _ = run_agent(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, backend=backend,
-                                  delegation=(run_id, agent_id),
+                                  delegation=(run_id, agent_id), **options,
                                   on_started=lambda pid: research.attach_handle(agent_id, pid, group_owner=True),
                                   on_event=lambda event: receive(_message(event)),
                                   is_cancelled=lambda: research.participant_cancelled(run_id, parent_id))
@@ -145,6 +148,9 @@ def execute(run_id, task, *, timeout=1800):
         research.update(agent_id, 'completed', 'Исполнитель вернул результат; требуется проверка координатора', result=result)
     except AgentCancelled:
         research.update(agent_id, 'cancelled', 'Исполнитель остановлен')
+    except AgentBackendError as exc:
+        message = str(exc) if backend == "codex" else "Исполнитель не смог завершить запрос"
+        research.update(agent_id, 'failed', message, result=str(exc))
     except Exception as exc:
         research.update(agent_id, 'failed', f'Ошибка исполнителя: {type(exc).__name__}', result=str(exc))
     return next(p for p in research.participants(run['conversation_id']) if p['id'] == agent_id)

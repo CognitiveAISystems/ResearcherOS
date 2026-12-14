@@ -523,6 +523,8 @@ def pull_mount(
                 "message": err,
                 "rq_discoveries": [],
             }
+        # Fetch already advanced origin. Compare the worktree before and after acceptance.
+        ref_before = _local_worktree_ref(wt, "HEAD")
         merged = _run_git(wt, "merge", "--ff-only", f"origin/{branch}")
         if merged.returncode != 0:
             err = _git_error(merged)
@@ -557,10 +559,12 @@ def pull_mount(
         if merged_md != post_pull_project_md:
             project_md.write_text(merged_md, encoding="utf-8")
 
-    ref_after = _remote_sync_ref(repo, branch) or ref_before
+    discovery_root = _koi_git_cwd(mount)
+    ref_after = (_local_worktree_ref(discovery_root, "HEAD") if is_under_tree(mount.koi_root)
+                 else _remote_sync_ref(repo, branch)) or ref_before
     discoveries: list[dict] = []
-    if ref_before != ref_after and discover_ref_changes is not None:
-        discoveries = discover_ref_changes(ref_before, ref_after, repo)
+    if ref_before and ref_before != ref_after and discover_ref_changes is not None:
+        discoveries = discover_ref_changes(ref_before, ref_after, discovery_root)
 
     return {
         "ok": True,

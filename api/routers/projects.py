@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from threading import Lock
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -27,7 +27,29 @@ from koi.projects import live as live_queries
 from koi.projects import reports as report_commands
 from koi.projects.views import project_to_client
 
-router = APIRouter(tags=["projects"])
+
+def check_agent_edit(request: Request):
+    if request.method not in ("PUT", "PATCH", "DELETE", "POST"):
+        return
+    params = request.path_params
+    # Canvas patches are applied and persisted by the browser itself.
+    if "project_id" not in params or request.scope["route"].path.endswith("/canvas"):
+        return
+    from koi.agent_chat.editing import active_edits
+
+    for edit in active_edits():
+        if edit["project_id"] != params["project_id"] or edit["area"] != "tree":
+            continue
+        if "board_id" in params and edit["board_id"] and edit["board_id"] != params["board_id"]:
+            continue
+        if "board_id" in params and edit["card_id"] and edit["card_id"] != params.get("card_id"):
+            continue
+        if edit["board_id"] and "/nodes" in request.scope["route"].path and request.method != "DELETE":
+            continue
+        raise HTTPException(409, "Агент работает. Дождитесь завершения перед сохранением.")
+
+
+router = APIRouter(tags=["projects"], dependencies=[Depends(check_agent_edit)])
 
 
 @router.get("/projects")

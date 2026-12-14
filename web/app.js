@@ -1,3 +1,4 @@
+import { formatAgentChatReply } from "./chat-markdown.js";
 import { activeVoiceRecording, initVoiceInput, readChatAttachment } from "./chat-input-tools.js";
 import { mountKnowledgeEditor } from "./knowledge-editor.js";
 import { mountKnowledgeDashboard } from "./knowledge-dashboard.js";
@@ -10,7 +11,7 @@ import { projectTreeNodes } from "./tree-projection.js";
 import { EDGE_LABELS, edgeCaption, edgeLabelHeight, treeEdgeDefs, appendTreeEdge } from "./tree-edges.js";
 import { renderMessageCard, ChatConversations } from "./chat-conversations.js";
 import { ResearchChatNavigation } from "./research-chat-navigation.js";
-import { initAppVariant, usesChatNavigation, preserveVariantDrafts, restoreVariantDrafts } from "./app-variant.js";
+import { initAppVariant, usesChatNavigation, preserveVariantDrafts, restoreVariantDrafts } from "./app-variant.js?v=20261214";
 import { attachReportChatResize, attachMainChatResize } from "./report-chat-resize.js";
 import { createPaperPreview } from "./paper-pdf-preview.js";
 import { bindPaperSelectionActions, formatPaperReferences, paperSourceReference, parsePaperRange } from "./paper-selection.js";
@@ -42,11 +43,10 @@ import {
   hideKoiLoader,
 } from "./koi-loader.js";
 import { ProjectAttention, projectProximity } from "./project-attention.js";
-import { MindmapCamera, openNodeMenu } from "./lab-canvas.js";
+import { mountChildOutlet, canvasTools, bindCanvasTitle, showChildTypes, canvasChildForm, MindmapCamera, openNodeMenu, treeNodeSize } from "./lab-canvas.js";
 import { LabNavigation } from "./lab-navigation.js";
 import { renderMarkdown } from "./markdown.js";
 import { initImageLightbox } from "./image-lightbox.js?v=20260703b";
-import { initWidgets } from "./widgets-loader.js?v=20261007widgets";
 import {
   METHOD_ACTIVITY_H,
   bindMethodActivityZoomPreview,
@@ -157,13 +157,11 @@ function applyHubReadonlyChrome() {
   document.body.classList.add("hub-readonly");
   for (const id of [
     "btn-sync",
-    "btn-widgets",
     "btn-new-project",
     "btn-agent-chat",
     "btn-knowledge",
     "btn-related-work",
     "btn-paper",
-    "koi-widgets-root",
     "btn-rq-bell",
     "card-live-modal",
   ]) {
@@ -256,7 +254,6 @@ const TYPE_ORDER = {
   experiment: 5,
 };
 
-const EXP_SIZE = 48;
 function canShowAddButton(node) {
   return allowedChildTypes(node.node_type).length > 0;
 }
@@ -264,10 +261,6 @@ function canShowAddButton(node) {
 function shouldShowAddSlot(node) {
   return canShowAddButton(node) && allowedChildTypes(node.node_type).length > 0;
 }
-
-// Match the card's title box in app-shell.css so the tree reserves space for wrapped titles.
-const CARD_WIDTH = 300;
-const CARD_TITLE_WIDTH = 246;
 
 const RQ_IMPORTANCE_FILTER_KEY = "koi-rq-importance-min";
 const RQ_IMPORTANCE_FILTER_OPTIONS = [
@@ -312,53 +305,8 @@ let labWorldLayoutFull = null;
 const runningAuthorsByProject = new Map();
 let labWorldLayout = null;
 
-let _measureCtx;
-
-function measureCtx() {
-  if (!_measureCtx) {
-    const canvas = document.createElement("canvas");
-    _measureCtx = canvas.getContext("2d");
-  }
-  return _measureCtx;
-}
-
-function wrapTitleLines(title, maxInnerW) {
-  const ctx = measureCtx();
-  ctx.font = "400 14px Inter, system-ui, sans-serif";
-  const words = (title || "").split(/\s+/).filter(Boolean);
-  if (!words.length) return [""];
-
-  const lines = [];
-  let line = "";
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(test).width > maxInnerW) {
-      lines.push(line);
-      line = "";
-    }
-    if (ctx.measureText(word).width > maxInnerW) {
-      for (const character of word) {
-        if (line && ctx.measureText(line + character).width > maxInnerW) {
-          lines.push(line);
-          line = "";
-        }
-        line += character;
-      }
-    } else {
-      line = line ? `${line} ${word}` : word;
-    }
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
 function computeNodeSize(node) {
-  if (node.node_type === "experiment") {
-    return { w: EXP_SIZE, h: EXP_SIZE, round: "50%" };
-  }
-
-  const lines = wrapTitleLines(displayTitle(node), CARD_TITLE_WIDTH);
-  return { w: CARD_WIDTH, h: Math.max(84, 32 + lines.length * 22), round: "10px" };
+  return treeNodeSize(node.node_type, displayTitle(node));
 }
 
 function buildSizeCache() {
@@ -371,60 +319,6 @@ function buildSizeCache() {
 
 function nodeSize(node) {
   return state.nodeSizes[node.id] || computeNodeSize(node);
-}
-
-function formatAgentChatInline(text) {
-  let s = escapeHtml(text);
-  s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/__(.+?)__/g, "<strong>$1</strong>");
-  s = s.replace(/\*(.+?)\*/g, "<em>$1</em>");
-  s = s.replace(/_(.+?)_/g, "<em>$1</em>");
-  s = s.replace(
-    /(https?:\/\/[^\s<]+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
-  return s;
-}
-
-function formatAgentChatReply(text) {
-  const src = text || "";
-  const stages = /(?:^|\n)```setup-progress[ \t]*\n([\s\S]*?)(?:\n```[ \t]*(?=\n|$)|$)/g;
-  let html = "";
-  let last = 0;
-  for (const match of src.matchAll(stages)) {
-    html += formatAgentChatText(src.slice(last, match.index).replace(/\n+$/, ""));
-    if (match[1].trim()) html += `<div class="agent-chat-progress">${escapeHtml(match[1].trim())}</div>`;
-    last = match.index + match[0].length;
-  }
-  return html + formatAgentChatText(last ? src.slice(last).replace(/^\n+/, "") : src);
-}
-
-function formatAgentChatText(text) {
-  const src = text || "";
-  const parts = [];
-  let last = 0;
-  const codeRe = /`([^`\n]+)`/g;
-  let match;
-  while ((match = codeRe.exec(src)) !== null) {
-    if (match.index > last) {
-      parts.push({ type: "text", value: src.slice(last, match.index) });
-    }
-    parts.push({ type: "code", value: match[1] });
-    last = match.index + match[0].length;
-  }
-  if (last < src.length) parts.push({ type: "text", value: src.slice(last) });
-
-  const body = parts.length
-    ? parts
-        .map((part) =>
-          part.type === "code"
-            ? `<code>${escapeHtml(part.value)}</code>`
-            : formatAgentChatInline(part.value)
-        )
-        .join("")
-    : formatAgentChatInline(src);
-
-  return body.replace(/\n/g, "<br>");
 }
 
 function escapeHtml(s) {
@@ -1882,6 +1776,12 @@ function positionsBBox(positions, groups) {
 }
 
 function computeProjectLayout(project) {
+  // Preview only in the layout. Save, navigation and editing use persisted nodes.
+  const draft = agentEdits.find(edit => edit.project_id === project.id && edit.draft)?.draft;
+  if (draft && project.nodes.some(n => n.id === draft.parent_id) &&
+      !project.nodes.some(n => n.parent_id === draft.parent_id && n.title.trim() === draft.title.trim())) {
+    project = {...project, nodes: [...project.nodes, {...draft, id: "__review-draft__", reviewDraft: true}]};
+  }
   return withProject(project, () => {
     buildSizeCache();
     const trees = buildTree(projectTreeNodes(project.nodes));
@@ -2263,7 +2163,7 @@ function updateCanvasOrganizer() {
   tools.querySelector("[data-group]").disabled = organizer.selection.size < 2 || Boolean(organizer.view);
   tools.querySelector("[data-leave]").hidden = !organizer.view;
   tools.querySelector("[data-ungroup]").hidden = !organizer.view;
-  tools.hidden = isHubMode() || (!organizer.view && !organizer.selection.size && !selectedGroup);
+  tools.hidden = isHubMode() || agentEditingTree(organizer.selectionProject) || (!organizer.view && !organizer.selection.size && !selectedGroup);
   for (const wrap of document.querySelectorAll(".node-wrap[data-node-id]")) {
     const active = wrap.dataset.projectId === organizer.selectionProject && organizer.selection.has(wrap.dataset.nodeId);
     wrap.classList.toggle("is-group-selected", active);
@@ -2285,91 +2185,9 @@ function selectCanvasNode(project, node, toggle = false) {
 
 // ResearchOS.html's .out gesture: a loose link dropped on the canvas opens
 // the same child editor as the plus, on the side chosen by the pointer.
-function mountChildOutlet(wrap, project, parent) {
-  const outlet = document.createElement("button");
-  outlet.type = "button";
-  outlet.className = "canvas-child-outlet";
-  outlet.setAttribute("aria-label", "Создать связанный узел");
-  outlet.onclick = event => {
-    event.stopPropagation();
-    if (event.detail === 0) {
-      selectCanvasNode(project, parent);
-      openInlineChild(project, parent, wrap);
-    }
-  };
-  outlet.onpointerdown = event => {
-    if (event.button !== 0 || !event.isPrimary) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const viewport = document.getElementById("mindmap-viewport");
-    const edges = document.getElementById("edges");
-    const line = document.createElementNS(edges.namespaceURI, "line");
-    const rect = outlet.getBoundingClientRect();
-    const origin = new DOMPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-    const inverse = edges.getScreenCTM().inverse();
-    const start = origin.matrixTransform(inverse);
-    line.setAttribute("class", "canvas-pending-link");
-    line.setAttribute("marker-end", "url(#lab-edge-topic)");
-    line.setAttribute("x1", start.x);
-    line.setAttribute("y1", start.y);
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    const cleanup = () => {
-      controller.abort();
-      line.remove();
-      if (outlet.hasPointerCapture(event.pointerId)) outlet.releasePointerCapture(event.pointerId);
-    };
-    const move = pointer => {
-      if (pointer.pointerId !== event.pointerId) return;
-      const end = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(inverse);
-      line.setAttribute("x2", end.x);
-      line.setAttribute("y2", end.y);
-    };
-    move(event);
-    edges.append(line);
-    outlet.setPointerCapture(event.pointerId);
-    outlet.addEventListener("pointermove", move, options);
-    outlet.addEventListener("lostpointercapture", cleanup, options);
-    window.addEventListener("blur", cleanup, options);
-    document.addEventListener("keydown", key => {
-      if (key.key === "Escape") cleanup();
-    }, options);
-    outlet.addEventListener("pointerup", end => {
-      if (end.pointerId !== event.pointerId) return;
-      const target = document.elementFromPoint(end.clientX, end.clientY);
-      const moved = Math.hypot(end.clientX - event.clientX, end.clientY - event.clientY) > 5;
-      if (!moved || !viewport.contains(target) || target?.closest(".node-wrap, .lab-navigation, button:not(.lab-project-frame)")) {
-        cleanup();
-        return;
-      }
-      move(end);
-      controller.abort();
-      outlet.releasePointerCapture(end.pointerId);
-      selectCanvasNode(project, parent);
-      const menu = openInlineChild(project, parent, wrap, {
-        x: end.clientX, y: end.clientY, side: end.clientX < origin.x ? "left" : "right",
-      });
-      if (menu) menu.addEventListener("beforetoggle", e => {
-        if (e.newState === "closed") line.remove();
-      });
-      else line.remove();
-    }, options);
-  };
-  wrap.append(outlet);
-}
-
 function openInlineChild(project, parent, wrap, drop = null) {
   const types = allowedChildTypes(parent.source_node?.node_type || parent.node_type);
   if (!types.length || document.querySelector(".canvas-inline-child")) return;
-  const previous = document.getElementById("canvas-child-type-menu");
-  if (previous) { previous.hidePopover(); previous.remove(); }
-  const menu = document.createElement("div");
-  menu.id = "canvas-child-type-menu";
-  menu.className = "ctx canvas-child-type-menu";
-  menu.popover = "auto";
-  const heading = document.createElement("h5");
-  heading.textContent = drop ? "Создать связанный узел" : "Тип нового узла";
-  menu.append(heading);
   let ghost;
   const removeGhost = () => { ghost?.remove(); ghost = null; };
   function previewChild(type) {
@@ -2388,35 +2206,9 @@ function openInlineChild(project, parent, wrap, drop = null) {
     ghost.style.top = `${region.y + y}px`;
     layer.append(ghost);
   }
-  menu.addEventListener("pointerleave", removeGhost);
-  for (const type of types) {
-    const option = document.createElement("button");
-    option.type = "button";
-    const swatch = document.createElement("span");
-    swatch.className = `sw graph-color-${type}`;
-    swatch.setAttribute("aria-hidden", "true");
-    option.append(swatch, TYPE_LABELS[type] || type);
-    option.addEventListener("pointerenter", () => previewChild(type));
-    option.onclick = () => {
-      removeGhost();
-      menu.hidePopover();
-      startCanvasChildDraft(project, parent, wrap, type, drop?.side);
-    };
-    menu.append(option);
-  }
-  document.getElementById("mindmap").append(menu);
-  const anchor = wrap.querySelector(".canvas-node-plus").getBoundingClientRect();
-  menu.addEventListener("toggle", ({ newState }) => {
-    if (newState !== "closed") return;
-    removeGhost();
-    menu.remove();
-  });
-  menu.showPopover();
-  const left = Math.max(8, Math.min(drop?.x ?? anchor.right + 8, innerWidth - menu.offsetWidth - 8));
-  const top = Math.max(8, Math.min(drop?.y ?? anchor.top - 10, innerHeight - menu.offsetHeight - 8));
-  menu.style.inset = `${top}px auto auto ${left}px`;
-  menu.querySelector("button")?.focus({ preventScroll: true });
-  return menu;
+  return showChildTypes(document.getElementById("mindmap"), wrap.querySelector(".canvas-node-plus"),
+    types, TYPE_LABELS, type => startCanvasChildDraft(project, parent, wrap, type, drop?.side),
+    drop, previewChild, removeGhost);
 }
 
 function canvasChildPlacement(project, parent, wrap) {
@@ -2445,10 +2237,7 @@ function startCanvasChildDraft(project, parent, wrap, type, side = "right") {
   const { placement, layer, region, nodeSizes, nodes, parentNode, draft } = context;
   const canvas = { x: labCamera.x, y: labCamera.y, scale: labCamera.scale };
   const previousSelection = [...organizer.selection];
-  const form = document.createElement("form");
-  form.className = `canvas-inline-child node editing graph-color-${type}`;
-  form.innerHTML = '<b></b><div class="card"><span contenteditable="plaintext-only" role="textbox" aria-label="Содержимое узла">Новый узел</span></div><div class="edit-actions"><button type="button" class="edit-cancel" title="Отменить (Esc)"><span class="liquid-icon liquid-icon--Cross" aria-hidden="true"></span>Отменить</button><button type="submit" class="edit-save" title="Сохранить (Ctrl+Enter)"><span class="liquid-icon liquid-icon--Confirm" aria-hidden="true"></span>Сохранить</button></div>';
-  form.querySelector("b").textContent = TYPE_LABELS[type] || type;
+  const form = canvasChildForm(type, TYPE_LABELS[type]);
   const title = form.querySelector("[contenteditable]");
   const save = form.querySelector(".edit-save");
   const source = parent.source_node || parent;
@@ -2622,16 +2411,7 @@ function enterCanvasSubgraph(group, placement) {
 }
 
 function mountCanvasOrganizer(root) {
-  const tool = (action, label, icon, hidden = false) =>
-    `<button type="button" data-${action} title="${label}" aria-label="${label}"${hidden ? " hidden" : ""}><span class="liquid-icon liquid-icon--${icon}" aria-hidden="true"></span></button>`;
-  root.insertAdjacentHTML("beforeend", `<div id="canvas-organizer-tools" class="tb" hidden>
-      ${tool("edit", "Редактировать", "Pencil")}
-      ${tool("move", "Переместить узлы на холсте", "Move")}
-      ${tool("group", "Создать сабграф", "CreateSubgraph")}
-      ${tool("type", "Сменить тип корневого узла", "ChangeKnotType")}
-      ${tool("ungroup", "Разгруппировать", "UngroupSubgraph", true)}
-      ${tool("leave", "Назад", "Quit", true)}
-    </div>`);
+  root.insertAdjacentHTML("beforeend", `<div id="canvas-organizer-tools" class="tb" hidden>${canvasTools()}</div>`);
   const topbar = document.querySelector(".topbar-row");
   if (topbar) {
     topbar.querySelector(".topbar-start").insertAdjacentHTML("afterend", `
@@ -2805,73 +2585,6 @@ function scheduleLabNavigationRender() {
   });
 }
 
-function filterGroupedForView(grouped) {
-  if (!grouped) return grouped;
-  const mode = getViewMode();
-  const hiddenMemberIds = hiddenCompositeMemberIds(grouped);
-
-  if (mode === "chief") {
-    return {
-      ...grouped,
-      groups: (grouped.groups || []).map((g) => ({
-        ...g,
-        projects: visibleProjectsForGroup(g, hiddenMemberIds),
-      })),
-    };
-  }
-
-  if (mode === "teamlead") {
-    const programId = findProgramIdForProject(grouped, state.project?.id) ?? "";
-    const groups = (grouped.groups || [])
-      .filter((g) => g.id === programId)
-      .map((g) => ({
-        ...g,
-        projects: visibleProjectsForGroup(g, hiddenMemberIds),
-      }));
-    const ungrouped = programId === "" ? [...(grouped.ungrouped || [])] : [];
-    return { ...grouped, groups, ungrouped };
-  }
-
-  const projectId = state.project?.id;
-  if (!projectId) {
-    return { ...grouped, groups: [], ungrouped: [] };
-  }
-  const groups = (grouped.groups || [])
-    .map((g) => {
-      const composites = (g.composites || []).filter(
-        (c) => compositeVirtualId(c.id) === projectId
-      );
-      const projects = (g.projects || []).filter((p) => p.id === projectId);
-      if (!composites.length && !projects.length) return null;
-      return {
-        ...g,
-        composites,
-        projects: projects.filter((p) => !hiddenMemberIds.has(p.id)),
-      };
-    })
-    .filter(Boolean);
-  const ungrouped = (grouped.ungrouped || []).filter((p) => p.id === projectId);
-  return { ...grouped, groups, ungrouped };
-}
-
-function getFilteredGrouped() {
-  return filterGroupedForView(state.lab?.grouped);
-}
-
-function projectIdsInGrouped(grouped) {
-  const ids = new Set();
-  if (!grouped) return ids;
-  const hidden = hiddenCompositeMemberIds(grouped);
-  for (const g of grouped.groups || []) {
-    for (const c of g.composites || []) ids.add(compositeVirtualId(c.id));
-    for (const p of g.projects || []) {
-      if (!hidden.has(p.id)) ids.add(p.id);
-    }
-  }
-  for (const p of grouped.ungrouped || []) ids.add(p.id);
-  return ids;
-}
-
 function layoutLaboratory(grouped, projectsById) {
   const programs = [];
   const placements = [];
@@ -2997,6 +2710,17 @@ function updateProjectAttention() {
       labCamera?.viewport.classList.contains("is-panning") || labCamera?._anim) {
     projectAttention.reset();
     return;
+  }
+  // A fitted row or overview can put a neighbour closer to the centre.
+  const region = labWorldLayoutFull?.projectRegions[state.project?.id];
+  if (region && getViewMode() !== "researcher") {
+    const view = labCamera.viewportWorldRect();
+    if (region.x >= view.x && region.y >= view.y &&
+        region.x + region.width <= view.x + view.width &&
+        region.y + region.height <= view.y + view.height) {
+      projectAttention.reset();
+      return;
+    }
   }
   const id = projectAttention.choose(state.project?.id, attentionProximity(), performance.now());
   if (id && id !== state.project?.id) activateAttentionProject(id);
@@ -3183,59 +2907,12 @@ function wireMapNodeTitle(el, node, open, activate = () => {}, selectOnClick = f
 }
 
 function wireInlineTitle(el, title, node, open, activate, selectOnClick, saveTitle, label, allowEmpty = false) {
-  let original, clickTimer;
-  let editing = false;
-  const finish = async (cancel = false, restoreFocus = false) => {
-    if (!editing) return;
-    editing = false;
-    const next = title.textContent.trim();
-    title.removeAttribute("contenteditable");
-    title.removeAttribute("role");
-    title.removeAttribute("aria-label");
-    title.textContent = original;
-    if (!cancel && (next || allowEmpty) && next !== node.title) {
-      activate();
-      await saveTitle(next);
-      if (!allowEmpty && el.isConnected && node.title === next) title.textContent = next;
-    }
-    if (restoreFocus && el.isConnected) el.focus();
-  };
-  el.addEventListener("click", event => {
-    event.stopPropagation();
-    clearTimeout(clickTimer);
-    if (!editing && event.detail < 2) {
-      if (selectOnClick || event.detail === 0) open();
-      else clickTimer = setTimeout(open, 350);
-    }
-  });
-  el.addEventListener("dblclick", event => {
-    event.preventDefault();
-    event.stopPropagation();
-    clearTimeout(clickTimer);
-    if (editing) return;
-    original = title.textContent;
-    editing = true;
-    title.textContent = node.title;
-    title.contentEditable = "plaintext-only";
-    title.setAttribute("role", "textbox");
-    title.setAttribute("aria-label", label);
-    title.focus();
-    const selection = window.getSelection();
-    selection.selectAllChildren(title);
-  });
-  title.addEventListener("keydown", event => {
-    if (!editing) return;
-    event.stopPropagation();
-    if (event.key === "Enter" || event.key === "Escape") {
-      event.preventDefault();
-      void finish(event.key === "Escape", true);
-    }
-  });
-  title.addEventListener("blur", () => void finish());
+  bindCanvasTitle(el, title, node, open, activate, selectOnClick, saveTitle, label, allowEmpty,
+    () => agentEditingTree(el.closest("[data-project-id]")?.dataset.projectId || state.project?.id));
 }
 
 function wireTreeName(title, getId, open) {
-  title.title = "Дважды щёлкните, чтобы изменить имя дерева";
+  if (title.textContent.trim()) title.title = "Дважды щёлкните, чтобы изменить имя дерева";
   const model = { get title() { return state.lab?.grouped.tree_names?.[getId()] || ""; } };
   wireInlineTitle(title, title, model, open, () => {}, false, async next => {
     const id = getId();
@@ -3337,6 +3014,23 @@ function mountMapNode(pos, layer, project, node, nodeSizes, preview) {
   el.style.width = `${size.w}px`;
   el.style.height = `${size.h}px`;
   el.style.borderRadius = size.round;
+  if (node.reviewDraft) {
+    wrap.classList.add("review-draft");
+    el.disabled = true;
+    const badge = document.createElement("strong");
+    badge.textContent = "Черновик";
+    el.querySelector(".node-label").append(" · ", badge);
+    wrap.append(el);
+    if (node.card_title) {
+      const card = document.createElement("div");
+      card.className = "review-card-title";
+      card.textContent = (document.documentElement.lang === "en" ? "Card · " : "Карточка · ") + node.card_title;
+      wrap.append(card);
+    }
+    layer.append(wrap);
+    state.nodeSizes = savedSizes;
+    return wrap;
+  }
   el.addEventListener("click", (event) => {
     if (!event.shiftKey || isHubMode()) return;
     event.preventDefault();
@@ -3353,7 +3047,7 @@ function mountMapNode(pos, layer, project, node, nodeSizes, preview) {
     }
     commitCanvas("Перемещены узлы", project.id, [...organizer.selection]);
   }, preview);
-  if (!isHubMode() && allowedChildTypes(node.source_node?.node_type || node.node_type).length) {
+  if (!isHubMode() && !agentEditingTree(project.id) && allowedChildTypes(node.source_node?.node_type || node.node_type).length) {
     const plus = document.createElement("button");
     plus.type = "button";
     plus.className = "plus canvas-node-plus";
@@ -3362,7 +3056,11 @@ function mountMapNode(pos, layer, project, node, nodeSizes, preview) {
     plus.innerHTML = '<span class="liquid-icon liquid-icon--Plus" aria-hidden="true"></span>';
     plus.onclick = () => openInlineChild(project, node, wrap);
     wrap.append(plus);
-    mountChildOutlet(wrap, project, node);
+    mountChildOutlet(wrap, document.getElementById("mindmap-viewport"), document.getElementById("edges"),
+      "lab-edge-topic", drop => {
+        selectCanvasNode(project, node);
+        return openInlineChild(project, node, wrap, drop);
+      });
   }
   wrap.appendChild(el);
   layer.appendChild(wrap);
@@ -3371,7 +3069,6 @@ function mountMapNode(pos, layer, project, node, nodeSizes, preview) {
   if (hasKanban) {
     appendKanbanBelow(wrap, node, project);
   }
-  mountNodePageIcons(wrap, project, node, activateProject);
   wireNodeWorkersHover(wrap, project, node);
   state.nodeSizes = savedSizes;
   return wrap;
@@ -3456,18 +3153,15 @@ function renderLabMindmap(options = {}) {
   const fullLayout = labWorldLayoutFull;
   if (!fullLayout) return;
 
-  const visibleIds = projectIdsInGrouped(getFilteredGrouped());
   labWorldLayout = fullLayout;
-  let visiblePlacements = fullLayout.placements.filter((p) =>
-    visibleIds.has(p.project.id)
-  );
-  if (!visiblePlacements.length && isTreeArchived(state.project?.id)) {
-    visiblePlacements = fullLayout.placements;
-  }
+  let visiblePlacements = fullLayout.placements;
   if (organizer.view) {
     const { group } = organizer.view;
     visiblePlacements = fullLayout.placements.filter(({ project }) => project.id === group.projectId);
-    if (!visiblePlacements.length) organizer.view = null;
+    if (!visiblePlacements.length) {
+      organizer.view = null;
+      visiblePlacements = fullLayout.placements;
+    }
   }
   visiblePlacements = visiblePlacements.map(placement => ({
     ...placement, positions: placement.visiblePositions, allPositions: placement.positions,
@@ -3498,8 +3192,8 @@ function renderLabMindmap(options = {}) {
     const name = document.createElement("span");
     name.className = "lab-project-frame__label";
     const treeName = state.lab.grouped.tree_names?.[placement.project.id];
-    name.textContent = `${row.title} · ${treeName || `дерево ${region.column + 1}`}`;
-    if (!isHubMode()) wireTreeName(name, () => placement.project.id, () => frame.click());
+    name.textContent = `${row.title} · ${treeName || treeNumberLabel(region.column + 1)}`;
+    if (!isHubMode() && !agentEditingTree(placement.project.id)) wireTreeName(name, () => placement.project.id, () => frame.click());
     frame.append(name);
     frame.setAttribute("aria-label", `Проект: ${region.title}`);
     frame.addEventListener("click", (e) => {
@@ -3509,7 +3203,7 @@ function renderLabMindmap(options = {}) {
       fitLabTree(region, true);
     });
     layer.appendChild(frame);
-    if (!isHubMode()) {
+    if (!isHubMode() && !agentEditingTree(placement.project.id)) {
       const actions = document.createElement("div");
       actions.className = "canvas-tree-actions";
       actions.style.left = `${region.x + region.width - 136}px`;
@@ -3690,7 +3384,7 @@ function updateViewChrome() {
   document.body.dataset.viewMode = mode;
   const current = {chief: "home", teamlead: "program", researcher: "tree"}[mode];
   for (const crumb of document.querySelectorAll("#tree-context [data-path-level]")) {
-    if (crumb.dataset.pathLevel === current) crumb.setAttribute("aria-current", "location");
+    if (!crumb.disabled && crumb.dataset.pathLevel === current) crumb.setAttribute("aria-current", "location");
     else crumb.removeAttribute("aria-current");
   }
   const modeSelect = document.getElementById("view-mode-select");
@@ -3940,7 +3634,6 @@ function renderMindmap(options = {}) {
     const wrap = mountNode(pos, el, size, hasKanban, n.id);
     mountNodeActions(wrap, state.project, n, () => {}, size.w);
     if (hasKanban) appendKanbanBelow(wrap, n);
-    mountNodePageIcons(wrap, state.project, n);
     wireNodeWorkersHover(wrap, state.project, n);
   });
 
@@ -3960,11 +3653,8 @@ function hideModal(id) {
     closeDeleteNodeConfirm(false);
     return;
   }
-  if (id === "master-page-view-modal") {
-    const frame = document.getElementById("master-page-view-frame");
-    if (frame) frame.src = "about:blank";
-  }
   document.getElementById(id).classList.add("hidden");
+  if (id === "knowledge-modal") finishKnowledgeVisit();
   if (id === "knowledge-modal" && new URLSearchParams(location.search).has("knowledge")) {
     const url = new URL(location.href);
     url.searchParams.delete("path");
@@ -4151,12 +3841,12 @@ async function refreshOpenReportFromServer(identity) {
     const data = await KoiApi.getCardReport(reportWriteProjectId(), state.reportBoardId, state.reportCardId);
     if (identity !== reportIdentity() || state.reportDirty || reportSaving || document.querySelector("#card-report-preview .report-block-input, #card-report-preview .report-block:focus-within")) return;
     const content = typeof data?.content === "string" ? data.content : "";
-    if (content && content !== editor.value && editor.value === reportLastSyncedContent) {
+    if (data.source !== "template" && content !== editor.value && editor.value === reportLastSyncedContent) {
       editor.value = content;
       reportLastSyncedContent = content;
       state.reportRelativePath = data.relative_path || state.reportRelativePath;
       updateReportPreview();
-      document.getElementById("report-save-status").textContent = "Постановка обновлена агентом";
+      document.getElementById("report-save-status").textContent = agentEditingReport() ? agentReadOnlyText : "Постановка обновлена агентом";
     }
   } catch { /* The next poll retries; keep the current editor contents. */ }
   finally { reportSyncBusy = false; }
@@ -4205,14 +3895,14 @@ function renderReportInterview() {
       ? `<div class="agent-chat-reply${item.answer_kind === "warning" ? " agent-chat-reply--warning" : ""}">${answerBody}</div>`
       : stuck
         ? `<div class="agent-chat-reply agent-chat-reply--warning">Агент не ответил. Консоль закрыта или агент остановился. Напишите сообщение ещё раз.</div>`
-        : (isProcessing && answering ? agentChatTypingHtml() : `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(agentChatPendingLabel(item))}</div>`);
+        : (isProcessing && answering ? agentChatTypingHtml(item) : `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(agentChatPendingLabel(item))}</div>`);
     article.innerHTML =
       `<div class="agent-chat-q-row">` +
-      `<p class="agent-chat-q">${escapeHtml(item.question)}</p>` +
+      `<div class="agent-chat-q">${formatAgentChatReply(item.question)}</div>` +
       agentChatDeliveryHtml(item) +
       `</div>` +
       answerHtml +
-      (pending && item.streaming ? agentChatTypingHtml() : "") +
+      (pending && item.streaming ? agentChatTypingHtml(item) : "") +
       agentChatCardLinkHtml(item, cardConversations?.row) +
       `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>`;
     if (item.proposal) {
@@ -4281,7 +3971,9 @@ async function sendReportInterview(event) {
     if (isResearchStart(question) && !researchScope) { setReportInterviewStatus(""); return; }
     const conversation = await cardConversations.ensure();
     if (identity !== reportIdentity()) return;
-    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: chatCliAgent("report-interview"), cli_model: chatCliModel("report-interview") });
+    const cliAgent = chatCliAgent("report-interview");
+    const cliModel = chatCliModel("report-interview");
+    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: cliAgent, cli_model: cliModel, ...codexOptions(cliAgent, cliModel) });
     if (identity !== reportIdentity()) return;
     input.value = command.purpose === "grill_me" ? "/grill-me " : "";
     input.setSelectionRange(input.value.length, input.value.length);
@@ -4368,6 +4060,7 @@ async function openLinkedReportMarkdown(knowledgePath) {
   try {
     const content = await KoiApi.getKnowledgeFile(state.project.id, knowledgePath);
     reportLinkedReadOnly = true;
+    document.getElementById("report-edit-note").hidden = true;
     getReportBlockEditor().readOnly = true;
     document.getElementById("report-agent-open").hidden = true;
     document.getElementById("report-agent-fab").hidden = true;
@@ -4504,6 +4197,7 @@ async function saveCardReport(force = false) {
   if (reportSaving) { await reportSaving; return saveCardReport(force); }
   if (isHubMode() || reportLinkedReadOnly || !state.reportCardId || !state.reportBoardId || !state.project) return true;
   if (!force && !state.reportDirty) return true;
+  if (agentEditingReport()) return false;
   clearTimeout(reportAutoSaveTimer);
   const editor = document.getElementById("card-report-editor");
   const content = editor.value;
@@ -4598,6 +4292,7 @@ async function openCardReport(card, board) {
     document.getElementById("report-agent-open").disabled = false;
     document.getElementById("report-agent-fab").disabled = false;
     document.getElementById("report-save-status").textContent = data.source === "template" ? "Новый документ" : "Сохранено";
+    syncAgentReportLock();
     reportContentPollTimer = setInterval(() => void refreshOpenReportFromServer(identity), 2500);
   } catch (err) {
     const msg = String(err?.message || err || "Не удалось загрузить отчёт");
@@ -4657,7 +4352,7 @@ function configureEdgeFields(form, parent, childType, node = null) {
 }
 
 function openEdgeEditor(node, anchor) {
-  if (isHubMode() || !anchor) return;
+  if (isHubMode() || !anchor || agentEditingTree(nodeWriteProjectId(node))) return;
   const comment = anchor.querySelector(".tree-edge-comment");
   if (!comment || comment.isContentEditable) return;
   const target = node.edge_source || node;
@@ -4865,6 +4560,7 @@ function wireInlineEdit({ display, input, getValue, setDisplay, onCommit }) {
   };
 
   const showEdit = () => {
+    if (agentEditingTree(state.project?.id)) return;
     input.value = getValue();
     display.classList.add("hidden");
     input.classList.remove("hidden");
@@ -4976,6 +4672,10 @@ function fillNodeEdit(node) {
   const glossary = document.getElementById("node-glossary-settings");
   glossary.hidden = isHubMode() || !node.board_id || !nodeWriteProjectId(node);
   glossary.onclick = () => openGlossary(nodeWriteProjectId(node));
+  const locked = agentEditingTree(state.project?.id);
+  document.getElementById("node-root-type").disabled = locked;
+  document.getElementById("btn-add-method").disabled = locked;
+  document.getElementById("btn-delete-node").disabled = locked;
   const rootLabel = document.getElementById("node-root-type-label");
   const rootSelect = document.getElementById("node-root-type");
   rootLabel.classList.toggle("hidden", !!node.parent_id || isHubMode());
@@ -4996,7 +4696,7 @@ function fillNodeEdit(node) {
     ""
   );
   updateNodeContentHint(node.node_type);
-  const descPlaceholder = NODE_TYPE_HELP[node.node_type]
+  const descPlaceholder = locked ? "" : NODE_TYPE_HELP[node.node_type]
     ? "Подробности (двойной клик)"
     : "Описание (двойной клик)";
   renderInlineDisplay(
@@ -5004,357 +4704,10 @@ function fillNodeEdit(node) {
     node.description || "",
     descPlaceholder
   );
-  void refreshNodePagesPanel(node.id, {
-    tableId: "node-pages-table",
-    addBtnId: "btn-add-master-page",
-  });
 }
 
-const PAGE_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm1 7V3.5L18.5 9H15zM8 13h8v2H8v-2zm0 4h8v2H8v-2zm0-8h5v2H8V9z"/></svg>`;
-const EYE_ON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5C21.27 7.61 17 4.5 12 4.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 .001 6.001A3 3 0 0 0 12 9z"/></svg>`;
-const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 6.5c2.76 0 5.26 1.18 7.02 3.08l1.45-1.45 1.41 1.41-18.4 18.4-1.41-1.41 3.1-3.1C3.43 15.35 1.9 13.8 1 12c1.73-4.39 6-7.5 11-7.5 1.1 0 2.16.17 3.16.48l-1.62 1.62A8.2 8.2 0 0 0 12 6.5zm0 11c-2.76 0-5.26-1.18-7.02-3.08l2.12-2.12A4.98 4.98 0 0 0 12 17c.9 0 1.74-.24 2.47-.66l1.55 1.55c-1.2.7-2.57 1.11-4.02 1.11zm3.54-2.12A5 5 0 0 0 9.12 9.46l1.5 1.5A3 3 0 0 1 14.04 14l1.5 1.38z"/></svg>`;
 const TREE_PULL_SVG = `<svg class="project-list__pull-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>`;
 const treeSyncingIds = new Set();
-const OPEN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zM5 5v14h14v-7h-2v5H7V7h5V5H5z"/></svg>`;
-const DETACH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z"/></svg>`;
-
-let _masterPagePickNodeId = null;
-
-function nodePagePins(project, nodeId) {
-  const pins = project?.page_pins || {};
-  return Array.isArray(pins[nodeId]) ? pins[nodeId] : [];
-}
-
-function mountNodePageIcons(wrap, project, node, activateProject) {
-  const pins = nodePagePins(project, node.id);
-  if (!pins.length) return;
-  const row = document.createElement("div");
-  row.className = "node-pages-triggers";
-  for (const pin of pins) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "node-page-trigger";
-    btn.title = pin.title || "Мастер-отчёт";
-    btn.setAttribute("aria-label", `Открыть мастер-отчёт «${pin.title || ""}»`);
-    btn.innerHTML = PAGE_ICON_SVG;
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      if (typeof activateProject === "function") activateProject();
-      else if (state.project?.id !== project.id) {
-        state.project = project;
-        setActiveProjectInList(project.id);
-      }
-      const ownerId =
-        pin.project_id ||
-        (!isCompositeVirtualId(project.id) ? project.id : null);
-      if (!ownerId) {
-        setStatus("Не удалось открыть мастер-отчёт: нет project_id", true);
-        return;
-      }
-      openMasterPageView(ownerId, pin.id, pin.title);
-    });
-    btn.addEventListener("mousedown", (e) => e.stopPropagation());
-    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    row.appendChild(btn);
-  }
-  wrap.appendChild(row);
-}
-
-function openMasterPageView(projectId, pageId, title) {
-  const url = KoiApi.pageFileUrl(projectId, pageId, "index.html");
-  document.getElementById("master-page-view-title").textContent =
-    title || "Мастер-отчёт";
-  const frame = document.getElementById("master-page-view-frame");
-  const link = document.getElementById("master-page-view-open");
-  if (frame) frame.src = url;
-  if (link) link.href = url;
-  showModal("master-page-view-modal");
-}
-
-function closeMasterPageView() {
-  const frame = document.getElementById("master-page-view-frame");
-  if (frame) frame.src = "about:blank";
-  hideModal("master-page-view-modal");
-}
-
-async function refreshNodePagesPanel(nodeId, { tableId, addBtnId }) {
-  const table = document.getElementById(tableId);
-  const addBtn = document.getElementById(addBtnId);
-  const block =
-    tableId === "kanban-pages-table"
-      ? document.getElementById("kanban-pages-block")
-      : document.getElementById("node-pages-block");
-  if (!table || !nodeId || !state.project) return;
-  // Hub: view hanging map pins only — no attach/manage UI inside node/kanban cards.
-  if (isHubMode()) {
-    block?.classList.add("hidden");
-    if (addBtn) addBtn.classList.add("hidden");
-    table.innerHTML = "";
-    return;
-  }
-  block?.classList.remove("hidden");
-  if (addBtn) {
-    addBtn.classList.remove("hidden");
-    addBtn.onclick = () => openMasterPagePickModal(nodeId);
-  }
-  table.innerHTML = `<p class="node-pages-empty">Загрузка…</p>`;
-  try {
-    const attachments = await listMergedNodePageAttachments(nodeId);
-    renderNodePagesTable(table, nodeId, attachments);
-  } catch (err) {
-    table.innerHTML = `<p class="node-pages-empty">${escapeHtml(err.message)}</p>`;
-  }
-}
-
-function renderNodePagesTable(table, nodeId, attachments) {
-  if (!attachments.length) {
-    table.innerHTML = `<p class="node-pages-empty">Нет прикреплённых мастер-отчётов.</p>`;
-    return;
-  }
-  table.innerHTML = "";
-  for (const item of attachments) {
-    const row = document.createElement("div");
-    row.className = "node-pages-row";
-    const main = document.createElement("div");
-    main.className = "node-pages-row-main";
-    const ownerLabel = item.project_id
-      ? `<span class="node-pages-row-slug">${escapeHtml(item.project_id)}</span>`
-      : "";
-    main.innerHTML = `
-      <span class="node-pages-row-title">${escapeHtml(item.title || item.page_id)}</span>
-      <span class="node-pages-row-slug">${escapeHtml(item.slug || "")}</span>
-      ${ownerLabel}`;
-    const actions = document.createElement("div");
-    actions.className = "node-pages-row-actions";
-
-    const openBtn = document.createElement("button");
-    openBtn.type = "button";
-    openBtn.className = "node-pages-icon-btn";
-    openBtn.title = "Открыть";
-    openBtn.innerHTML = OPEN_SVG;
-    openBtn.addEventListener("click", () => {
-      const ownerId =
-        item.project_id ||
-        pagesWriteProjectId(nodeId) ||
-        (!isCompositeVirtualId(state.project?.id) ? state.project.id : null);
-      if (!ownerId) {
-        setStatus("Не удалось открыть мастер-отчёт: нет project_id", true);
-        return;
-      }
-      openMasterPageView(ownerId, item.page_id, item.title);
-    });
-
-    const eyeBtn = document.createElement("button");
-    eyeBtn.type = "button";
-    eyeBtn.className = `node-pages-icon-btn${item.visible ? " is-on" : ""}`;
-    eyeBtn.title = item.visible ? "Скрыть с карты" : "Показать на карте";
-    eyeBtn.innerHTML = item.visible ? EYE_ON_SVG : EYE_OFF_SVG;
-    eyeBtn.disabled = isHubMode();
-    eyeBtn.addEventListener("click", () =>
-      void toggleNodePageVisible(
-        nodeId,
-        item.page_id,
-        !item.visible,
-        item.project_id
-      )
-    );
-
-    const detachBtn = document.createElement("button");
-    detachBtn.type = "button";
-    detachBtn.className = "node-pages-icon-btn";
-    detachBtn.title = "Открепить от узла";
-    detachBtn.innerHTML = DETACH_SVG;
-    detachBtn.disabled = isHubMode();
-    detachBtn.addEventListener("click", () =>
-      void detachNodePage(nodeId, item.page_id, item.project_id)
-    );
-
-    actions.append(openBtn, eyeBtn, detachBtn);
-    row.append(main, actions);
-    table.appendChild(row);
-  }
-}
-
-async function reloadProjectPagePins() {
-  if (!state.project) return;
-  try {
-    if (isCompositeView()) {
-      const memberIds = pagesMemberProjectIds();
-      const merged = {};
-      await Promise.all(
-        memberIds.map(async (pid) => {
-          try {
-            const data = await KoiApi.listPages(pid);
-            const pins = data.pins || {};
-            for (const [nodeId, items] of Object.entries(pins)) {
-              if (!Array.isArray(items)) continue;
-              const bucket = merged[nodeId] || (merged[nodeId] = []);
-              for (const pin of items) {
-                bucket.push({
-                  id: pin.id,
-                  title: pin.title || "",
-                  project_id: pid,
-                });
-              }
-            }
-          } catch {
-            /* ignore */
-          }
-        })
-      );
-      state.project.page_pins = merged;
-    } else {
-      const data = await KoiApi.listPages(state.project.id);
-      state.project.page_pins = data.pins || {};
-    }
-    if (state.lab?.projectsById?.[state.project.id]) {
-      state.lab.projectsById[state.project.id].page_pins = state.project.page_pins;
-    }
-  } catch {
-    /* keep previous pins */
-  }
-}
-
-async function toggleNodePageVisible(nodeId, pageId, visible, projectId) {
-  if (!state.project || isHubMode()) return;
-  const ownerId = projectId || pagesWriteProjectId(nodeId);
-  if (!ownerId) {
-    setStatus("Project not found", true);
-    return;
-  }
-  setStatus(visible ? "Показываем на карте…" : "Скрываем с карты…");
-  try {
-    await KoiApi.setNodePageVisible(ownerId, nodeId, pageId, visible);
-    await reloadProjectPagePins();
-    await refreshOpenNodePagesPanels(nodeId);
-    renderMindmap();
-    setStatus(visible ? "Мастер-отчёт виден на карте" : "Скрыт с карты");
-  } catch (err) {
-    setStatus(err.message, true);
-  }
-}
-
-async function detachNodePage(nodeId, pageId, projectId) {
-  if (!state.project || isHubMode()) return;
-  const ownerId = projectId || pagesWriteProjectId(nodeId);
-  if (!ownerId) {
-    setStatus("Project not found", true);
-    return;
-  }
-  setStatus("Открепление…");
-  try {
-    await KoiApi.detachNodePage(ownerId, nodeId, pageId);
-    await reloadProjectPagePins();
-    await refreshOpenNodePagesPanels(nodeId);
-    renderMindmap();
-    setStatus("Откреплено от узла");
-  } catch (err) {
-    setStatus(err.message, true);
-  }
-}
-
-async function refreshOpenNodePagesPanels(nodeId) {
-  if (state.activeNodeId === nodeId) {
-    await refreshNodePagesPanel(nodeId, {
-      tableId: "node-pages-table",
-      addBtnId: "btn-add-master-page",
-    });
-  }
-  if (state.kanbanNodeId === nodeId) {
-    await refreshNodePagesPanel(nodeId, {
-      tableId: "kanban-pages-table",
-      addBtnId: "btn-kanban-add-master-page",
-    });
-  }
-}
-
-async function openMasterPagePickModal(nodeId) {
-  if (!state.project || isHubMode()) return;
-  _masterPagePickNodeId = nodeId;
-  const list = document.getElementById("master-page-pick-list");
-  if (list) list.innerHTML = `<p class="node-pages-empty">Загрузка…</p>`;
-  showModal("master-page-pick-modal");
-  try {
-    const { available } = await listMergedPagesCatalog(nodeId);
-    if (!list) return;
-    if (!available.length) {
-      list.innerHTML = `<p class="node-pages-empty">В <code>pages/</code> нет свободных отчётов — создайте пустой HTML.</p>`;
-      return;
-    }
-    list.innerHTML = "";
-    for (const page of available) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "master-page-pick-item";
-      const owner = page.project_id
-        ? `<span class="master-page-pick-item-slug">${escapeHtml(page.project_id)}</span>`
-        : "";
-      btn.innerHTML = `
-        <span class="master-page-pick-item-title">${escapeHtml(page.title || page.slug)}</span>
-        <span class="master-page-pick-item-slug">${escapeHtml(page.slug || "")}</span>
-        ${owner}`;
-      btn.addEventListener("click", () =>
-        void attachExistingMasterPage(nodeId, page.id, page.project_id)
-      );
-      list.appendChild(btn);
-    }
-  } catch (err) {
-    if (list) list.innerHTML = `<p class="node-pages-empty">${escapeHtml(err.message)}</p>`;
-  }
-}
-
-async function attachExistingMasterPage(nodeId, pageId, projectId) {
-  if (!state.project) return;
-  const ownerId = projectId || pagesWriteProjectId(nodeId);
-  if (!ownerId) {
-    setStatus("Project not found", true);
-    return;
-  }
-  setStatus("Прикрепление…");
-  try {
-    await KoiApi.attachNodePage(ownerId, nodeId, { page_id: pageId });
-    hideModal("master-page-pick-modal");
-    await reloadProjectPagePins();
-    await refreshOpenNodePagesPanels(nodeId);
-    renderMindmap();
-    setStatus("Мастер-отчёт прикреплён");
-  } catch (err) {
-    setStatus(err.message, true);
-  }
-}
-
-async function createEmptyMasterPage(nodeId) {
-  if (!state.project || isHubMode()) return;
-  const ownerId = pagesWriteProjectId(nodeId);
-  if (!ownerId) {
-    setStatus(
-      isCompositeView()
-        ? "Выберите ветку проекта (Related Work) или откройте verl-agent-craftext"
-        : "Project not found",
-      true
-    );
-    return;
-  }
-  const title = window.prompt("Название мастер-отчёта", "Мастер-отчёт");
-  if (title == null) return;
-  const trimmed = title.trim() || "Мастер-отчёт";
-  setStatus("Создание…");
-  try {
-    await KoiApi.attachNodePage(ownerId, nodeId, {
-      create: true,
-      title: trimmed,
-    });
-    hideModal("master-page-pick-modal");
-    await reloadProjectPagePins();
-    await refreshOpenNodePagesPanels(nodeId);
-    renderMindmap();
-    setStatus(`Создан пустой HTML в ${ownerId}/pages/`);
-  } catch (err) {
-    setStatus(err.message, true);
-  }
-}
-
 function openAddChildModal(parent) {
   if (isHubMode()) {
     setStatus("В Hub нельзя добавлять узлы — только просмотр", true);
@@ -5543,7 +4896,7 @@ function syncDeleteNodeConfirmInput() {
 }
 
 async function requestDeleteNode(node) {
-  if (!node || !node.parent_id || isHubMode()) return;
+  if (!node || !node.parent_id || isHubMode() || agentEditingTree(state.project?.id)) return;
   const ok = await askDeleteNodeConfirm(node);
   if (!ok) return;
   setStatus("Удаление…");
@@ -5564,7 +4917,7 @@ async function requestDeleteNode(node) {
 }
 
 function appendNodeDeleteButton(wrap, project, node, mount = (button) => wrap.appendChild(button)) {
-  if (!wrap || !node || !node.parent_id || isHubMode()) return;
+  if (!wrap || !node || !node.parent_id || isHubMode() || agentEditingTree(project.id)) return;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "node-delete";
@@ -5594,7 +4947,7 @@ function mountNodeActions(wrap, project, node, activateProject, width, canvas = 
   const visualType = node.node_type;
   const wrapNode = node;
   node = node.source_node || node;
-  const allowed = isHubMode() ? [] : allowedChildTypes(node.node_type);
+  const allowed = isHubMode() || agentEditingTree(project.id) ? [] : allowedChildTypes(node.node_type);
   const actions = document.createElement("div");
   actions.className = "node-actions";
   actions.dataset.nodeType = visualType;
@@ -6507,6 +5860,22 @@ function bindKanbanCardEvents(boardEl, board, context = {}) {
     const card = board.cards.find((c) => c.id === cardId);
     if (!card) return;
 
+    if (agentEditingTree(boardWriteProjectId(board), board.id, cardId)) {
+      cardEl.classList.add("is-agent-editing");
+      const notice = document.createElement("span");
+      notice.className = "agent-edit-note";
+      notice.textContent = agentReadOnlyText;
+      cardEl.append(notice);
+      for (const label of cardEl.querySelectorAll(".inline-edit-text")) {
+        label.removeAttribute("title");
+        if (label.classList.contains("is-empty")) label.dataset.placeholder = "";
+      }
+      cardEl.querySelector(".card-drag-handle")?.remove();
+      for (const control of cardEl.querySelectorAll(".card-delete, .card-pin, .card-favorite, .card-tags button")) control.disabled = true;
+      cardEl.querySelector(".card-expand-report").onclick = () => openCardReport(card, board);
+      cardEl.querySelector(".card-copy-path")?.addEventListener("click", () => copyCardReportPath(card, board));
+      return;
+    }
     bindKanbanCardInline(cardEl, board, card);
 
     bindCardTagsContainer(
@@ -7595,7 +6964,7 @@ function cardTodoProgressHtml(description, reportContent = "", id) {
 async function editBoardTask(el, board, input, adding) {
   const id = el.dataset.cardId;
   const pid = boardWriteProjectId(board);
-  if (isHubMode() || el.dataset.saving) {
+  if (isHubMode() || agentEditingTree(pid, board.id, id) || el.dataset.saving) {
     if (!adding) input.checked = !input.checked;
     return;
   }
@@ -8093,7 +7462,10 @@ function renderKanbanBoardInto(boardEl, board, { variant = "modal", node = null,
     boardEl.dataset.board = board.id;
     bindBoardTools(boardEl, board);
   }
-  bindKanbanColumnActions(boardEl, board, ctx);
+  if (agentEditingTree(boardWriteProjectId(board), board.id)) {
+    for (const button of boardEl.querySelectorAll(".col-add-btn")) button.disabled = true;
+    for (const label of boardEl.querySelectorAll(".col-empty:not(.col-empty--filtered)")) label.textContent = "Нет карточек";
+  } else bindKanbanColumnActions(boardEl, board, ctx);
   const proj = ctx.project;
   const running = (board.cards || []).filter((c) => c.column_id === "running");
   const liveCtx =
@@ -8209,13 +7581,13 @@ const VIEW_MODES = {
     id: "teamlead",
     label: "Team lead researcher",
     shortLabel: "Lead",
-    hint: "На экране — программа выбранного проекта · список слева — полный",
+    hint: "В центре — строка выбранного направления · перетаскивайте карту, чтобы увидеть соседние деревья",
   },
   researcher: {
     id: "researcher",
     label: "Researcher",
     shortLabel: "Focus",
-    hint: "На экране — один проект · зум до карточек метода · двойной клик по методу — приблизить",
+    hint: "В центре — выбранное дерево · двойной щелчок по методу приближает его",
   },
 };
 
@@ -8751,84 +8123,6 @@ function nodeWriteProjectId(node) {
   return node.source_project_id || node.project_id || state.project?.id;
 }
 
-/** Real repo ids that may store master pages for the current view. */
-function pagesMemberProjectIds() {
-  if (isCompositeView()) {
-    const fromMembers = (state.project?.members || [])
-      .map((m) => m.project_id)
-      .filter((id) => id && !isCompositeVirtualId(id));
-    if (fromMembers.length) return fromMembers;
-  }
-  const pid = state.project?.id;
-  if (pid && !isCompositeVirtualId(pid)) return [pid];
-  return [];
-}
-
-/** Where to create/attach pages in composite: branch picker, existing pin owner, else node owner. */
-function pagesWriteProjectId(nodeId) {
-  if (!isCompositeView()) {
-    const pid = state.project?.id;
-    return pid && !isCompositeVirtualId(pid) ? pid : null;
-  }
-  if (state.literatureBranchId) return state.literatureBranchId;
-  const pins = nodePagePins(state.project, nodeId);
-  const owned = pins.find((p) => p.project_id && !isCompositeVirtualId(p.project_id));
-  if (owned?.project_id) return owned.project_id;
-  const node = (state.project?.nodes || []).find((n) => n.id === nodeId);
-  const viaNode = nodeWriteProjectId(node);
-  if (viaNode && !isCompositeVirtualId(viaNode)) return viaNode;
-  return pagesMemberProjectIds()[0] || null;
-}
-
-async function listMergedNodePageAttachments(nodeId) {
-  const projectIds = pagesMemberProjectIds();
-  const out = [];
-  const seen = new Set();
-  await Promise.all(
-    projectIds.map(async (pid) => {
-      try {
-        const data = await KoiApi.listNodePages(pid, nodeId);
-        for (const item of data.attachments || []) {
-          const pageId = item.page_id;
-          if (!pageId || seen.has(`${pid}:${pageId}`)) continue;
-          seen.add(`${pid}:${pageId}`);
-          out.push({ ...item, project_id: item.project_id || pid });
-        }
-      } catch {
-        /* node may be absent in this member */
-      }
-    })
-  );
-  return out;
-}
-
-async function listMergedPagesCatalog(nodeId) {
-  const projectIds = pagesMemberProjectIds();
-  const pages = [];
-  const attached = new Set();
-  const attachments = await listMergedNodePageAttachments(nodeId);
-  for (const a of attachments) {
-    if (a.page_id) attached.add(`${a.project_id || ""}:${a.page_id}`);
-  }
-  await Promise.all(
-    projectIds.map(async (pid) => {
-      try {
-        const data = await KoiApi.listPages(pid);
-        for (const page of data.pages || []) {
-          pages.push({ ...page, project_id: pid });
-        }
-      } catch {
-        /* ignore missing member */
-      }
-    })
-  );
-  return {
-    pages,
-    available: pages.filter((p) => !attached.has(`${p.project_id}:${p.id}`)),
-    attachments,
-  };
-}
-
 function boardWriteProjectId(board) {
   if (board?.source_project_id) return board.source_project_id;
   if (board?.owner_node_id) {
@@ -8968,6 +8262,10 @@ function populateTreeContext(grouped, currentId) {
   syncTreeContext(currentId);
 }
 
+function treeNumberLabel(number) {
+  return `${document.documentElement.lang === "en" ? "Tree" : "дерево"} ${number}`;
+}
+
 function syncTreeContext(id) {
   const select = document.getElementById("tree-context-select");
   const path = document.getElementById("tree-context");
@@ -8977,7 +8275,7 @@ function syncTreeContext(id) {
   const program = path.querySelector(".tree-context__program");
   program.textContent = program.title = option?.parentElement.label || "";
   const tree = path.querySelector(".tree-context__name");
-  tree.textContent = option ? option.dataset.name || `дерево ${option.dataset.number}` : "";
+  tree.textContent = option ? option.dataset.name || treeNumberLabel(option.dataset.number) : "";
   tree.title = option?.textContent || "";
   for (const element of [program, tree, ...path.querySelectorAll(".tree-context__trail > span")]) {
     element.hidden = !option;
@@ -8985,6 +8283,7 @@ function syncTreeContext(id) {
 }
 
 function setActiveProjectInList(id) {
+  updateKnowledgeIndicator();
   syncTreeContext(id);
   const canvasButton = document.getElementById("btn-project-canvas");
   if (canvasButton) canvasButton.disabled = !id;
@@ -9611,10 +8910,13 @@ function agentChatDeliveryHtml(item) {
   );
 }
 
-function agentChatTypingHtml() {
-  return '<div class="agent-chat-reply agent-chat-reply--pending agent-chat-typing" role="status">' +
-    '<span class="agent-chat-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>' +
-    '<span>Агент отвечает…</span></div>';
+function agentChatTypingHtml(item) {
+  if (item?.awaitingDecision) {
+    return '<div class="agent-chat-reply--pending agent-chat-typing" role="status">Агент ждёт вашего решения</div>';
+  }
+  return '<div class="agent-chat-reply--pending agent-chat-typing" role="status">' +
+    '<span>Агент отвечает</span>' +
+    '<span class="agent-chat-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>';
 }
 
 let knowledgeChatContext = null;
@@ -9938,20 +9240,20 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       const pendingLabel = agentChatPendingLabel(item);
       const knowledgeTurn = item.question?.includes(knowledgeChatMarker);
       let reply = knowledgeTurn ? knowledgeReplyText(item.answer) : item.answer;
-      if (canvas && item.streaming) {
-        reply = reply?.split(/^```canvas\b/m)[0].trim() || "Готовлю рисунок…";
-      } else if (canvas && !pending && !isWarning) {
+      if (canvas && !isWarning && (item.streaming || !pending)) {
         const drawing = reply?.match(/^```canvas[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/m);
         if (drawing) {
           canvas.applyDrawing(item.id, drawing[1]);
           reply = reply.replace(drawing[0], "").trim() || "Рисунок для холста";
+        } else if (item.streaming) {
+          reply = reply?.split(/^```canvas\b/m)[0].trim() || "Готовлю рисунок…";
         } else canvas.pendingDrawings.delete(item.id);
       }
       let answerHtml;
       if (item.streaming) {
         answerHtml = `<div class="agent-chat-reply reply">${formatAgentChatReply(reply)}</div>`;
       } else if (isProcessing && answering) {
-        answerHtml = agentChatTypingHtml();
+        answerHtml = agentChatTypingHtml(item);
       } else if (pending) {
         answerHtml =
           `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(pendingLabel)}</div>`;
@@ -9973,12 +9275,12 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       return (
         `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}" data-answered-at="${escapeHtml(item.answered_at || "")}">` +
         (item.purpose === "git_notice" ? "" : `<div class="agent-chat-q-row">` +
-        `<p class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : escapeHtml(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</p>` +
+        `<div class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : formatAgentChatReply(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</div>` +
         agentChatDeliveryHtml(item) +
         `</div>`) +
         (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${chatAttachmentNames(item.attachments, canvas).map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
         answerHtml +
-        (pending && item.streaming ? agentChatTypingHtml() : "") +
+        (pending && item.streaming ? agentChatTypingHtml(item) : "") +
         agentChatContextSuggestionsHtml(item) +
         (knowledgeTurn ? "" : agentChatCardLinkHtml(item, mainConversations?.row)) +
         `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>` +
@@ -10130,21 +9432,21 @@ function syncChatChevron() {
   const workspace = document.getElementById("workspace");
   const panel = document.getElementById("agent-chat-panel");
   const visible = workspaceChatVisible(workspace);
+  button.hidden = !visible;
+  button.setAttribute("aria-expanded", String(visible));
+  if (!visible) return;
   let target = ".research-chat-heading";
-  if (!visible) target = ".conversation-rail";
-  else if (workspace.classList.contains("is-chat-open")) target = ".agent-chat-header";
+  if (workspace.classList.contains("is-chat-open")) target = ".agent-chat-header";
   else if (workspace.classList.contains("is-managing-trees")) target = ".unified-navigation-heading";
   const header = panel.querySelector(target);
   if (button.parentElement !== header) {
     const focused = document.activeElement === button;
-    if (visible) header.append(button);
-    else header.prepend(button);
+    header.append(button);
     if (focused) button.focus({preventScroll: true});
   }
   button.disabled = false;
-  button.title = visible ? "Свернуть чат" : "Развернуть чат";
+  button.title = "Свернуть чат";
   button.setAttribute("aria-label", button.title);
-  button.setAttribute("aria-expanded", String(visible));
 }
 
 function syncWorkspaceSidebarToggle() {
@@ -10293,7 +9595,8 @@ function openCliMenu(select) {
   const trigger = select.cliTrigger;
   const providerOnly = Boolean(select.modelSettings);
   const root = document.createElement("div");
-  root.className = "agent-cli-menu";
+  root.className = "agent-cli-menu chat-menu-layer";
+  root.popover = "manual";
   const agents = document.createElement("div");
   agents.className = "agent-cli-menu__panel";
   agents.setAttribute("role", "menu");
@@ -10308,6 +9611,7 @@ function openCliMenu(select) {
   models.append(scroller);
   root.append(agents, models);
   document.body.append(root);
+  root.showPopover();
 
   const anchor = trigger.getBoundingClientRect();
   const above = anchor.top - agents.offsetHeight - 8;
@@ -10642,8 +9946,8 @@ const RQ_DISCOVERY_AUTO_MS = 60 * 1000;
 const PROJECT_DISCOVERY_POLL_MS = 3000;
 let projectDiscoveryRevision = 0;
 let projectDiscoveryPollTimer = null;
-const RQ_DISCOVERY_FADE_MS = 550;
-const RQ_DISCOVERY_STAGGER_MS = 180;
+const displayedDiscoveries = new Set();
+const pendingKnowledgeToasts = new Map();
 const RQ_DISCOVERY_SEEN_KEY = "koi-rq-discoveries-seen";
 const RQ_DISCOVERY_READ_KEY = "koi-rq-discoveries-read";
 
@@ -10932,33 +10236,72 @@ function setRqBellPanelOpen(open) {
   }
 }
 
-function showRqDiscoveryToast(discovery) {
+function unreadKnowledge(projectId) {
+  const read = loadReadRqDiscoveryKeys();
+  const seen = loadSeenRqDiscoveryKeys();
+  return rqDiscoveryFeed.filter(d => d.project_id === projectId && seen.has(d.key) && !read.has(d.key));
+}
+
+function updateKnowledgeIndicator() {
+  const button = document.getElementById("btn-knowledge");
+  if (!button) return;
+  const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+  const unread = unreadKnowledge(projectId);
+  button.classList.toggle("has-discoveries", !!unread.length);
+  button.setAttribute("aria-label", unread.length ? "База знаний проекта, есть новые открытия" : "База знаний проекта");
   const stack = document.getElementById("rq-discovery-stack");
-  if (!stack || !discovery) return;
+  if (stack?.firstChild && !unread.some(d => d.key === stack.firstChild.dataset.key)) stack.replaceChildren();
+  const discovery = pendingKnowledgeToasts.get(projectId);
+  if (discovery && button.getClientRects().length) {
+    pendingKnowledgeToasts.delete(projectId);
+    const count = new Set(unread.map(d => d.question_id)).size;
+    if (unread.some(d => d.key === discovery.key)) showRqDiscoveryToast(discovery, count);
+  }
+}
 
-  const author = (discovery.author || "коллега").trim();
+function finishKnowledgeVisit() {
+  if (!displayedDiscoveries.size) return;
+  rememberReadRqDiscoveryKeys([...displayedDiscoveries]);
+  displayedDiscoveries.clear();
+  updateKnowledgeIndicator();
+}
+
+function positionKnowledgeToast() {
+  const stack = document.getElementById("rq-discovery-stack");
+  if (!stack?.firstChild) return;
+  const rect = document.getElementById("btn-knowledge").getBoundingClientRect();
+  const center = rect.left + rect.width / 2;
+  const left = Math.max(12, Math.min(center - stack.offsetWidth / 2, innerWidth - stack.offsetWidth - 12));
+  stack.style.left = left + "px";
+  stack.style.top = rect.bottom + 10 + "px";
+  stack.style.setProperty("--tip", center - left + "px");
+}
+window.addEventListener("resize", positionKnowledgeToast);
+
+function showRqDiscoveryToast(discovery, count) {
+  const stack = document.getElementById("rq-discovery-stack");
+  const button = document.getElementById("btn-knowledge");
+  if (!document.getElementById("knowledge-modal").classList.contains("hidden")) {
+    if (!activeKnowledgeEditor && document.querySelector("#knowledge-body .knowledge-overview") &&
+        !document.querySelector("#knowledge-body dialog[open]")) void loadKnowledgeTab();
+    return;
+  }
   const el = document.createElement("article");
+  el.dataset.key = discovery.key;
   el.className = "rq-discovery-toast";
-  el.setAttribute("role", "status");
   el.innerHTML = `
+    <button type="button" class="rq-discovery-toast__open">
+      <strong>${count > 1 ? "Новые открытия" : "Новое открытие"}</strong>${count > 1 ? ` <strong>· ${count}</strong>` : ""}
+      <span translate="no">${escapeHtml(discovery.question)}</span>
+      ${discovery.answer ? `<span class="rq-discovery-preview" translate="no">${escapeHtml(discovery.answer)}</span>` : ""}
+    </button>
     <button type="button" class="rq-discovery-toast__close" aria-label="Закрыть">×</button>
-    <p class="rq-discovery-toast__badge">Новое открытие</p>
-    <p class="rq-discovery-toast__title">${escapeHtml(author)} ответил(а) на исследовательский вопрос!</p>
-    <p class="rq-discovery-toast__q">${escapeHtml(discovery.question || "")}</p>
-    <p class="rq-discovery-toast__a">${escapeHtml(discovery.answer || "")}</p>
   `;
-  stack.appendChild(el);
-
-  let gone = false;
-  const leave = () => {
-    if (gone) return;
-    gone = true;
-    clearTimeout(autoTimer);
-    el.classList.add("is-leaving");
-    setTimeout(() => el.remove(), RQ_DISCOVERY_FADE_MS);
-  };
-  const autoTimer = setTimeout(leave, RQ_DISCOVERY_AUTO_MS);
-  el.querySelector(".rq-discovery-toast__close")?.addEventListener("click", leave);
+  stack.replaceChildren(el);
+  positionKnowledgeToast();
+  el.querySelector(".rq-discovery-toast__open").onclick = () => button.click();
+  el.querySelector(".rq-discovery-toast__close").onclick = () => el.remove();
+  setTimeout(() => el.remove(), RQ_DISCOVERY_AUTO_MS);
 }
 
 function mergeRqDiscoveryFeed(items) {
@@ -10980,9 +10323,10 @@ function mergeRqDiscoveryFeed(items) {
 
 async function loadRqDiscoveryFeed() {
   try {
-    const data = await KoiApi.getRqDiscoveriesFeed();
+    const data = await KoiApi.getRqDiscoveriesFeed(80);
     if (data?.items?.length) mergeRqDiscoveryFeed(data.items);
     else updateRqBellBadge();
+    updateKnowledgeIndicator();
   } catch {
     updateRqBellBadge();
   }
@@ -10998,10 +10342,10 @@ async function presentRqDiscoveries(items) {
 
   const fresh = filterUnseenRqDiscoveries(items);
   if (fresh.length) {
-    rememberSeenRqDiscoveryKeys(fresh.map((d) => d.key));
-    fresh.forEach((d, i) => {
-      setTimeout(() => showRqDiscoveryToast(d), i * RQ_DISCOVERY_STAGGER_MS);
-    });
+    const keys = fresh.map(d => d.key);
+    rememberSeenRqDiscoveryKeys(keys);
+    for (const d of fresh) pendingKnowledgeToasts.set(d.project_id, d);
+    updateKnowledgeIndicator();
   }
   try {
     await KoiApi.ackRqDiscoveries();
@@ -11261,6 +10605,7 @@ async function runProjectSync() {
 
 function initSync() {
   initRqBell();
+  if (usesAgentMessageBell()) void loadRqDiscoveryFeed();
   document.getElementById("btn-sync")?.addEventListener("click", () => {
     void runProjectSync();
   });
@@ -11275,14 +10620,160 @@ function initSync() {
   }, RQ_DISCOVERY_POLL_MS);
 }
 
+let agentEdits = [];
+let agentRevisions = {};
+const agentReadOnlyText = "Агент работает · только просмотр";
+
+function agentEditingTree(id, boardId, cardId) {
+  return agentEdits.some(edit => edit.area === "tree" && edit.project_id === id &&
+    (!edit.board_id || edit.board_id === boardId) && (!edit.card_id || edit.card_id === cardId));
+}
+
+function agentEditingReport() {
+  return agentEditingTree(reportWriteProjectId(), state.reportBoardId, state.reportCardId);
+}
+
+function syncAgentReportLock() {
+  if (!state.reportCardId || reportLinkedReadOnly || isHubMode()) return;
+  const locked = agentEditingReport();
+  const editor = getReportBlockEditor();
+  if (editor.readOnly !== locked) {
+    editor.readOnly = locked;
+    if (!editor.host.querySelector(".report-block-input")) editor.paint();
+  }
+  document.getElementById("report-edit-note").hidden = !locked;
+  document.getElementById("card-report-save").disabled = locked;
+  document.getElementById("card-report-tags").inert = locked;
+  const status = document.getElementById("report-save-status");
+  if (locked) {
+    status.dataset.agentLocked = "true";
+    status.textContent = state.reportDirty ? "Ваши изменения не сохранены" : agentReadOnlyText;
+  } else if (status.dataset.agentLocked) {
+    delete status.dataset.agentLocked;
+    status.textContent = state.reportDirty ? "Есть изменения" : "Сохранено";
+  }
+}
+
+function refreshAgentBoard() {
+  const project = state.project;
+  if (!project) return;
+  const node = project.nodes.find(n => n.id === state.kanbanNodeId);
+  const board = node && getBoardForNode(project, node);
+  if (isKanbanModalOpen() && !document.querySelector("#kanban-modal .inline-edit-field:not(.hidden)")) {
+    if (board) {
+      fillKanbanNodeMeta(node);
+      renderActiveKanbanView(board, node);
+    } else hideModal("kanban-modal");
+  }
+  if (state.reportCardId && !reportLinkedReadOnly) {
+    const reportBoard = getBoard(project, state.reportBoardId);
+    const card = reportBoard && getBoardCard(reportBoard, state.reportCardId);
+    if (card) {
+      document.getElementById("card-report-card-title").textContent = card.title;
+      renderCardReportTags(card);
+    }
+  }
+  const current = project.nodes.find(n => n.id === state.activeNodeId);
+  if (current && !document.getElementById("node-modal").classList.contains("hidden") &&
+      !document.querySelector("#node-edit-block .inline-edit-field:not(.hidden)")) fillNodeEdit(current);
+}
+
+async function refreshAgentTrees(edits, revisions) {
+  const treeScopes = rows => JSON.stringify(rows.filter(edit => edit.area === "tree"));
+  const changed = new Set([...Object.keys(agentRevisions), ...Object.keys(revisions)]
+    .filter(id => agentRevisions[id] !== revisions[id]));
+  if (!changed.size && treeScopes(edits) === treeScopes(agentEdits)) return true;
+
+  const projects = state.lab.projectsById;
+  const targets = Object.values(projects).filter(project => changed.has(project.id) ||
+    project.members?.some(member => changed.has(member.project_id)));
+  const updates = await Promise.all(targets.map(project => isCompositeVirtualId(project.id)
+    ? KoiApi.getComposite(project.id.slice("composite:".length)) : KoiApi.getProject(project.id)));
+  if (projects !== state.lab.projectsById || document.querySelector("#nodes-layer [contenteditable], #kanban-modal .inline-edit-field:not(.hidden)")) return false;
+  for (const project of updates) {
+    projects[project.id] = project;
+    if (state.project?.id === project.id) state.project = project;
+  }
+  agentEdits = edits;
+  renderLabMindmap({preserveCamera: true});
+  refreshAgentBoard();
+  agentRevisions = revisions;
+  return true;
+}
+
+async function syncAgentWorkspace(previous) {
+  const canvas = document.querySelector(".project-canvas[open]");
+  const literature = document.querySelector("#literature-workspace:not([hidden])");
+  const knowledge = !document.getElementById("knowledge-modal").classList.contains("hidden");
+  const status = document.getElementById("agent-edit-status");
+  const active = (area, id) => edit => edit.area === area && edit.project_id === id;
+
+  if (canvas) {
+    const busy = agentEdits.some(active("canvas", canvas.dataset.projectId));
+    status.hidden = !busy;
+    canvas.setAgentBusy(busy);
+  } else if (literature) {
+    const projectId = literature.dataset.projectId;
+    const here = active("literature", projectId);
+    const busy = agentEdits.some(here);
+    status.hidden = !busy;
+    if (busy || previous.some(here)) literature.contentWindow.postMessage({type: "agent-edit", projectId, busy}, location.origin);
+  } else if (isPaperModalOpen()) {
+    status.hidden = !agentEditingPaper();
+    if (agentEditingPaper() || previous.some(edit => edit.area === "paper")) {
+      updatePaperEditorLock();
+      await pollPaperDiskChanges();
+    }
+  } else if (knowledge) {
+    const here = active("knowledge", knowledgeState.projectId);
+    const locked = path => agentEdits.some(edit => here(edit) && (!edit.knowledge_paths.length || edit.knowledge_paths.includes(path)));
+    status.hidden = activeKnowledgeEditor ? !locked(knowledgeState.docPath) : !agentEdits.some(here);
+    if (agentEdits.some(here) || previous.some(here)) {
+      if (activeKnowledgeEditor) await activeKnowledgeEditor.syncAgent(locked(knowledgeState.docPath));
+      else {
+        await refreshKnowledgeAfterChat({}, true);
+        for (const button of document.querySelectorAll(".knowledge-document-delete")) {
+          button.disabled = locked(button.previousElementSibling?.dataset.knowledgePath);
+        }
+      }
+    }
+  } else {
+    status.hidden = !agentEditingTree(state.project?.id) || Boolean(state.reportCardId);
+  }
+  if (state.reportCardId && !reportLinkedReadOnly) {
+    syncAgentReportLock();
+    if (agentEditingReport() || previous.some(active("tree", reportWriteProjectId()))) {
+      await refreshOpenReportFromServer(reportIdentity());
+    }
+  }
+}
+
+async function pollAgentEdits() {
+  try {
+    if (!state.lab?.projectsById) return;
+    const {edits, revisions} = await KoiApi.agentEdits();
+    const previous = agentEdits;
+    if (!edits.length && !previous.length && !Object.keys(agentRevisions).length) return;
+    if (!await refreshAgentTrees(edits, revisions)) return;
+    agentEdits = edits;
+    await syncAgentWorkspace(previous);
+  } catch (error) {
+    console.warn("Agent update:", error.message);
+  } finally {
+    setTimeout(pollAgentEdits, agentEdits.length ? 750 : 1500);
+  }
+}
+
 async function refreshProjectDiscovery() {
   try {
     const data = await KoiApi.getProjectDiscovery(projectDiscoveryRevision);
     if (!data?.ok) return;
+    // Leave this revision pending while the user is choosing tags.
+    if (isKanbanModalOpen() && document.querySelector("#kanban-board .kb-inline-tags")) return;
     const changes = data.changes || {};
     const added = changes.added || [];
     const removed = changes.removed || [];
-    const changed = changes.changed || [];
+    const changed = (changes.changed || []).filter(item => !(item.id in agentRevisions));
     if (!added.length && !removed.length && !changed.length) {
       projectDiscoveryRevision = data.revision ?? projectDiscoveryRevision;
       return;
@@ -11303,6 +10794,7 @@ async function refreshProjectDiscovery() {
     }
 
     renderLabMindmap({
+      preserveCamera: !added.length && !removed.length,
       fitLab: (added.length > 0 || removed.length > 0) && getViewMode() === "chief",
     });
     const node = state.project?.nodes?.find((n) => n.id === state.kanbanNodeId);
@@ -11358,14 +10850,14 @@ function syncConversationAgent(controller, panel) {
   const select = document.querySelector(`#${panel}-form [data-cli-agent]`);
   const backend = controller.row?.backend;
   if (select && select.dataset.conversation !== controller.row?.id) {
-    if (backend && [...select.options].some(o => o.value === backend)) applyCliChoice(select, backend, controller.row?.model);
+    if (backend && [...select.options].some(o => o.value === backend)) applyCliChoice(select, backend, controller.row?.model ?? savedCliModel(backend));
     select.dataset.conversation = controller.row?.id || "";
   }
 }
 
 function withLiveAnswer(data) {
   return (data.items || []).map(item => data.live?.item_id === item.id
-    ? { ...item, acp_active: true, ...(data.live.text ? { answer: data.live.text, streaming: true } : {}) } : item);
+    ? { ...item, acp_active: true, awaitingDecision: Boolean(data.live.permission), ...(data.live.text ? { answer: data.live.text, streaming: true } : {}) } : item);
 }
 
 function mountResearchWorkspace(workspace, dock, treeLink) {
@@ -11386,7 +10878,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     return workspace.querySelector(".project-canvas[open]") ? canvasButton : !literature.hidden ? related : !paper.classList.contains("hidden") ? paperButton
       : !knowledge.classList.contains("hidden") ? knowledgeButton : treeLink;
   }
-  async function changeTree(target) {
+  async function changeTree(target, fitProgram = false) {
     const tool = activeTool();
     if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
     if (state.reportDirty && !await saveCardReport()) return;
@@ -11399,7 +10891,8 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     if (!document.getElementById("kanban-modal").classList.contains("hidden")) hideModal("kanban-modal");
     researchChatNavigation.followActive = true;
     researchChatNavigation.keepAllPrograms = false;
-    await focusLabProject(target, {animate: tool === treeLink, fitTree: true});
+    if (tool === treeLink) setViewMode(fitProgram ? "teamlead" : "researcher", {rerender: false});
+    await focusLabProject(target, {animate: tool === treeLink, fitTree: !fitProgram});
     const url = new URL(location.href);
     url.searchParams.set("project", target);
     for (const key of ["board", "card", "paper", "paper_comment", "paper_range", "paper_rev", "path", "discuss"]) url.searchParams.delete(key);
@@ -11424,35 +10917,71 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   const treeLabel = path.querySelector(".tree-context__name");
   if (!isHubMode()) wireTreeName(treeLabel, () => select.value, () => openLevel("tree"));
   path.addEventListener("click", event => openLevel(event.target.closest("[data-path-level]")?.dataset.pathLevel));
-  async function openLevel(level) {
-    if (!level) return;
-    if (activeTool() !== treeLink) {
-      if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return;
-      const canvas = workspace.querySelector(".project-canvas[open]");
-      if (canvas && !await canvas.leaveCanvas()) return;
-      treeLink.click();
-      if (activeTool() !== treeLink) return;
-    }
-    labNavigation?.goToLevel(level);
+  function openLevel(level) {
+    if (level && activeTool() === treeLink) labNavigation?.goToLevel(level);
   }
-  select.addEventListener("change", async () => {
-    const target = select.value;
+  select.addEventListener("change", () => switchTree(select.value));
+
+  async function switchTree(target, fitProgram = false) {
     syncTreeContext(state.project?.id);
-    if (!target || target === state.project?.id || select.disabled) return;
+    if (!target || select.disabled) return false;
+    if (target === state.project?.id) {
+      if (fitProgram) labNavigation?.goToLevel("program");
+      return true;
+    }
     select.disabled = true;
     try {
-      await changeTree(target);
+      await changeTree(target, fitProgram);
+      return state.project?.id === target;
     } catch (error) {
       setStatus(error.message, true);
+      return false;
     } finally {
       select.disabled = false;
       syncTreeContext(state.project?.id);
     }
-  });
+  }
+
+  async function openProgram(id) {
+    const nav = researchChatNavigation;
+    const group = nav.groups().find(group => group.id === id);
+    if (!group?.trees.length) return;
+    const tree = group.trees.find(tree => tree.id === state.project?.id) || group.trees[0];
+    const tool = activeTool();
+    // Fit the row to the space left after the chat list opens.
+    if (tool === treeLink && !nav.controller.contextScope) nav.openList();
+    if (!await switchTree(tree.id, tool === treeLink)) return;
+    if (tool === treeLink) return nav.selectGroup(group);
+    if (tool === knowledgeButton) return openKnowledgeChat({list: true});
+    if (tool !== paperButton || activePaperEntry()) nav.openList();
+  }
+
+  let chatArea;
+  function rememberChatVisibility() {
+    if (!chatArea) return;
+    try {
+      localStorage.setItem(chatArea, String(workspaceChatVisible(workspace)));
+    } catch { /* Storage may be disabled. */ }
+  }
+  window.addEventListener("pagehide", rememberChatVisibility);
 
   function updateSelection() {
     const active = activeTool();
+    const area = "koi-chat-visible:" + (active.id || "trees");
+    if (area !== chatArea) {
+      rememberChatVisibility();
+      chatArea = area;
+      let saved = null;
+      try { saved = localStorage.getItem(area); } catch { /* Use the area default. */ }
+      const visible = saved === null ? active === treeLink : saved === "true";
+      workspace.classList.toggle("is-chat-list-hidden", !visible);
+      toggleAgentChatPanel(false);
+    }
     treeModes.hidden = active !== treeLink;
+    for (const crumb of path.querySelectorAll("[data-path-level]")) {
+      crumb.disabled = active !== treeLink;
+    }
+    updateViewChrome();
     syncChatChevron();
     for (const button of [treeLink, related, paperButton, knowledgeButton, canvasButton]) {
       if (button === active) button.setAttribute("aria-current", "page");
@@ -11463,6 +10992,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   for (const panel of [paper, knowledge]) observer.observe(panel, { attributes: true, attributeFilter: ["class"] });
 
   observer.observe(workspace, { childList: true });
+  updateSelection();
 
   function leaveTool(event) {
     const canvas = workspace.querySelector(".project-canvas[open]");
@@ -11527,25 +11057,9 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     section.addEventListener("click", event => {
       const control = event.target.closest("button, a");
       if (!control || control.matches("#btn-agent-chat, #btn-rq-bell, [data-research-collapse]") || control.closest(".rq-bell-wrap")) return;
-      if ((workspace.querySelector(".project-canvas[open]") || !literature.hidden) &&
-          control.matches('.program-folder:not([data-program-id="global"]), .research-program:not([data-program-id="global"]):not([data-program-id="all"])')) {
+      if (control.matches('.program-folder:not([data-program-id="global"])')) {
         event.stopPropagation();
-        workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
-        toggleAgentChatPanel(false);
-        return;
-      }
-      if (!paper.classList.contains("hidden") && control.matches('.program-folder:not([data-program-id="global"]), .research-program:not([data-program-id="global"]):not([data-program-id="all"])')) {
-        event.stopPropagation();
-        if (activePaperEntry()) {
-          workspace.classList.remove("is-chat-list-hidden", "is-managing-trees");
-          toggleAgentChatPanel(false);
-        }
-        return;
-      }
-      if (!knowledge.classList.contains("hidden") && control.matches('.program-folder:not([data-program-id="global"])')) {
-        // Keep the current knowledge scope instead of invoking the folder's tree navigation.
-        event.stopPropagation();
-        void openKnowledgeChat({list: true});
+        void openProgram(control.dataset.programId);
         return;
       }
       leaveTool(event);
@@ -12061,7 +11575,7 @@ function hookKnowledgeLinks(container) {
       return;
     }
     const resolved = a.dataset.knowledgePath || resolveKbPath(knowledgeState.docPath, href);
-    if (!resolved.endsWith(".md")) {
+    if (!resolved.endsWith(".md") && !a.dataset.knowledgePath) {
       a.removeAttribute("href");
       return;
     }
@@ -12071,7 +11585,7 @@ function hookKnowledgeLinks(container) {
     a.addEventListener("click", (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      if (!isHubMode()) {
+      if (!isHubMode() || resolved.endsWith(".html")) {
         openKnowledgeDocumentPage(knowledgeState.projectId, resolved);
         return;
       }
@@ -12185,7 +11699,8 @@ window.addEventListener("popstate", async () => {
 let knowledgeChatRefreshPending = false;
 let knowledgeChatRevision = "";
 
-async function refreshKnowledgeAfterChat(data) {
+let knowledgeAgentSummary = "";
+async function refreshKnowledgeAfterChat(data, live = false) {
   const {projectId, request} = knowledgeState;
   const modal = document.getElementById("knowledge-modal");
   const visible = () => modal && !modal.classList.contains("hidden") && !activeKnowledgeEditor &&
@@ -12200,14 +11715,16 @@ async function refreshKnowledgeAfterChat(data) {
         revisions.push(item.id + ":" + item.answered_at);
     }
   }
-  if (!revisions.length) return;
+  if (!live && !revisions.length) return;
   const revision = projectId + "|" + revisions.sort().join("|");
-  if (revision === knowledgeChatRevision) return;
+  if (!live && revision === knowledgeChatRevision) return;
   knowledgeChatRefreshPending = true;
   try {
     const summary = await KoiApi.getKnowledgeSummary(projectId);
     if (request !== knowledgeState.request || !visible()) return;
-    renderKnowledgeDashboard(summary);
+    const snapshot = JSON.stringify(summary);
+    if (!live || snapshot !== knowledgeAgentSummary) renderKnowledgeDashboard(summary);
+    knowledgeAgentSummary = snapshot;
     knowledgeChatRevision = revision;
   } catch {
     // The normal conversation poll retries while this revision is pending.
@@ -12220,15 +11737,19 @@ function renderKnowledgeDashboard(summary) {
   const body = document.getElementById("knowledge-body");
   if (!body) return;
   const projectId = summary.project_id;
+  if (document.getElementById("knowledge-modal").classList.contains("hidden")) return;
+  const ids = new Set(summary.findings?.map(row => row.id));
+  const unread = unreadKnowledge(projectId).filter(d => ids.has(d.question_id));
   mountKnowledgeDashboard(body, summary, {
+    newQuestions: new Set(unread.map(d => d.question_id)),
     upload: file => uploadKnowledgeDocument(projectId, file),
     createBlank: () => KoiApi.createBlankKnowledgeDocument(projectId),
     deleteDocument: isHubMode() ? null : name => KoiApi.deleteKnowledgeDocument(projectId, name),
     openDocument: path => openKnowledgeDocumentPage(projectId, path),
     discuss: options => openKnowledgeChat({ ...options, projectId }),
-    openPage: page => openMasterPageView(projectId, page.id, page.title),
     hookLinks: hookKnowledgeLinks,
   });
+  for (const d of unread) displayedDiscoveries.add(d.key);
 }
 
 async function loadKnowledgeTab() {
@@ -12258,12 +11779,21 @@ window.addEventListener("pageshow", event => {
 });
 
 async function openKnowledgeModal() {
+  const report = document.getElementById("card-report-modal");
+  if (!report.classList.contains("hidden")) {
+    await closeReportModal();
+    if (!report.classList.contains("hidden")) return;
+  }
+  if (isKanbanModalOpen()) hideModal("kanban-modal");
   if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) {
     showModal("knowledge-modal");
     return;
   }
   detachKnowledgeEditor();
-  knowledgeState.projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+  const projectId = isCompositeView() ? primaryMemberProjectId() : state.project?.id;
+  if (knowledgeState.projectId !== projectId) finishKnowledgeVisit();
+  knowledgeState.projectId = projectId;
+  document.getElementById("rq-discovery-stack")?.replaceChildren();
   if (!knowledgeState.projectId) return;
   knowledgeState.tab = "index";
   knowledgeState.docPath = null;
@@ -12539,10 +12069,7 @@ function renderPaperCollabProposal() {
   if (title) title.textContent = proposal?.conflict
     ? "Конфликт: этот фрагмент изменился во время работы агента. Скопируйте нужные правки и отклоните предложение."
     : proposal?.title || "Предлагаемые изменения";
-  const acceptAll = document.getElementById("paper-proposal-accept-all");
-  if (acceptAll) acceptAll.disabled = Boolean(proposal?.conflict || paperState.collabProposalResolving);
-  const rejectAll = document.getElementById("paper-proposal-reject-all");
-  if (rejectAll) rejectAll.disabled = Boolean(paperState.collabProposalResolving);
+  updatePaperEditorLock();
   if (els.proposalPreview) {
     els.proposalPreview.classList.toggle("hidden", !proposal);
     els.proposalPreview.innerHTML = proposal
@@ -12556,7 +12083,7 @@ function renderPaperCollabProposal() {
           .join("")
       : "";
   }
-  if (els.texInput) els.texInput.readOnly = Boolean(proposal) || Boolean(paperState.viewedSha);
+  if (els.texInput) els.texInput.readOnly = Boolean(proposal) || Boolean(paperState.viewedSha) || agentEditingPaper();
   void renderPaperCommentMargin();
   requestAnimationFrame(syncPaperLayoutMetrics);
 }
@@ -12564,7 +12091,7 @@ function renderPaperCollabProposal() {
 async function resolvePaperProposalAll(accept) {
   const entry = activePaperEntry();
   const proposal = paperState.collabProposal;
-  if (!entry || !proposal || paperState.collabProposalResolving) return;
+  if (!entry || !proposal || agentEditingPaper() || paperState.collabProposalResolving) return;
   paperState.collabProposalResolving = true;
   renderPaperCollabProposal();
   try {
@@ -12586,7 +12113,7 @@ document.getElementById("paper-proposal-reject-all")?.addEventListener("click", 
 async function resolvePaperCollabProposalHunk(hunkId, resolution) {
   const proposal = paperState.collabProposal;
   const paper = activePaperEntry();
-  if (!proposal || !paper || paperState.collabProposalResolving || paperCommentAgentBusy()) return;
+  if (!proposal || !paper || agentEditingPaper() || paperState.collabProposalResolving || paperCommentAgentBusy()) return;
   paperState.collabProposalResolving = `${proposal.id}:${hunkId}`;
   renderPaperCollabProposal();
   try {
@@ -13719,9 +13246,18 @@ async function showPaperVersion(sha) {
   }
 }
 
+function agentEditingPaper() {
+  const entry = activePaperEntry();
+  return agentEdits.some(edit => edit.area === "paper" && edit.project_id === entry?.project_id && edit.paper_slug === entry.slug);
+}
+
 function updatePaperEditorLock() {
+  const acceptAll = document.getElementById("paper-proposal-accept-all");
+  if (acceptAll) acceptAll.disabled = Boolean(agentEditingPaper() || paperState.collabProposal?.conflict || paperState.collabProposalResolving);
+  const rejectAll = document.getElementById("paper-proposal-reject-all");
+  if (rejectAll) rejectAll.disabled = Boolean(agentEditingPaper() || paperState.collabProposalResolving);
   const els = paperEls();
-  const locked = Boolean(paperState.viewedSha || paperState.collabProposal);
+  const locked = Boolean(paperState.viewedSha || paperState.collabProposal || agentEditingPaper());
   if (els.texInput) els.texInput.readOnly = locked;
   if (els.texSave) els.texSave.disabled = locked || !paperState.texDirty || paperState.texSaving;
   if (els.texCompile) els.texCompile.disabled = !activePaperEntry()?.tex_exists || locked || paperState.texSaving || paperState.texCompiling;
@@ -14106,6 +13642,14 @@ async function savePaperTex({ quiet = false } = {}) {
   }
 }
 
+function paperCompileMessage(error) {
+  const detail = String(error.message || error).trim();
+  if (document.documentElement.lang === "en" && detail.includes("Установите LaTeX")) {
+    return "Install LaTeX (TeX Live with pdfLaTeX), restart ResearcherOS and click Build PDF. Your source is saved.";
+  }
+  return detail;
+}
+
 async function compilePaperPdf() {
   const entry = activePaperEntry();
   const els = paperEls();
@@ -14142,8 +13686,10 @@ async function compilePaperPdf() {
     showPaperToast(`PDF собран (${res?.engine || "ok"})`);
   } catch (err) {
     hidePaperLoader();
-    const detail = String(err.message || err).trim();
-    if (els.status) els.status.textContent = `Ошибка сборки PDF: ${detail}`;
+    if (!isActivePaper(entry.project_id, entry.slug)) return;
+    const detail = paperCompileMessage(err);
+    if (els.status) els.status.textContent = detail;
+    if (!entry.pdf_exists && els.pdfMissing) els.pdfMissing.textContent = detail.slice(0, 240);
     showPaperToast(detail.slice(0, 240) || "Ошибка сборки PDF", { variant: "error" });
   } finally {
     paperState.texCompiling = false;
@@ -14559,7 +14105,10 @@ async function loadPaperWorkspace(projectId, slug, { pdfExists = false, pdfStamp
     paperState.lastRemotePdfMtime = null;
     paperPreview.clear();
     els.frame?.classList.add("hidden");
-    els.pdfMissing?.classList.toggle("hidden", false);
+    if (els.pdfMissing) {
+      els.pdfMissing.textContent = activePaperEntry()?.compileMessage || "PDF не собран — доступен только LaTeX.";
+      els.pdfMissing.classList.remove("hidden");
+    }
   }
 
   if (texLoaded || pdfExists) {
@@ -14898,8 +14447,9 @@ async function createNeuripsDraft(projectId, title, requestId) {
     const pdf = await KoiApi.compilePaper(projectId, entry.slug);
     return { ...entry, ...pdf, pdf_exists: true, project_id: projectId };
   } catch (err) {
-    showPaperToast(`Шаблон создан. Ошибка сборки PDF: ${err.message}`, { variant: "error" });
-    return { ...entry, project_id: projectId };
+    const compileMessage = paperCompileMessage(err).slice(0, 240);
+    showPaperToast(compileMessage, { variant: "error" });
+    return { ...entry, project_id: projectId, compileMessage };
   }
 }
 
@@ -15093,7 +14643,6 @@ async function init() {
     archive: setTreeArchived,
   });
   initImageLightbox();
-  if (!hubMode) void initWidgets({ api: KoiApi, skip: false });
   if (!hubMode) {
     initKnowledge();
     document.getElementById("btn-project-canvas")?.addEventListener("click", openActiveProjectCanvas);
@@ -15103,15 +14652,13 @@ async function init() {
   if (!hubMode) {
     initSync();
     initProjectDiscoveryPoll();
+    void pollAgentEdits();
     initSettings();
     initAgentChat();
     initVoiceInput();
   } else {
     applyHubReadonlyChrome();
   }
-  document.getElementById("btn-master-page-create")?.addEventListener("click", () => {
-    if (_masterPagePickNodeId) void createEmptyMasterPage(_masterPagePickNodeId);
-  });
   if (!hubMode) bindCardLiveModal(cardLiveUi);
   document.querySelectorAll("[data-close]").forEach((el) => {
     el.addEventListener("click", () => {

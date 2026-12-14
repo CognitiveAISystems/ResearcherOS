@@ -209,7 +209,10 @@ def _build_context(item_id: str, item) -> dict:
             "Для закрытия карточки по запросу пользователя вызови tool_commands.project из engine_root "
             "с JSON на stdin: run_id текущего запуска, operation=update_card, args с board_id, "
             "card_id из chat_scope и column_id=done. Хост проверит условия закрытия и сохранит "
-            "переход в project.md. При отказе сообщи конкретную причину. "
+            "переход в project.md. После перехода в done выполни koi-done-research. "
+            "Сохрани вывод через тот же инструмент с operation=conclusion и args с теми же "
+            "board_id, card_id и объектом conclusion (question, narrative, answer, certainty, importance). "
+            "Дождись question_id. При отказе сообщи конкретную причину. "
             "Черновые копии для сравнения храни во временном каталоге."
         )
 

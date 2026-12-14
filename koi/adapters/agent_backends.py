@@ -438,6 +438,12 @@ def run_claude_code(
                     failed = bool(event.get("is_error"))
             code = run_json(cmd, prompt, cwd=cwd, timeout=timeout,
                             on_event=receive, is_cancelled=is_cancelled, on_started=on_started, env=mcp_env)
+            if failed and raise_on_timeout:
+                detail = answer.casefold()
+                if any(term in detail for term in ("usage limit", "rate limit", "quota", "hit your limit", "429")):
+                    raise AgentBackendError("Claude достиг лимита запросов. Повторите позже.")
+                if any(term in detail for term in ("not logged in", "unauthorized", "login required", "invalid api key", "401")):
+                    raise AgentBackendError("Claude не прошёл авторизацию. Проверьте вход в аккаунт.")
             return answer if code == 0 and not failed and answer else None
         proc = subprocess.run(
             scoped_command(cmd),
@@ -755,6 +761,7 @@ def run_agent(
     on_started=None,
     delegation=None,
     codex_options: dict | None = None,
+    claude_low_effort: bool = False,
     model: str | None = None,
     raise_on_timeout: bool = False,
     resume_session: str | None = None,
@@ -795,6 +802,8 @@ def run_agent(
         with configuration(name, delegation) as (mcp_args, mcp_env):
             if delegation and name != 'openrouter':
                 extra.update(mcp_args=mcp_args, mcp_env={**os.environ, **mcp_env} if mcp_env else None)
+            if name == "claude" and claude_low_effort:
+                extra["mcp_env"] = {**(extra.get("mcp_env") or os.environ), "CLAUDE_CODE_EFFORT_LEVEL": "low"}
             text = runner(prompt, cwd=cwd, timeout=timeout, allow_edits=allow_edits, **extra)
         if text:
             return text, name

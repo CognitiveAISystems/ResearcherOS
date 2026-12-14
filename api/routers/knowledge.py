@@ -26,6 +26,13 @@ router = APIRouter(tags=["knowledge"])
 MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 
 
+def _check_agent_document(project_id, filename):
+    from koi.agent_chat.editing import active_edits
+    if any(edit["area"] == "knowledge" and edit["project_id"] == project_id
+           and (not edit["knowledge_paths"] or f"knowledge/{filename}" in edit["knowledge_paths"]) for edit in active_edits()):
+        raise HTTPException(409, "Агент работает с документом. Дождитесь завершения.")
+
+
 def _document_directory(project_id: str) -> Path:
     root = koi_root(project_id).resolve()
     directory = root / "knowledge"
@@ -41,9 +48,9 @@ def _document_name(name: str) -> str:
     ):
         raise HTTPException(400, "Недопустимое имя файла.")
     source = Path(name)
-    if source.suffix.lower() not in {".md", ".markdown", ".txt"}:
-        raise HTTPException(415, "Выберите файл Markdown или TXT.")
-    target_name = source.with_suffix(".md").name
+    if source.suffix.lower() not in {".md", ".markdown", ".txt", ".html", ".htm"}:
+        raise HTTPException(415, "Выберите файл Markdown, HTML или TXT.")
+    target_name = source.with_suffix(".html" if source.suffix.lower() in {".html", ".htm"} else ".md").name
     if len(target_name.encode("utf-8")) > 255:
         raise HTTPException(400, "Сократите имя файла.")
     if target_name.casefold() == GENERATED_DOC.casefold():
@@ -104,6 +111,7 @@ _document_edit_lock = Lock()
 
 @router.delete("/projects/{project_id}/knowledge/documents/{filename}")
 def delete_document(project_id: str, filename: str):
+    _check_agent_document(project_id, filename)
     get_project(project_id, sync_reports=False)
     if _document_name(filename) != filename:
         raise HTTPException(400, "Требуется название файла Markdown.")
@@ -118,10 +126,11 @@ def delete_document(project_id: str, filename: str):
 
 @router.put("/projects/{project_id}/knowledge/documents/{filename}")
 def save_document(project_id: str, filename: str, edit: DocumentEdit):
+    _check_agent_document(project_id, filename)
     get_project(project_id, sync_reports=False)
     directory = _document_directory(project_id)
     for name in (filename, edit.name):
-        if _document_name(name) != name:
+        if not name.endswith(".md") or _document_name(name) != name:
             raise HTTPException(400, "Требуется название файла Markdown.")
     if len(edit.content.encode()) > MAX_DOCUMENT_BYTES or "\0" in edit.content:
         raise HTTPException(400, "Документ должен содержать текст объёмом до 5 МБ.")
@@ -160,18 +169,18 @@ def _resolve_project_markdown_path(project_id: str, path: str) -> Path:
         raise HTTPException(status_code=400, detail="Invalid path")
     koi = koi_root(project_id).resolve()
     repo = repo_root(project_id).resolve()
-    koi_prefix = str(koi) + "/"
-    repo_prefix = str(repo) + "/"
 
     target = (koi / raw).resolve()
-    if (str(target).startswith(koi_prefix) or target == koi) and target.suffix == ".md":
+    if target.parent == koi / "knowledge" and target.suffix == ".html" and target.is_file():
+        return target
+    if target.is_relative_to(koi) and target.suffix == ".md":
         if target.is_file():
             return target
 
     if raw.startswith("docs/"):
         doc_target = (repo / raw).resolve()
         if (
-            str(doc_target).startswith(repo_prefix)
+            doc_target.is_relative_to(repo)
             and doc_target.suffix == ".md"
             and doc_target.is_file()
         ):
@@ -186,16 +195,14 @@ def _resolve_project_asset_path(project_id: str, path: str) -> Path:
         raise HTTPException(status_code=400, detail="Invalid path")
     koi = koi_root(project_id).resolve()
     repo = repo_root(project_id).resolve()
-    koi_prefix = str(koi) + "/"
-    repo_prefix = str(repo) + "/"
 
     target = (koi / raw).resolve()
-    if (str(target).startswith(koi_prefix) or target == koi) and target.is_file():
+    if target.is_relative_to(koi) and target.is_file():
         return target
 
     if raw.startswith("docs/"):
         doc_target = (repo / raw).resolve()
-        if str(doc_target).startswith(repo_prefix) and doc_target.is_file():
+        if doc_target.is_relative_to(repo) and doc_target.is_file():
             return doc_target
 
     raise HTTPException(status_code=404, detail=f"Файл не найден: {path}")

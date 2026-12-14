@@ -164,6 +164,7 @@ def post_project_literature_cluster_agent(
         response = post_agent_chat(AgentChatBody(
             project_id=project_id, question=body.question.strip(),
             conversation_id=conversation["id"], cli_agent=body.cli_agent,
+            cli_model=body.cli_model, codex_profile=body.codex_profile, codex_effort=body.codex_effort,
         ), background_tasks)
         _write_json(literature_dir(project_id) / staged["run_id"] / "chat.json",
                     {"conversation_id": conversation["id"]})

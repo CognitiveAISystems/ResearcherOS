@@ -57,9 +57,5 @@ def statistics(project: Project):
         1 for cause in project_causes if cause.verdict == Verdict.SUPPORTED
     )
     refuted = sum(1 for cause in project_causes if cause.verdict == Verdict.REFUTED)
-    insights = sum(
-        len(method.research_questions)
-        for cause in project_causes
-        for method in methods_under(project.nodes, cause.id)
-    )
+    insights = sum(len(node.research_questions) for node in project.nodes)
     return project_causes, supported, refuted, insights

@@ -18,7 +18,7 @@ test('selected conversation retains its project when the map changes; global cha
 });
 
 test('late responses cannot replace the newly selected conversation', async () => {
-  const module = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync('web/chat-conversations.js')).toString('base64'));
+  const module = await import('../web/chat-conversations.js');
   const deferred = {};
   const controller = Object.create(module.ChatConversations.prototype);
   Object.assign(controller, { epoch: 0, main: true, currentProjectOnly: false, row: {id: 'first'}, rows: [], drafts: new Map(), input: {value: ''},
@@ -37,7 +37,7 @@ test('late responses cannot replace the newly selected conversation', async () =
 });
 
 test('parent chat lists contain descendant chats and exclude sibling scopes', async () => {
-  const module = await import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync('web/chat-conversations.js')).toString('base64'));
+  const module = await import('../web/chat-conversations.js');
   const controller = Object.create(module.ChatConversations.prototype);
   controller.main = true;
   const review = {project_id: 'p', kind: 'literature_chat', review_id: 'one'};

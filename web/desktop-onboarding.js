@@ -8,7 +8,7 @@ async function openOnboarding({ newTree = false } = {}) {
   const reconfigure = new URLSearchParams(window.location.search).get('onboarding') === '1';
   const previousFocus = document.activeElement;
   const overlay = document.createElement('div');
-  overlay.className = 'desktop-onboarding';
+  overlay.className = newTree ? 'desktop-onboarding is-new-tree' : 'desktop-onboarding';
   const state = { step: newTree ? 'repository' : 'welcome', repo: null, repositoryPath: '', treePath: '', workspace: null, locations: [], busy: false, error: '' };
   const primary = 'desktop-onboarding__button--primary';
   let disposeTreePreview = () => {};
@@ -105,6 +105,7 @@ async function openOnboarding({ newTree = false } = {}) {
     } else if (state.step === 'repository') {
       const row = element('div', 'desktop-onboarding__repository-row');
       const path = element('output', 'desktop-onboarding__path', state.repositoryPath || 'Папка не выбрана');
+      path.toggleAttribute('data-empty', !state.repositoryPath);
       path.setAttribute('aria-label', 'Путь к репозиторию');
       path.setAttribute('aria-live', 'polite');
       row.append(button('choose-repository', 'Выбрать репозиторий', primary), path);
@@ -302,7 +303,7 @@ async function openOnboarding({ newTree = false } = {}) {
     if (newTree || reconfigure || !settings.workspace_root) {
       document.body.append(overlay);
       render();
-      document.documentElement.classList.add('desktop-onboarding-active');
+      if (!newTree) document.documentElement.classList.add('desktop-onboarding-active');
       document.documentElement.classList.remove('desktop-onboarding-pending');
       return false;
     }
@@ -315,7 +316,7 @@ async function openOnboarding({ newTree = false } = {}) {
     state.error = problem.message || String(problem);
     document.body.append(overlay);
     render();
-    document.documentElement.classList.add('desktop-onboarding-active');
+    if (!newTree) document.documentElement.classList.add('desktop-onboarding-active');
     document.documentElement.classList.remove('desktop-onboarding-pending');
     return false;
   });
