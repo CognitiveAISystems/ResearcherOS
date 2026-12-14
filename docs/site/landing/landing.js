@@ -1,4 +1,4 @@
-const player = document.querySelector('video');
+const player = document.querySelector('#player');
 const steps = [...document.querySelectorAll('.steps button')];
 const titles = [
   'Add a research method',
@@ -9,11 +9,31 @@ const titles = [
 ];
 let current = 0;
 
-function play() {
-  player.play().catch(() => {
-    if (player.paused) revealControls();
-  });
-}
+let youtube;
+let requested = false;
+let ticker;
+
+window.onYouTubeIframeAPIReady = () => {
+  new YT.Player(player, { events: {
+    onReady({target}) {
+      youtube = target;
+      youtube.mute();
+      if (requested) youtube.loadVideoById(steps[current].dataset.id);
+    },
+    onStateChange({data}) {
+      clearInterval(ticker);
+      if (!youtube || youtube.getVideoData().video_id !== steps[current].dataset.id) return;
+      if (data === YT.PlayerState.ENDED) show(current + 1);
+      if (data === YT.PlayerState.PLAYING) {
+        clearTimeout(readingTimer);
+        ticker = setInterval(updateProgress, 200);
+      }
+    }
+  }});
+};
+const api = document.createElement('script');
+api.src = 'https://www.youtube.com/iframe_api';
+document.head.append(api);
 
 function show(index) {
   clearTimeout(readingTimer);
@@ -26,21 +46,25 @@ function show(index) {
   });
   document.querySelector('.caption h2').textContent = titles[current];
   comment(0);
-  player.src = steps[current].dataset.file;
-  play();
+  clearInterval(ticker);
+  requested = true;
+  youtube?.loadVideoById(steps[current].dataset.id);
 }
 
 steps.forEach((button, i) => button.onclick = () => show(i));
 const [previous, next] = document.querySelectorAll('.caption button');
 previous.onclick = () => show(current - 1);
 next.onclick = () => show(current + 1);
-player.onended = () => show(current + 1);
+
 
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
   const observer = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting) {
+    if (entry.intersectionRatio >= observer.thresholds[0]) {
       observer.disconnect();
-      if (!player.played.length) play();
+      if (!requested && (!youtube || youtube.getPlayerState() < 0 || youtube.getPlayerState() === 5)) {
+        requested = true;
+        youtube?.playVideo();
+      }
     }
   }, { threshold: Math.min(0.75, innerHeight * 0.8 / player.offsetHeight) });
   observer.observe(player);
@@ -129,40 +153,21 @@ function comment(time) {
 // Let the action start before holding the frame for the reader.
 let readingTimer;
 let heldCue;
-player.addEventListener('timeupdate', () => {
-  if (Number.isFinite(player.duration) && player.duration > 0) {
-    steps[current].style.setProperty('--played', player.currentTime / player.duration * 100 + '%');
-  }
-  comment(player.currentTime);
-  const elapsed = player.currentTime - cue[0];
-  if (heldCue === cue || player.paused || player.seeking || elapsed < 0.45) return;
+function updateProgress() {
+  const time = youtube.getCurrentTime();
+  const duration = youtube.getDuration();
+  if (duration > 0) steps[current].style.setProperty('--played', time / duration * 100 + '%');
+  comment(time);
+  const elapsed = time - cue[0];
+  if (heldCue === cue || elapsed < 0.45) return;
   heldCue = cue;
   if (elapsed > 1.2 || progress < 1) return;
-  player.controls = false;
-  player.pause();
-  readingTimer = setTimeout(play, 1500);
-});
-// Restore native controls on interaction, not when the reading hold ends.
-function revealControls() {
-  player.controls = true;
+  youtube.pauseVideo();
+  readingTimer = setTimeout(() => {
+    if (youtube.getPlayerState() === YT.PlayerState.PAUSED &&
+        Math.abs(youtube.getCurrentTime() - time) < 0.5) youtube.playVideo();
+  }, 1500);
 }
-player.tabIndex = 0;
-player.addEventListener('pointermove', revealControls);
-player.addEventListener('pointerdown', revealControls);
-player.addEventListener('focus', revealControls);
-player.addEventListener('keydown', revealControls);
-player.addEventListener('pause', () => {
-  if (!readingTimer) revealControls();
-});
-player.addEventListener('play', () => {
-  clearTimeout(readingTimer);
-  readingTimer = null;
-});
-player.addEventListener('seeking', () => {
-  clearTimeout(readingTimer);
-  comment(player.currentTime);
-  heldCue = cue;
-});
 comment(0);
 
 let rebound;

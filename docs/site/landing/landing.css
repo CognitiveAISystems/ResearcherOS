@@ -59,7 +59,7 @@ button{cursor:pointer;font:inherit;color:inherit;background:white;border:0;font-
  .steps button span{width:22px;height:22px;font-size:12px}
 }
 button:hover{color:var(--pink)}
-video{display:block;width:100%;aspect-ratio:2940/1652;border-radius:18px;background:#f3f5fa;box-shadow:0 12px 38px #1c223533}
+#player{display:block;border:0;width:100%;height:auto;aspect-ratio:16/9;border-radius:18px;background:#f3f5fa;box-shadow:0 12px 38px #1c223533}
 .caption{gap:20px;margin:24px auto 0;background:white;width:fit-content;padding:8px;border-radius:32px}
 .caption h2{text-wrap:balance;font-size:clamp(17px,2vw,27px)}
 .caption button{border:1px solid var(--line);border-radius:50%;width:44px;height:44px;flex:none;font:24px Arial}
@@ -84,7 +84,7 @@ footer:before{mask-image:linear-gradient(transparent 42%,#000)}
   footer:before{mask-image:linear-gradient(transparent 60%,black)}
  .team,footer{flex-direction:column;align-items:center;gap:32px}
  .caption{gap:8px}
- video{border-radius:10px}
+ #player{border-radius:10px}
  #demo{margin-top:44px;padding-bottom:38px}
 }
 
