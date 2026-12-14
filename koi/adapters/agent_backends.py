@@ -52,7 +52,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from koi.agent_chat.filesystem_scope import command as scoped_command, writable_directories, uses_macos_scope, codex_launch
-from koi.adapters.agent_process import run_json
+from koi.adapters.agent_process import agent_subprocess_env, run_json
 from koi.adapters.workspace import get_workspace
 
 
@@ -268,7 +268,8 @@ def run_codex_exec(
                     diagnostic += "\n" + failure
             else:
                 proc = subprocess.run(scoped_command(cmd), input=prompt, capture_output=True,
-                                      text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout, env=child_env)
+                                      text=True, encoding="utf-8", cwd=str(cwd), timeout=timeout,
+                                      env=agent_subprocess_env(child_env))
                 stdout, returncode, diagnostic = proc.stdout, proc.returncode, proc.stderr or ""
         if output_path.exists():
             text = output_path.read_text(encoding="utf-8").strip()
@@ -453,7 +454,7 @@ def run_claude_code(
             encoding="utf-8",
             cwd=str(cwd),
             timeout=timeout,
-            env=mcp_env,
+            env=agent_subprocess_env(mcp_env),
         )
     except subprocess.TimeoutExpired:
         if raise_on_timeout:
@@ -658,7 +659,9 @@ _MODEL_CACHE: dict[str, list[dict]] = {}
 
 def _list_command(cmd: list[str]) -> str:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+                              env=agent_subprocess_env())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return proc.stdout if proc.returncode == 0 else ""
