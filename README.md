@@ -4,8 +4,6 @@
 
 **ResearcherOS helps research teams keep a record of what they tried, what they learned and under which conditions.**
 
-Researchers and AI agents can test different hypotheses in parallel. Agents log progress and write experiment reports. Your team shares plans and findings through Git, so even a result that never makes it into a paper can guide the next experiment.
-
 <p align="center">
   <a href="#how-it-works">How it works</a> ·
   <a href="#features">Features</a> ·
