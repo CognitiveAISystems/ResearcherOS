@@ -3982,7 +3982,12 @@ function hideModal(id) {
     for (const popup of document.querySelectorAll('.kanban-header-popover:popover-open')) popup.hidePopover();
   }
   if (id === "node-modal") resetNodeModal();
-  if (id === "method-questions-modal") resetMethodQuestionsEditMode();
+  if (id === "method-questions-modal") {
+    resetMethodQuestionsEditMode();
+    const board = document.getElementById("kanban-modal");
+    board.inert = false;
+    if (isKanbanModalOpen()) document.getElementById("kanban-questions").focus({preventScroll: true});
+  }
   if (["kanban-modal", "card-report-modal", "paper-modal"].includes(id)) void syncWorkspaceChatContext();
   if (!document.querySelector(".modal:not(.hidden)")) {
     document.body.classList.remove("modal-open");
@@ -5709,11 +5714,6 @@ function mountNodeActions(wrap, project, node, activateProject, width, canvas = 
   wrap.appendChild(actions);
 }
 
-function formatImportance(importance) {
-  const n = Math.max(1, Math.min(5, Number(importance) || 3));
-  return "★".repeat(n) + "☆".repeat(5 - n);
-}
-
 function normalizeResearchImportance(importance) {
   return Math.max(1, Math.min(5, Number(importance) || 3));
 }
@@ -5761,8 +5761,7 @@ function sortResearchQuestionsByImportance(questions) {
 
 function importanceBadgeHtml(importance) {
   const n = normalizeResearchImportance(importance);
-  const stars = formatImportance(n);
-  return `<span class="method-question-importance" title="Важность ${n} из 5" aria-label="Важность ${n} из 5"><span class="method-question-importance-stars" aria-hidden="true">${stars}</span><span class="method-question-importance-num">${n}</span></span>`;
+  return `<span class="method-question-importance" title="Важность ${n} из 5" aria-label="Важность ${n} из 5"><span class="method-question-importance-stars" aria-hidden="true">★</span><span class="method-question-importance-num">${n}</span></span>`;
 }
 
 function researchQuestionCardLabel(q, node) {
@@ -6119,7 +6118,7 @@ function createResearchQuestionEditRow(q, node, { expand = false } = {}) {
         `<textarea class="rq-editable-input rq-question inline-edit-field hidden" rows="2" placeholder="Формулировка понятна без знания метрик…">${escapeHtml(questionText)}</textarea>`,
         "Вопрос (без жаргона: SFT, RL, diversity…)"
       )}
-      <button type="button" class="btn btn-danger btn-remove-rq" aria-label="Удалить вопрос" ${pending ? "disabled" : ""}>×</button>
+      <button type="button" class="btn btn-danger btn-remove-rq" aria-label="Удалить вопрос">×</button>
     </div>
     <div class="method-rq-edit-details${expand ? "" : " hidden"}">
       ${rqFieldBlockHtml(
@@ -6255,12 +6254,13 @@ async function saveMethodQuestions() {
 }
 
 function openMethodQuestionsModal(node) {
-  hideModal("kanban-modal");
+  document.getElementById("kanban-modal").inert = true;
   state.questionsNodeId = node.id;
   resetMethodQuestionsEditMode();
   document.getElementById("method-questions-title").textContent = node.title;
   renderMethodQuestionsBody(node);
   showModal("method-questions-modal");
+  document.querySelector("#method-questions-modal .modal-close").focus({preventScroll: true});
 }
 
 function openKanbanModal(node) {
@@ -15160,10 +15160,13 @@ async function init() {
         document.getElementById("document-close").click();
         return;
       }
+      if (!document.getElementById("method-questions-modal").classList.contains("hidden")) {
+        hideModal("method-questions-modal");
+        return;
+      }
       hideModal("create-project-modal");
       hideModal("node-modal");
       hideModal("kanban-modal");
-      hideModal("method-questions-modal");
       hideModal("card-live-modal");
       hideModal("knowledge-modal");
     }

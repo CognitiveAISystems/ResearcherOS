@@ -7569,6 +7569,44 @@ textarea.inline-edit-field {
   display: flex;
 }
 
+#method-questions-modal {
+  z-index: 1050;
+  padding: 12px;
+}
+[data-theme="dark"] #method-questions-modal {
+  --kb-heading: var(--text);
+  --kb-body: var(--text);
+  --kb-secondary: var(--muted);
+  --kb-line: var(--border);
+  --kb-panel: var(--surface-board);
+  --kb-paper: var(--surface-card);
+  --kb-progress: #ff91bb;
+}
+.modal-panel--questions::before { content: none; }
+.modal-panel--questions .modal-type {
+  background: none;
+  color: var(--kb-secondary);
+  text-transform: none;
+  font: 500 13px/1.5 Inter, system-ui, sans-serif;
+  letter-spacing: normal;
+  padding-right: 32px;
+}
+#method-questions-title {
+  color: var(--kb-heading);
+  font: 600 20px/1.3 Inter, system-ui, sans-serif;
+  margin: 0 22px 8px 0;
+}
+.method-questions-footer .btn {
+  background: var(--kb-paper);
+  color: var(--kb-heading);
+  border: 1px solid var(--kb-line);
+  font: 500 13px/1.4 Inter, system-ui, sans-serif;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.method-questions-footer .btn:hover { background: var(--kb-panel); }
+.method-questions-footer #btn-save-rq { background: var(--kb-progress); color: var(--kb-paper); }
+
 .method-questions-body {
   display: flex;
   flex-direction: column;
@@ -7580,24 +7618,16 @@ textarea.inline-edit-field {
   margin: 0 0 0.55rem;
   font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.method-questions-section--definite h3 {
-  color: var(--cyan);
-}
-
-.method-questions-section--tentative h3 {
-  color: var(--pink);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--kb-secondary);
 }
 
 .method-question-item {
-  padding: 0.65rem 0.75rem;
+  padding: 16px;
   border-radius: 10px;
-  background: var(--surface-board);
-  border: 1px solid var(--border);
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
 }
 
 .method-question-item + .method-question-item {
@@ -7608,13 +7638,13 @@ textarea.inline-edit-field {
   margin: 0;
 }
 
-.method-question-source {
+.method-question-item .method-question-source {
   margin: 0 0 0.45rem;
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--muted);
+  text-transform: none;
+  color: var(--kb-secondary);
 }
 
 .method-question-source--missing {
@@ -7632,21 +7662,21 @@ textarea.inline-edit-field {
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
-  color: var(--cyan);
+  color: var(--kb-progress);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
 
 .method-question-card-link:hover {
-  color: var(--text);
+  color: var(--kb-heading);
 }
 
 .method-question-narrative {
   margin-top: 0.5rem !important;
   font-size: 0.9rem;
   line-height: 1.55;
-  color: var(--text);
+  color: var(--kb-body);
   font-weight: 400;
 }
 
@@ -7654,11 +7684,18 @@ textarea.inline-edit-field {
   margin: -0.15rem 0 0.85rem;
   font-size: 0.78rem;
   line-height: 1.4;
-  color: var(--muted);
+  color: var(--kb-secondary);
 }
 
 .modal-panel--questions {
-  width: min(520px, 96vw);
+  width: min(620px, 100%);
+  padding: clamp(14px, 3vw, 24px);
+  border-radius: 14px;
+  background: var(--kb-paper);
+  border-color: var(--kb-line);
+  box-shadow: 0 16px 48px #01193624;
+  font-family: Inter, system-ui, sans-serif;
+  overflow-wrap: anywhere;
   max-width: none;
   max-height: 88vh;
   display: flex;
@@ -7670,10 +7707,8 @@ textarea.inline-edit-field {
   align-items: center;
   gap: 0.65rem;
   margin: 0 0 0.75rem;
-  padding: 0.55rem 0.65rem;
-  border-radius: 10px;
-  background: var(--surface-board);
-  border: 1px solid var(--border);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--kb-line);
 }
 
 .method-questions-filter {
@@ -7688,16 +7723,19 @@ textarea.inline-edit-field {
 .method-questions-filter-label {
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--kb-secondary);
   white-space: nowrap;
 }
 
 .method-questions-filter-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--kb-line);
+  border-radius: 8px;
   min-width: 0;
 }
 
@@ -7707,10 +7745,11 @@ textarea.inline-edit-field {
   justify-content: center;
   min-width: 2.1rem;
   padding: 0.28rem 0.55rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  border-radius: 5px;
+  min-height: 28px;
+  border: 0;
   background: transparent;
-  color: var(--muted);
+  color: var(--kb-secondary);
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1;
@@ -7718,33 +7757,25 @@ textarea.inline-edit-field {
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.method-questions-filter-chip:hover {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--cyan) 35%, var(--border));
-  background: color-mix(in srgb, var(--cyan) 8%, transparent);
+.method-questions-filter-chip:hover,
+.method-questions-filter-chip.is-active {
+  background: var(--kb-panel);
+  color: var(--kb-heading);
 }
 
 .method-questions-filter-chip:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 2px;
-}
-
-.method-questions-filter-chip.is-active {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--cyan) 55%, var(--border));
-  background: color-mix(in srgb, var(--cyan) 16%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cyan) 22%, transparent);
+  outline: 2px solid var(--kb-progress);
 }
 
 .method-questions-filter-count {
   margin-left: auto;
   padding: 0.2rem 0.5rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  background: color-mix(in srgb, var(--kb-secondary) 12%, transparent);
   font-size: 0.72rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--muted);
+  color: var(--kb-secondary);
   white-space: nowrap;
 }
 
@@ -7757,35 +7788,21 @@ textarea.inline-edit-field {
 
 .method-question-importance {
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  gap: 0.1rem;
+  gap: 3px;
   flex-shrink: 0;
-  padding: 0.2rem 0.35rem;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--lime) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--lime) 28%, var(--border));
-}
-
-.method-question-importance-stars {
-  font-size: 0.62rem;
-  line-height: 1;
-  letter-spacing: -0.04em;
-  color: var(--lime);
-}
-
-.method-question-importance-num {
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--muted);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--kb-progress) 10%, transparent);
+  color: var(--kb-progress);
+  font: 600 12px/1.3 Inter, system-ui, sans-serif;
 }
 
 .method-question-q {
   font-size: 0.88rem;
   font-weight: 600;
   line-height: 1.35;
-  color: var(--text);
+  color: var(--kb-heading);
   flex: 1;
   min-width: 0;
 }
@@ -14606,7 +14623,7 @@ button.kb-doc {
 .report-interview .agent-chat-thread time,
 .agent-chat-panel .agent-chat-thread time { font-size: 12px; line-height: 1.5; }
 
-:is(:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close) {
+:is(:is(#card-report-modal, #knowledge-document-page, #method-questions-modal) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close) {
   top: 2px;
   right: 2px;
   width: 40px;
@@ -14618,12 +14635,12 @@ button.kb-doc {
   color: var(--muted);
   font: 16px/1 system-ui, sans-serif;
 }
-:is(:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close):hover {
+:is(:is(#card-report-modal, #knowledge-document-page, #method-questions-modal) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close):hover {
   color: var(--text);
   background: transparent;
   box-shadow: none;
 }
-:is(:is(#card-report-modal, #knowledge-document-page) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close):focus-visible {
+:is(:is(#card-report-modal, #knowledge-document-page, #method-questions-modal) > .modal-panel > .modal-close, #kanban-modal .kanban-modal-actions .modal-close):focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: -6px;
 }
