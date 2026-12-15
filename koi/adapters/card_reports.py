@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -118,9 +117,9 @@ def _expected_relative(
     """Compute canonical relative path owner_slug/card.md (in-memory index)."""
     owner_slug = owner_slug_for_board(project, board_id)
     if card_id in index:
-        rel = index[card_id]
-        if "/" in rel and rel.split("/")[0] == owner_slug:
-            return rel
+        from koi.core.card_integrity import report_name
+        report_name(index[card_id])
+        return index[card_id]
     used = {
         Path(v).name
         for cid, v in index.items()
@@ -132,32 +131,6 @@ def _expected_relative(
 
 def report_path_for_relative(project_id: str, relative: str) -> Path:
     return reports_dir(project_id) / relative
-
-
-def _migrate_flat_entry(
-    project_id: str,
-    card_id: str,
-    old_rel: str,
-    new_rel: str,
-    index: dict[str, str],
-) -> None:
-    root = reports_dir(project_id)
-    old_path = root / old_rel
-    new_path = report_path_for_relative(project_id, new_rel)
-    new_path.parent.mkdir(parents=True, exist_ok=True)
-    if old_path.exists() and old_path != new_path:
-        if new_path.exists():
-            new_path.write_text(
-                new_path.read_text(encoding="utf-8")
-                + old_path.read_text(encoding="utf-8"),
-                encoding="utf-8",
-            )
-            old_path.unlink()
-        else:
-            shutil.move(str(old_path), str(new_path))
-    elif not new_path.exists():
-        new_path.write_text("", encoding="utf-8")
-    index[card_id] = new_rel
 
 
 @_index_locked()
@@ -180,21 +153,13 @@ def ensure_card_report(
 
 @_index_locked()
 def sync_reports_for_project(project: Project) -> int:
-    """Ensure reports under reports/<hypothesis>/; migrate legacy flat files."""
+    """Ensure missing entries without moving or deleting existing reports."""
     project_id = project.id
-    card_ids = {c.id for b in project.boards for c in b.cards}
     index = load_index(project_id)
     index_dirty = False
     created = 0
 
-    for cid in list(index.keys()):
-        if cid not in card_ids:
-            rel = index.pop(cid)
-            path = report_path_for_relative(project_id, rel)
-            if path.exists():
-                path.unlink()
-            index_dirty = True
-
+    # Missing from a parsed board is not evidence of intentional deletion.
     for board in project.boards:
         owner_slug = owner_slug_for_board(project, board.id)
         (reports_dir(project_id) / owner_slug).mkdir(parents=True, exist_ok=True)
@@ -205,10 +170,7 @@ def sync_reports_for_project(project: Project) -> int:
             )
             old_rel = index.get(card.id)
 
-            if old_rel and old_rel != new_rel:
-                _migrate_flat_entry(project_id, card.id, old_rel, new_rel, index)
-                index_dirty = True
-            elif old_rel is None:
+            if old_rel is None:
                 index[card.id] = new_rel
                 index_dirty = True
 
@@ -543,6 +505,9 @@ def rename_report_for_card(
     old_rel = index[card_id]
     owner_slug = owner_slug_for_board(project, board_id)
     old_path = report_path_for_relative(project_id, old_rel)
+    # Once paired, keep the path stable across title changes and Markdown edits.
+    if old_path.with_suffix(".card.json").exists():
+        return
 
     used = {
         Path(v).name
@@ -580,16 +545,7 @@ def delete_report(project_id: str, card_id: str) -> None:
     if run_path.exists():
         run_path.unlink()
     save_index(project_id, index)
-    parent = path.parent
-    root = reports_dir(project_id)
-    if parent != root and parent.is_dir():
-        prefix = f"{parent.name}/"
-        still_used = any(
-            value == parent.name or value.startswith(prefix)
-            for value in index.values()
-        )
-        if not still_used:
-            shutil.rmtree(parent, ignore_errors=True)
+    # Keep unrelated Markdown, assets and deletion markers in the same directory.
 
 
 def _report_dir_for_card(

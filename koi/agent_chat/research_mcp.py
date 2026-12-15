@@ -108,6 +108,32 @@ def configuration(backend, context):
         yield [], {}
 
 
+CREATE_CARD = {
+    'name': 'create_card',
+    'description': 'Create one backlog card through the ResearcherOS host. Use the board_id from the current project. Returns the saved card ID. Never edit project.md directly.',
+    'inputSchema': {
+        'type': 'object', 'additionalProperties': False, 'required': ['board_id', 'title'],
+        'properties': {
+            'board_id': {'type': 'string', 'minLength': 1},
+            'title': {'type': 'string', 'minLength': 1, 'description': 'At most eight words'},
+            'description': {'type': 'string'},
+            'tags': {'type': 'array', 'items': {'type': 'string'}},
+            'depends_on': {'type': 'array', 'items': {'type': 'string'}},
+        },
+    },
+}
+
+
+def _can_create(run_id, parent_id, board_id=None):
+    with research._db() as db:
+        participant = db.execute(
+            'SELECT allow_edits,board_id,card_id FROM participants WHERE run_id=? AND id=?',
+            (run_id, parent_id),
+        ).fetchone()
+    return bool(participant and participant['allow_edits'] and not participant['card_id']
+                and (not board_id or not participant['board_id'] or participant['board_id'] == board_id))
+
+
 TOOLS = [
     {'name': 'request_approval', 'description': 'Ask for explicit user consent in the chat permission UI. Blocks until the user approves, rejects, or cancels. Use whenever a skill requires confirmation; do not ask only in prose. Continue the proposed action only if approved is true.',
      'inputSchema': {'type': 'object', 'properties': {
@@ -132,6 +158,14 @@ TOOLS = [
 def call(run_id, parent_id, name, args):
     if research.participant_cancelled(run_id, parent_id):
         raise RuntimeError('Parent is no longer active')
+    if name == 'create_card':
+        from koi.agent_chat import research_tools
+        if not _can_create(run_id, parent_id, args['board_id']):
+            raise ValueError('Creating cards is outside this participant’s scope')
+        project = research_tools.request(run_id, name, args, require_host=True)
+        board = next(b for b in project['boards'] if b['id'] == args['board_id'])
+        card = board['cards'][-1]
+        return {'board_id': board['id'], 'card_id': card['id'], 'column_id': card['column_id']}
     if name == 'request_approval':
         from koi.agent_chat import approvals
         return approvals.request(run_id, parent_id, args['title'], args.get('details', ''))
@@ -169,7 +203,7 @@ def rpc_response(run_id, parent_id, line):
         elif method == 'ping':
             result = {}
         elif method == 'tools/list':
-            result = {'tools': TOOLS}
+            result = {'tools': [*TOOLS, CREATE_CARD] if _can_create(run_id, parent_id) else TOOLS}
         elif method == 'tools/call':
             try:
                 value = call(run_id, parent_id, params['name'], params.get('arguments', {}))

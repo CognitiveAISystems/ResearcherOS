@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from koi.adapters import project_sync as sync
+from koi.core.card_integrity import report_name, validated
 from koi.core.md_io import KANBAN_START_RE, _write_kanban, parse_project_md
 
 
@@ -53,12 +54,21 @@ def units(mount, names, base, target, cards):
                                          label="", detail="", paths=[], questions=[]))
 
     if project_path in names:
+        index_path = root + "/reports/index.json"
+        old_index, new_index = [_json(_load(mount, ref, "reports/index.json")) for ref in (base, target)]
         for key in sorted(old.keys() | new.keys()):
             prev, curr = old.get(key), new.get(key)
             if prev == curr:
                 continue
             item = row(key)
             item["paths"].append(project_path)
+            relative = new_index.get(key[1]) or old_index.get(key[1])
+            if relative:
+                sidecar = root + "/reports/" + report_name(relative)
+                if sidecar in names:
+                    item["paths"].append(sidecar)
+                if index_path in names and old_index.get(key[1]) != new_index.get(key[1]):
+                    item["paths"].append(index_path)
             if curr is None:
                 item.update(label="Удалена карточка", detail=prev.title)
             elif not prev:
@@ -175,6 +185,20 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False):
                 base, local = [_load(mount, ref, name) for ref in (head, None)]
                 if name == "project.md":
                     text = _project_text(base, local, [r["id"] for r in rows if path in r["paths"]])
+                    validated(parse_project_md(text, project_id=mount.project_id))
+                elif name == "reports/index.json":
+                    doc, src = _json(base), _json(local)
+                    for row in rows:
+                        if path in row["paths"]:
+                            cid = row["id"].split("/", 1)[1]
+                            if cid in src:
+                                doc[cid] = src[cid]
+                            else:
+                                doc.pop(cid, None)
+                    text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+                elif name.endswith(".card.json"):
+                    run("add", "-A", "--", path)
+                    continue
                 elif name == "research.json":
                     doc, src = _json(base), _json(local)
                     if not base and "version" in src:
@@ -196,6 +220,8 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False):
                 blob = run("hash-object", "-w", "--stdin", data=text.encode())
                 run("update-index", "--add", "--cacheinfo", "100644", blob, path)
             tree = run("write-tree")
+            from koi.adapters.card_merge import verify_commit
+            verify_commit(cwd, root, tree)
             if snapshot(mount)["token"] != state["token"]:
                 raise RuntimeError("Появились новые правки. Обновите список.")
             message = "Обновление исследования " + mount.project_id if whole_tree else "Карточки: " + ", ".join(r["title"] for r in rows)

@@ -26,7 +26,8 @@ from koi.adapters.research_store import (
     research_path,
     save_research,
 )
-from koi.core import project_ops
+from koi.core import project_ops, card_integrity
+from koi.adapters import card_storage
 from koi.core.migrate import ensure_project_structure, kanban_md_needs_upgrade
 from koi.core.md_io import normalize_kanban_board, parse_project_md, serialize_project_md
 from koi.core.models import (
@@ -88,7 +89,18 @@ def load_project(project_id: str, *, sync_reports: bool = False) -> Optional[Pro
     if not path.exists():
         return None
     text = path.read_text(encoding="utf-8")
-    project = parse_project_md(text, project_id=project_id)
+    try:
+        project = parse_project_md(text, project_id=project_id)
+        index, records = card_storage.read_metadata(path.parent)
+        if records:
+            card_integrity.reconcile(project, index, records)
+    except (ValueError, KeyError, TypeError) as exc:
+        # Keep legacy trees readable without triggering migrations or report writes.
+        logging.getLogger(__name__).warning("Канбан %s требует проверки: %s", project_id, exc)
+        project = parse_project_md(text, project_id=project_id, strict=False)
+        apply_research_to_project(project, load_research_questions(project_id))
+        return project
+    project._source_md = text
     migrated_research = False
     if research_path(project_id).exists():
         apply_research_to_project(project, load_research_questions(project_id))
@@ -162,15 +174,24 @@ def save_project(project: Project) -> Path:
     mount = get_mount(project.id)
     if mount is None:
         raise KeyError(f"Project not found: {project.id}")
-    before = _project_snapshot(project.id)
     for board in project.boards:
         normalize_kanban_board(board)
     folder = mount.koi_root
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "project.md"
     text = serialize_project_md(project)
-    with PROJECT_MD_LOCK:
-        path.write_text(_merge_preserved_frontmatter(text, path), encoding="utf-8")
+    with PROJECT_MD_LOCK, card_storage.writing(folder):
+        source = path.read_text(encoding="utf-8") if path.exists() else None
+        if getattr(project, "_source_md", source) != source:
+            raise ValueError("Дерево изменилось. Обновите его перед сохранением.")
+        before = _project_snapshot(project.id)
+        text = _merge_preserved_frontmatter(text, path)
+        card_integrity.check_projection(text, project)
+        files = card_storage.prepare(folder, project, before, getattr(project, "_deleted_cards", ()))
+        files[path] = text.encode()
+        card_storage.commit(folder, files)
+        project._source_md = text
+        project._deleted_cards = ()
     from koi.adapters.done_research_queue import sync_done_research_on_save
 
     sync_done_research_on_save(before, project)

@@ -87,10 +87,10 @@ description: >-
 
 | Момент | Действие |
 |--------|----------|
-| Берёшь карточку в работу (**первое действие**, до §1–§3) | `backlog` → `running` в таблице `<!-- koi:kanban … -->` в `koi-structure/project.md` или PATCH API `{"column_id": "running"}` |
-| Отчёт готов: все подзадачи `[x]`, §4/§5 заполнены (**последнее действие**, до koi-done-research) | `running` → `done` в том же `project.md` или PATCH API `{"column_id": "done"}` |
+| Берёшь карточку в работу (**первое действие**, до §1–§3) | `backlog` → `running` через update_card или PATCH API `{"column_id": "running"}` |
+| Отчёт готов: все подзадачи `[x]`, §4/§5 заполнены (**последнее действие**, до koi-done-research) | `running` → `done` через update_card или PATCH API `{"column_id": "done"}` |
 
-Путь к канбану: `projects/<id>/koi-structure/project.md` или `<repo>/koi-structure/project.md` (discovery-монт). Колонки таблицы: `backlog | running | done | successful` — переставь строку карточки в нужную ячейку и сохрани файл. **`done`** = отчёт готов (терминальная точка для агента и done-research); **`successful`** = гипотеза подтверждена (опционально, вручную после `done`).
+Статус меняй через команды из koi-execute-card. В `project.md` только проверяй результат. Текст отчёта можно редактировать напрямую.
 
 Типичная ошибка: отчёт заполнен, а карточка осталась в `backlog` — перед ответом пользователю открой `project.md` и сверь колонку с фактом.
 

@@ -39,14 +39,28 @@ def _research_targets(chat, mount):
         return [target] if target.is_relative_to(directory.resolve()) and target.is_relative_to(root) else []
     # Structured tree mutations go through the host tools. An open report can
     # also be edited in place by an agent that uses a file editor.
+    from koi.core.card_integrity import report_name
+    from koi.core.md_io import parse_project_md
+    index_path = root / "reports" / "index.json"
+    if not index_path.is_file():
+        return []
+    index = json.loads(index_path.read_text(encoding="utf-8"))
     if chat.get("card_id"):
-        from koi.adapters.card_reports import load_index, report_path_for_relative
-        relative = load_index(mount.project_id).get(chat["card_id"])
-        if relative:
-            path = report_path_for_relative(mount.project_id, relative).resolve()
-            if path.is_relative_to(root):
-                return [path]
-    return []
+        allowed = {chat["card_id"]}
+    elif chat.get("board_id") or (chat.get("project_id") and kind in (None, "project", "tree")):
+        project = parse_project_md((root / "project.md").read_text(encoding="utf-8"), strict=False)
+        allowed = {card.id for board in project.boards
+                   if not chat.get("board_id") or board.id == chat["board_id"] for card in board.cards}
+    else:
+        return []
+    targets = []
+    for cid in allowed.intersection(index):
+        relative = index[cid]
+        report_name(relative)
+        report = root / "reports" / relative
+        if report.is_file() and not report.is_symlink() and report.resolve().is_relative_to(root / "reports"):
+            targets.append(report.resolve())
+    return targets
 
 
 @contextmanager

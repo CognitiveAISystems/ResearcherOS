@@ -179,7 +179,16 @@ def _build_context(item_id: str, item) -> dict:
     chat_scope = {key: chat[key] for key in ("project_id", "board_id", "card_id", "kind", "knowledge_paths",
                                              "review_id", "literature_run_id", "paper_slug", "document_removed") if chat and chat.get(key)}
     access = {**code_checkout(item["project_id"]), "chat_scope": chat_scope,
-              "scope_instructions": "Работай на уровне chat_scope. Менять можно эту сущность и её потомков. "
+              "scope_instructions": "Не редактируй project.md, reports/index.json и *.card.json напрямую. "
+              "Для добавления карточки вызови MCP-инструмент researcheros create_card (board_id, title, description). "
+              "Если инструменты отложены, найди create_card через поиск инструментов. "
+              "Если MCP недоступен, вызови tool_commands.project из engine_root, передав на stdin JSON "
+              "с run_id, operation=create_card и args с этими же полями. После успешного вызова не повторяй его. "
+              "Для структуры используй tool_commands.project (create_card, update_card, delete_card, create_node, update_node, delete_node). "
+              "При расхождении таблицы и отчётов в чате проекта вызови check_cards и для однозначного "
+              "восстановления repair_cards с пустым args, затем повтори check_cards. "
+              "Обычные Markdown-отчёты и артефакты можно редактировать напрямую в пределах доступной области. "
+              "Работай на уровне chat_scope. Менять можно эту сущность и её потомков. "
               "Другие доступные материалы можно читать. По запросу на работу с кодом используй code_root. "
               "Перед каждым изменением или запуском проверь текущую ветку в этой папке. "
               "При detached HEAD запроси выбор ветки, при отсутствии папки запроси путь."}

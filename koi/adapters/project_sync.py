@@ -525,7 +525,14 @@ def pull_mount(
             }
         # Fetch already advanced origin. Compare the worktree before and after acceptance.
         ref_before = _local_worktree_ref(wt, "HEAD")
-        merged = _run_git(wt, "merge", "--ff-only", f"origin/{branch}")
+        from koi.adapters.card_merge import plan_merge
+        remote = _local_worktree_ref(wt, f"origin/{branch}")
+        try:
+            target = plan_merge(wt, koi_rel, ref_before, remote) if remote and ref_before else None
+        except (ValueError, KeyError, TypeError) as exc:
+            return dict(ok=False, project_id=mount.project_id, action="blocked",
+                        message=str(exc), rq_discoveries=[])
+        merged = _run_git(wt, "merge", "--ff-only", target or f"origin/{branch}")
         if merged.returncode != 0:
             err = _git_error(merged)
             return {
@@ -537,9 +544,16 @@ def pull_mount(
                 "rq_discoveries": [],
             }
     else:
-        checkout = _run_git(repo, "checkout", f"origin/{branch}", "--", koi_rel)
-        if checkout.returncode != 0:
-            checkout = _run_git(repo, "checkout", branch, "--", koi_rel)
+        from koi.adapters.card_merge import verify_commit
+        try:
+            target = _local_worktree_ref(repo, f"origin/{branch}") or _local_worktree_ref(repo, branch)
+            if not target:
+                raise ValueError(f"Ветка {branch} не найдена")
+            verify_commit(repo, koi_rel, target)
+        except (ValueError, KeyError, TypeError) as exc:
+            return dict(ok=False, project_id=mount.project_id, action="blocked",
+                        message=str(exc), rq_discoveries=[])
+        checkout = _run_git(repo, "checkout", target, "--", koi_rel)
         if checkout.returncode != 0:
             err = _git_error(checkout)
             return {

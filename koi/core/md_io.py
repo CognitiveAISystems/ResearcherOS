@@ -105,7 +105,7 @@ def _parse_card_tags(raw: str) -> list[str]:
 
 def _encode_card_desc(desc: str) -> str:
     """Keep kanban table rows single-line while preserving multiline descriptions."""
-    return desc.replace("\r\n", "\n").replace("\n", r"\n").replace("-->", "→")
+    return desc.replace("|", r"\|").replace("\r\n", "\n").replace("\n", r"\n").replace("-->", "→")
 
 
 def _decode_card_desc(desc: str) -> str:
@@ -284,7 +284,7 @@ def _parse_method_questions(lines: list[str], start: int) -> tuple[list[MethodRe
     return [q for q in questions if q.question], i
 
 
-def _parse_kanban_table(lines: list[str], board_id: str, owner_node_id: str) -> KanbanBoard:
+def _parse_kanban_table(lines: list[str], board_id: str, owner_node_id: str, *, strict: bool = True) -> KanbanBoard:
     columns: list[KanbanColumn] = []
     cards: list[ExperimentCard] = []
     if len(lines) < 2:
@@ -304,28 +304,29 @@ def _parse_kanban_table(lines: list[str], board_id: str, owner_node_id: str) -> 
     for row_line in lines[2:]:
         if not row_line.strip().startswith("|"):
             break
-        cells = [c.strip() for c in row_line.strip("|").split("|")]
-        for col_id, raw in zip(header_cells, cells):
-            if not raw or raw in ("—", "-", ""):
+        cells = re.split(r"(?<!\\)\|", row_line.strip()[1:].removesuffix("|"))
+        if strict and len(cells) > len(header_cells) and any(c.strip() for c in cells[len(header_cells):]):
+            raise ValueError(f"{board_id}: лишние ячейки в строке канбана")
+        for col_id, cell in zip(header_cells, cells):
+            raw = cell.strip().replace(r"\|", "|")
+            if raw in ("—", "-", ""):
                 continue
-            title, card_id, desc, tags, depends_on, created_at, updated_at, pinned, favorite = (
-                _parse_card_cell(raw)
-            )
-            cards.append(
-                ExperimentCard(
+            # A pasted second card can follow the first closing comment in the same cell.
+            parts = re.split(r"(?<=-->)\s*(?=[^<]*<!--\s*id:)", raw)
+            for part in parts:
+                title, card_id, desc, tags, deps, created, updated, pinned, favorite = _parse_card_cell(part)
+                if strict and (
+                    (len(parts) > 1 and not card_id)
+                    or part.count("<!--") != part.count("-->")
+                    or part.count("<!--") > 1
+                ):
+                    raise ValueError(f"{board_id}: неоднозначная запись карточки {title[:60]}")
+                cards.append(ExperimentCard(
                     id=card_id or f"card-{len(cards)}",
-                    board_id=board_id,
-                    column_id=col_id,
-                    title=title,
-                    description=desc,
-                    tags=tags,
-                    depends_on=depends_on,
-                    created_at=created_at,
-                    updated_at=updated_at,
-                    pinned=pinned,
-                    favorite=favorite,
-                )
-            )
+                    board_id=board_id, column_id=col_id, title=title, description=desc,
+                    tags=tags, depends_on=deps, created_at=created, updated_at=updated,
+                    pinned=pinned, favorite=favorite,
+                ))
 
     return KanbanBoard(id=board_id, owner_node_id=owner_node_id, columns=columns, cards=cards)
 
@@ -350,7 +351,7 @@ def _parse_card_tag_vocabulary(raw: Any) -> list[str]:
     return normalize_card_tags(_parse_string_list(raw))
 
 
-def parse_project_md(text: str, project_id: Optional[str] = None) -> Project:
+def parse_project_md(text: str, project_id: Optional[str] = None, *, strict: bool = True) -> Project:
     meta, body = _split_frontmatter(text)
     pid = str(meta.get("id") or project_id or "project")
     project = Project(
@@ -442,7 +443,7 @@ def parse_project_md(text: str, project_id: Optional[str] = None) -> Project:
                 if lines[i].strip().startswith("|"):
                     table_lines.append(lines[i])
                 i += 1
-            boards.append(_parse_kanban_table(table_lines, board_id, owner_node_id))
+            boards.append(_parse_kanban_table(table_lines, board_id, owner_node_id, strict=strict))
             continue
 
         qm = METHOD_QUESTIONS_START_RE.match(lines[i])

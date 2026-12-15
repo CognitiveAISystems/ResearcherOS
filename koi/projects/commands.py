@@ -10,6 +10,7 @@ from uuid import uuid4
 from koi.adapters import card_reports, repository
 from koi.core import project_ops
 from koi.core.md_io import card_now_iso, normalize_card_tags, register_project_card_tags
+from koi.core.card_integrity import COLUMNS
 from koi.core.models import (
     DEFAULT_KANBAN_COLUMNS,
     ALLOWED_CHILDREN,
@@ -293,6 +294,7 @@ def delete_node(project_id: str, node_id: str) -> Project:
         project_ops.delete_node(project, node_id)
     except StopIteration as exc:
         raise EntityNotFoundError("Node not found") from exc
+    project._deleted_cards = report_card_ids
     repository.save_project(project)
     for card_id in report_card_ids:
         card_reports.delete_report(project_id, card_id)
@@ -303,6 +305,8 @@ def delete_node(project_id: str, node_id: str) -> Project:
 def create_card(project_id: str, board_id: str, command: CreateCardCommand) -> Project:
     project = _require_project(project_id)
     board = _require_board(project, board_id)
+    if command.column_id not in COLUMNS:
+        raise ValueError("Неизвестная колонка канбана")
     card_id = f"c-{uuid4().hex[:8]}"
     now = card_now_iso()
     card = ExperimentCard(
@@ -367,6 +371,8 @@ def _apply_card_update(project: Project, board: KanbanBoard, card: ExperimentCar
         card.description = command.description
         touched = True
     if command.column_id is not None:
+        if command.column_id not in COLUMNS:
+            raise ValueError("Неизвестная колонка канбана")
         card.column_id = command.column_id
         touched = True
     if command.tags is not None:
@@ -431,6 +437,8 @@ def _apply_card_update(project: Project, board: KanbanBoard, card: ExperimentCar
 def delete_card(project_id: str, board_id: str, card_id: str) -> Project:
     project = _require_project(project_id)
     board = _require_board(project, board_id)
+    _require_card(board, card_id)
+    project._deleted_cards = [card_id]
     board.cards = [card for card in board.cards if card.id != card_id]
     for card in board.cards:
         if card_id in (card.depends_on or []):

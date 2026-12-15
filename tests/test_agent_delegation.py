@@ -291,3 +291,26 @@ Path(sys.argv[sys.argv.index('-o') + 1]).write_text(result)
                 time.sleep(.05)
             assert approvals.decide(item['conversation_id'], snapshot['permission']['id'], 'approve')
             assert pending.result(timeout=5)['approved']
+
+
+def test_create_card_mcp_requires_host_and_board_permission(chat, monkeypatch):
+    from koi.agent_chat import research_tools
+
+    _, (run, parent), _ = chat
+    args = {'board_id': 'b', 'title': 'Test'}
+    calls = []
+
+    def request(run_id, name, payload, *, require_host):
+        calls.append((run_id, name, payload, require_host))
+        return {'boards': [{'id': 'b', 'cards': [{'id': 'c', 'column_id': 'backlog'}]}]}
+
+    monkeypatch.setattr(research_tools, 'request', request)
+    with pytest.raises(ValueError, match='scope'):
+        research_mcp.call(run, parent, 'create_card', args)
+    with research._db() as db:
+        db.execute("UPDATE participants SET allow_edits=1, board_id='b' WHERE id=?", (parent,))
+    with pytest.raises(ValueError, match='scope'):
+        research_mcp.call(run, parent, 'create_card', dict(args, board_id='other'))
+    assert research_mcp.call(run, parent, 'create_card', args) == {
+        'board_id': 'b', 'card_id': 'c', 'column_id': 'backlog'}
+    assert calls == [(run, 'create_card', args, True)]

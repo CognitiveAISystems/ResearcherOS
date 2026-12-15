@@ -460,7 +460,19 @@ def _execute(mount, state, action):
     if any(not _research_file(root, name) for name in _git(cwd, "diff", "--name-only", "-z").split("\0") if name):
         return "В рабочей папке есть изменения вне дерева. Слияние остановлено."
     options = ["-X", "ours" if action == "merge_ours" else "theirs"] if action in CONFLICT_ACTIONS.values() else []
-    result = sync._run_git(cwd, "merge", "--no-edit", "--autostash", *options, state["remote"])
+    from koi.adapters.card_merge import plan_merge
+    try:
+        target = plan_merge(cwd, root, state["head"], state["remote"], options[-1] if options else None)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MergeConflict(f"Слияние отменено до записи. {exc}") from exc
+    if target:
+        if _git(cwd, "rev-parse", "HEAD") != state["head"]:
+            raise RuntimeError("Дерево изменилось во время слияния. Обновите список.")
+        result = sync._run_git(cwd, "merge", "--ff-only", target)
+        if result.returncode:
+            return "Слияние остановлено. Сохраните локальные изменения дерева и повторите."
+    else:
+        result = sync._run_git(cwd, "merge", "--no-edit", "--autostash", *options, state["remote"])
     if result.returncode:
         conflicts = sync._run_git(cwd, "diff", "--name-only", "--diff-filter=U").stdout.strip()
         preview = ""

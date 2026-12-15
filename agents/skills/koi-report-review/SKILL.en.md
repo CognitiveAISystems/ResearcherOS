@@ -50,7 +50,7 @@ Planning alone never launches experiments or changes the board.
 ## Execution and board status
 
 For actual execution follow koi-execute-card. Move backlog → running before
-the first report edit using the mounted project.md kanban table or API PATCH
+the first report edit using the koi-execute-card CLI or API PATCH
 `{"column_id":"running"}`. Immediately check and save each completed task.
 After all checks, completed §4/§5 and required PASS verdicts, move running →
 done before replying or running koi-done-research. Never leave the board

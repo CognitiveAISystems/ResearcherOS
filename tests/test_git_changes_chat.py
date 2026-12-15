@@ -769,3 +769,19 @@ Weights
     else:
         assert not changes.sync.pull_mount(mount, discover_ref_changes=_discover_ref_changes)["rq_discoveries"]
     assert feed.list_feed() == [item]
+
+
+def test_merge_preserves_both_cards_added_to_same_cell(tree):
+    mount, remote = tree
+    seed_card(mount)
+    def added(cid):
+        return card_document("running").replace("|  | Проверить", f"| {cid} <!-- id:{cid} --> | Проверить")
+    colleague_commit(mount, remote, added("remote"))
+    (mount.koi_root / 'project.md').write_text(added("local"))
+    git(mount.repo_root, "add", ".")
+    git(mount.repo_root, "commit", "-m", "local card")
+    result = changes._execute(mount, changes.snapshot(mount), "merge")
+    assert "объединены" in result
+    assert set(changes._cards((mount.koi_root / "project.md").read_text(), "demo")) == {
+        "b/c-memory", "b/local", "b/remote"}
+    assert not git(mount.repo_root, "status", "--porcelain")

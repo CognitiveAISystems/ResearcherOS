@@ -135,6 +135,12 @@ def perform(run_id, operation, args):
             db.execute("UPDATE runs SET metadata=? WHERE id=?", (json.dumps(metadata, ensure_ascii=False), run_id))
             return dict(db.execute("SELECT * FROM budgets WHERE run_id=?", (run_id,)).fetchone())
         project_id = run["project_id"]
+        if operation in ("check_cards", "repair_cards"):
+            if (skill_scope and skill_scope["level"] != "tree") or (scope or {}).get("level") == "method":
+                raise ValueError("Проверка всего дерева доступна из чата проекта")
+            from koi.adapters.card_storage import inspect
+            from koi.adapters.paths import koi_root
+            return inspect(koi_root(project_id), apply=operation == "repair_cards")
         project = repository.load_project(project_id, sync_reports=False)
         if project is None:
             raise ValueError("Project not found")
@@ -215,6 +221,8 @@ def perform(run_id, operation, args):
             result = commands.update_node(project_id, args["node_id"], commands.UpdateNodeCommand(**payload))
         elif operation == "delete_node":
             result = commands.delete_node(project_id, args["node_id"])
+        elif operation == "delete_card":
+            result = commands.delete_card(project_id, args["board_id"], args["card_id"])
         elif operation == "create_card":
             payload = {k: v for k, v in args.items() if k != "board_id"}
             if payload.get("column_id", "backlog") != "backlog":
@@ -310,18 +318,18 @@ def perform(run_id, operation, args):
         return result.model_dump(mode="json")
 
 
-def request(run_id, operation, args, *, timeout=60):
+def request(run_id, operation, args, *, timeout=60, require_host=False):
     """Let the live host perform validated operations outside the CLI sandbox."""
     with research._db() as db:
         host = db.execute('SELECT * FROM brokers WHERE run_id=?', (run_id,)).fetchone()
     if host is None:
-        if os.environ.get('CODEX_SANDBOX'):
+        if require_host or os.environ.get('CODEX_SANDBOX'):
             raise RuntimeError('ResearcherOS host is unavailable; restart the research from the app')
         return perform(run_id, operation, args)
     if host['pid'] == os.getpid():
         return perform(run_id, operation, args)
     if not _host_probe(run_id):
-        if os.environ.get('CODEX_SANDBOX'):
+        if require_host or os.environ.get('CODEX_SANDBOX'):
             raise RuntimeError('ResearcherOS host is unavailable; restart the research from the app')
         return perform(run_id, operation, args)
     request_id = 'tool-' + uuid4().hex

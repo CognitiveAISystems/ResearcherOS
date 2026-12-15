@@ -33,8 +33,7 @@ curl -s -X PATCH "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/
 curl -s "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report-path"
 ```
 
-Without the API, move the card between the backlog, running and done cells of
-the same table and save immediately. Resolve reports/<method>/<card>.md via
+Without the API, run `python -m koi.projects.structure_cli PROJECT_ID move_card '{"board_id":"BOARD","card_id":"CARD","column_id":"running"}'` from the engine root. Use `update_card` in the embedded chat. Never write project.md, reports/index.json or *.card.json directly. Edit report prose normally. Resolve reports/<method>/<card>.md via
 reports/index.json. Read the entire report and description, including §1 goal,
 §2 metric, §3 subtasks and any existing results. For an empty report use
 [the template](../koi-report-review/report-skeleton.en.md) and review §1–§3
@@ -92,7 +91,7 @@ Complete §2, every §3 task and §4/§5 results and conclusions. Run
 koi-report-review critic 4 and the relevant prose review. Verify saved files,
 checklist and actual job completion. Never close a card with pending or running
 jobs. Move running → done immediately after completion using the same PATCH
-with `{"column_id":"done"}` or edit project.md directly. This enqueues
+with `{"column_id":"done"}` or use the same CLI with done. This enqueues
 done-research. Run koi-done-research for the question and narrative before
 replying or verify it is scheduled.
 
