@@ -92,7 +92,10 @@ export async function initAppVariant(api, prepareSwitch, trees) {
   archiveSwitch.onclick = event => {
     const button = event.target.closest('[data-show-archive]');
     if (!button) return;
+    if (columns.dataset.archive === button.dataset.showArchive) return;
     columns.dataset.archive = button.dataset.showArchive;
+    const visibleList = columns.querySelector('[data-archived="' + columns.dataset.archive + '"] .settings-program-scroll');
+    if (visibleList) visibleList.scrollTop = 0;
     for (const item of archiveSwitch.children) item.setAttribute('aria-pressed', String(item === button));
   };
   function renderTrees() {
@@ -129,7 +132,7 @@ export async function initAppVariant(api, prepareSwitch, trees) {
           action.className = 'conversation-icon-button';
           action.title = archived ? 'Восстановить' : 'В архив';
           action.setAttribute('aria-label', `${action.title}: ${tree.title}`);
-          action.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${archived ? 'm14 6-6 6 6 6' : 'm10 6 6 6-6 6'}"/></svg>`;
+          action.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${archived ? 'M4 10l5-5M4 10l5 5M4 10h10a6 6 0 0 1 6 6v3' : 'M3 4h18v4H3zM5 8v12h14V8M10 12h4'}"/></svg>`;
           action.onclick = async () => {
             if (moving) return;
             moving = true;

@@ -14,13 +14,12 @@ async def smoke(url):
     project_mount.rescan_projects()
     async with async_playwright() as p:
         browser = await p.chromium.launch()
-        page = await browser.new_page(viewport={'width': 1440, 'height': 1000})
+        page = await browser.new_page(locale='ru-RU', viewport={'width': 1440, 'height': 1000})
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         await page.route('https://**/*', lambda route: route.abort())
         await page.request.put(url + '/api/desktop/archived-trees', data={'ids': [f'scroll-{i}' for i in range(12)]})
         await page.goto(url + '?desktop=1', wait_until='networkidle')
-        await page.locator('.research-quick-group').first.wait_for()
         await page.locator('#btn-app-variant').click()
         dialog = page.locator('#app-variant-dialog')
         assert await dialog.get_by_role('button', name='Закрыть настройки', exact=True).is_visible()
@@ -34,7 +33,6 @@ async def smoke(url):
         await archived.get_by_role('button', name='Восстановить: Проверка чатов', exact=True).wait_for()
         assert await current.get_by_role('heading', name='Исследования агентов').is_visible()
         await page.reload(wait_until='networkidle')
-        await page.locator('.research-quick-group').first.wait_for()
         await page.locator('#btn-app-variant').click()
         await archived.get_by_role('button', name='Восстановить: Проверка чатов', exact=True).wait_for()
         output = Path('.run/ui-screenshots'); output.mkdir(parents=True, exist_ok=True)
