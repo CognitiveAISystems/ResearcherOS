@@ -1,4 +1,4 @@
-"""Limit direct CLI writes to the chat's research materials on macOS and Linux."""
+"""Limit direct CLI writes to the chat's research materials on supported platforms."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -14,6 +14,7 @@ _active = ContextVar("chat_filesystem_scope", default=None)
 
 
 _code_root = ContextVar("chat_code_root", default=None)
+_windows_codex = ContextVar("windows_codex_command", default=None)
 _codex_writes = ContextVar("codex_writable_paths", default=None)
 
 
@@ -95,8 +96,29 @@ def uses_macos_scope():
 
 
 @contextmanager
-def codex_launch(allow_edits, output, env):
-    """Codex and its tool processes inherit one Seatbelt profile on macOS."""
+def codex_launch(allow_edits, output, env, *, argv=None, cwd=None, sandbox=None):
+    """Authorize only the scoped Codex invocation on Windows, or prepare Seatbelt on macOS."""
+    if sys.platform == "win32" and _active.get() is not None:
+        from koi.adapters.agent_backends import AgentBackendError
+        if sandbox != ("workspace-write" if allow_edits else "read-only") or not argv:
+            raise AgentBackendError("Для чата Windows требуется встроенная песочница Codex.")
+        # Free-form flags can override the native sandbox or add unrelated roots.
+        options = os.environ.get("KOI_CODEX_ARGS", "").split()
+        if options and options != ["-c", "sandbox_workspace_write.network_access=false"]:
+            raise AgentBackendError("Для защищённого запуска Codex на Windows уберите дополнительные KOI_CODEX_ARGS.")
+        if allow_edits:
+            root = _code_root.get()
+            directory = Path(cwd).resolve()
+            if root is None or not directory.is_relative_to(root):
+                raise AgentBackendError("Выберите рабочую папку Git-репозитория и ветку для запуска Codex.")
+            if any(path.is_relative_to(directory) or directory.is_relative_to(path) for path in _active.get()[0]):
+                raise AgentBackendError("Рабочая папка Codex пересекается с защищёнными данными проекта.")
+        token = _windows_codex.set(argv)
+        try:
+            yield env
+        finally:
+            _windows_codex.reset(token)
+        return
     if not uses_macos_scope():
         yield env
         return
@@ -127,12 +149,17 @@ def writable_directories():
     scope = _active.get()
     if scope is None:
         return []
+    # Codex grants whole directories. Keep individual reports behind the host tools.
+    if sys.platform == "win32":
+        return []
     return sorted({p if p.is_dir() else p.parent for p in scope[1] if p.parent.is_dir()})
 
 
 def command(argv):
     scope = _active.get()
     if scope is None:
+        return argv
+    if sys.platform == "win32" and argv is _windows_codex.get():
         return argv
     protected, targets = scope
     if sys.platform == "darwin":

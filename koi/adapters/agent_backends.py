@@ -235,7 +235,8 @@ def run_codex_exec(
         cmd[2:2] = extra
     failure = ""
     try:
-        with codex_launch(allow_edits, output_path, mcp_env) as child_env:
+        with codex_launch(allow_edits, output_path, mcp_env, argv=cmd, cwd=cwd,
+                          sandbox=sandbox_mode) as child_env:
             if on_event is not None:
                 cmd.insert(2, "--json")
                 last_message = ""

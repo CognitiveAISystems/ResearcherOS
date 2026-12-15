@@ -1,0 +1,63 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from koi.adapters import agent_backends as backend
+from koi.agent_chat import conversations, filesystem_scope as scope
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    repo = tmp_path / "Проект с пробелами"
+    repo.mkdir()
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    report = tree / "selected.md"
+    report.touch()
+    mount = SimpleNamespace(code_root=repo, koi_root=tree, project_id="demo")
+    monkeypatch.setattr(scope, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(conversations, "find", lambda _: {"project_id": "demo", "kind": "card"})
+    monkeypatch.setattr(scope, "get_mount", lambda _: mount)
+    monkeypatch.setattr(scope, "list_mounts", lambda: [mount])
+    monkeypatch.setattr(scope, "_research_targets", lambda *_: [report])
+    monkeypatch.setattr("koi.agent_chat.cli.code_checkout", lambda _: {"code_branch": "main"})
+    monkeypatch.setattr(backend, "_codex_bin", lambda: "codex.exe")
+    monkeypatch.setattr(backend, "get_workspace", lambda: SimpleNamespace(run_dir=tmp_path / "run"))
+    monkeypatch.delenv("KOI_CODEX_ARGS", raising=False)
+    monkeypatch.delenv("KOI_CODEX_DOCKER_MCP", raising=False)
+    with scope.for_conversation("chat"):
+        yield repo
+
+
+@pytest.mark.parametrize("edit", [True, False])
+@pytest.mark.parametrize("stream", [True, False])
+def test_windows_codex_reaches_process(checkout, monkeypatch, edit, stream):
+    class Started(Exception):
+        pass
+
+    start = Mock(side_effect=Started)
+    monkeypatch.setattr(backend.subprocess, "Popen", start)
+    with pytest.raises(Started):
+        backend.run_codex_exec("task", cwd=checkout, allow_edits=edit,
+                               on_event=(lambda _: None) if stream else None)
+    cmd = start.call_args.args[0]
+    assert cmd[cmd.index("-C") + 1] == str(checkout)
+    assert cmd[cmd.index("-s") + 1] == ("workspace-write" if edit else "read-only")
+    assert [cmd[i+1] for i, arg in enumerate(cmd) if arg == "--add-dir"] == (
+        [str((checkout.parent / "run").resolve())] if edit else [])
+    with pytest.raises(backend.AgentBackendError):
+        scope.command(cmd)
+
+
+def test_windows_scope_rejects_unprotected_launches(checkout, monkeypatch):
+    with pytest.raises(backend.AgentBackendError):
+        scope.command(["python", "script.py"])
+    with pytest.raises(backend.AgentBackendError):
+        backend.run_codex_exec("task", cwd=checkout.parent, allow_edits=True)
+    with pytest.raises(backend.AgentBackendError):
+        backend.run_codex_exec("task", cwd=checkout, allow_edits=True, externally_sandboxed=True)
+
+    monkeypatch.setenv("KOI_CODEX_ARGS", "--add-dir unrelated")
+    with pytest.raises(backend.AgentBackendError, match="KOI_CODEX_ARGS"):
+        backend.run_codex_exec("task", cwd=checkout, allow_edits=True)

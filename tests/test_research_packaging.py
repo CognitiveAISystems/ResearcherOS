@@ -31,7 +31,7 @@ def test_desktop_codex_registry_is_writable_only_for_editing_agents(monkeypatch,
     calls = []
     def execute(command, **kwargs):
         calls.append(command)
-        return SimpleNamespace(returncode=0, stdout='ok')
+        return SimpleNamespace(returncode=0, stdout='ok', stderr='')
     monkeypatch.setattr(agent_backends.subprocess, 'run', execute)
     monkeypatch.setenv('KOI_CODEX_DOCKER_MCP', '1' if docker_mcp else '0')
     assert agent_backends.run_codex_exec('task', cwd=tmp_path, allow_edits=allow_edits,
