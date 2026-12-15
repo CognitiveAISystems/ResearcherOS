@@ -186,11 +186,20 @@ ipcMain.on('researchos:save-canvas', (event, data) => {
   }
 });
 
+const updateDesktop = require('./updates.cjs').createUpdater({ app, shell, request: fetch });
+ipcMain.handle('researchos:update', (event, action) => {
+  if (!serverUrl || event.sender !== mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith(serverUrl + '/')) {
+    throw new Error('Invalid update request');
+  }
+  return updateDesktop(action);
+});
+
 const languagePath = () => path.join(app.getPath('userData'), 'language.txt');
 ipcMain.on('researchos:language', event => {
   let language;
   try { language = fs.readFileSync(languagePath(), 'utf8').trim(); } catch {}
-  event.returnValue = { language, systemLanguage: app.getPreferredSystemLanguages()[0] || app.getLocale() };
+  event.returnValue = { version: app.getVersion(), language, systemLanguage: app.getPreferredSystemLanguages()[0] || app.getLocale() };
 });
 ipcMain.handle('researchos:set-language', (_, language) => {
   if (language === 'en' || language === 'ru') fs.writeFileSync(languagePath(), language);

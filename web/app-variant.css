@@ -39,8 +39,8 @@
 .settings-program .conversation-icon-button { color: var(--shell-muted); flex: 0 0 44px; width: 44px; height: 44px; }
 .settings-archive-switch { display: none; flex: 0 0 auto; margin-block-end: 16px; }
 .settings-archive-switch .view-control__seg { min-width: 0; min-height: 44px; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; transition: none; }
-.app-variant-dialog [role="status"] { margin: 0; font-size: .8125rem; line-height: 1.5; }
-.app-variant-dialog [role="status"]:not(:empty) { margin-block-end: 16px; }
+.app-variant-dialog form > [role="status"] { margin: 0; font-size: .8125rem; line-height: 1.5; }
+.app-variant-dialog form > [role="status"]:not(:empty) { margin-block-end: 16px; }
 .app-variant-dialog .form-actions { flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
 [data-archived="false"] .settings-tree-count,
 .settings-program li:is(:hover, :focus-within),
@@ -86,3 +86,32 @@
   .settings-tree-columns[data-archive="false"] > [data-archived="true"],
   .settings-tree-columns[data-archive="true"] > [data-archived="false"] { display: none; }
 }
+
+.settings-update {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--shell-border);
+}
+.settings-update-info { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.app-variant-dialog .settings-update h3 { margin: 0; }
+.settings-update p:not(:empty), .settings-update details { margin-top: 6px; line-height: 1.5; }
+.settings-update summary { cursor: pointer; color: var(--shell-accent); font-size: .8125rem; }
+.settings-update details p { white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.settings-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-update-actions:empty { display: none; }
+.settings-update .btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  background: var(--shell-surface);
+  border: 1px solid var(--shell-border);
+  color: var(--shell-accent);
+  white-space: normal;
+  box-shadow: none;
+}
+.settings-update .btn:hover { background: var(--shell-workspace); border-color: var(--shell-accent); }

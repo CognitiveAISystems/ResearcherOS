@@ -58,6 +58,94 @@ export function restoreVariantDrafts(controllers) {
   }
 }
 
+function mountUpdates(dialog, desktop) {
+  if (!desktop?.update) return;
+  const section = document.createElement('section');
+  section.className = 'settings-update';
+  section.setAttribute('aria-labelledby', 'settings-update-title');
+  section.innerHTML = `
+    <div class="settings-update-info">
+      <h3 id="settings-update-title"></h3>
+      <p role="status"></p>
+      <details hidden><summary></summary><p translate="no"></p></details>
+    </div>
+    <div class="settings-update-actions"></div>`;
+  dialog.querySelector('.settings-content').prepend(section);
+  const actions = section.querySelector('.settings-update-actions');
+  const details = section.querySelector('details');
+  const status = section.querySelector('[role=status]');
+  let result = {};
+  let pending = '';
+
+  function render() {
+    const t = (ru, en) => document.documentElement.lang === 'en' ? en : ru;
+    section.querySelector('h3').textContent = t('Обновление приложения', 'App updates') + ' · v' + desktop.version;
+    details.hidden = !result.notes || !!pending;
+    details.querySelector('summary').textContent = t('Что нового', 'Release notes');
+    details.querySelector('p').textContent = result.notes || '';
+    actions.replaceChildren();
+    function button(action, label) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'btn';
+      item.textContent = label;
+      item.onclick = () => run(action);
+      actions.append(item);
+    }
+    if (pending) {
+      status.textContent = pending === 'check' ? t('Проверяем обновления…', 'Checking for updates…')
+        : pending === 'download' ? t('Скачиваем и проверяем файл…', 'Downloading and verifying…')
+        : t('Открываем папку…', 'Opening folder…');
+      return;
+    }
+    if (result.name) {
+      const instructions = {
+        darwin: t('Закройте ResearcherOS, откройте DMG и перетащите приложение в «Программы» с заменой.', 'Quit ResearcherOS, open the DMG and drag the app into Applications. Confirm replacement.'),
+        win32: t('Закройте ResearcherOS, запустите установщик и следуйте инструкциям.', 'Quit ResearcherOS, run the installer and follow its instructions.'),
+        linux: t('Закройте ResearcherOS, замените старый AppImage и разрешите запуск нового файла в его свойствах.', 'Quit ResearcherOS, replace the old AppImage and allow execution in the new file’s properties.'),
+      };
+      status.textContent = t(
+        `Версия ${result.version} скачана и проверена. Найдите ${result.name} в «Загрузках». `,
+        `Version ${result.version} downloaded and verified. Locate ${result.name} in Downloads. `
+      ) + instructions[result.platform];
+      button('show', t('Показать в папке', 'Show in folder'));
+      button('quit', t('Закрыть ResearcherOS', 'Quit ResearcherOS'));
+      return;
+    }
+    if (result.version) {
+      status.textContent = t('Доступна версия ', 'Available version ') + result.version;
+      button('download', t('Скачать обновление', 'Download update'));
+      return;
+    }
+    const errors = {
+      unavailable: t('Для этой системы нет сборки с контрольной суммой.', 'No build with a checksum is available for this system.'),
+      download: t('Не удалось скачать или проверить файл. Повторите проверку.', 'Could not download or verify the file. Check again.'),
+      show: t('Файл недоступен. Проверьте обновления ещё раз.', 'File unavailable. Check for updates again.'),
+      busy: t('Обновление уже выполняется.', 'Update already in progress.'),
+    };
+    status.textContent = result.error ? errors[result.error] || t('Не удалось проверить обновления. Попробуйте позже.', 'Could not check for updates. Try again later.')
+      : result.current ? t('Установлена последняя версия', 'You’re up to date') : '';
+    button('check', t('Проверить обновления', 'Check for updates'));
+  }
+
+  async function run(action) {
+    if (pending) return;
+    pending = action;
+    details.open = false;
+    render();
+    try {
+      result = await desktop.update(action) || {};
+    } catch {
+      result = { error: action };
+    }
+    pending = '';
+    render();
+    if (dialog.open && document.activeElement === document.body) actions.firstElementChild?.focus();
+  }
+  window.addEventListener('languagechange', render);
+  render();
+}
+
 export async function initAppVariant(api, prepareSwitch, trees) {
   mountVariantSettings();
   const stylesheet = document.createElement("link");
@@ -67,8 +155,9 @@ export async function initAppVariant(api, prepareSwitch, trees) {
   document.documentElement.dataset.appVariant = "quick";
   const trigger = document.getElementById("btn-app-variant");
   const dialog = document.getElementById("app-variant-dialog");
+  mountUpdates(dialog, window.researchOSDesktop);
   const form = dialog.querySelector("form");
-  const status = dialog.querySelector('[role="status"]');
+  const status = form.querySelector(':scope > [role="status"]');
   const apply = form.querySelector('[type="submit"]');
   const cancel = dialog.querySelector('[data-cancel]');
   trigger.hidden = false;

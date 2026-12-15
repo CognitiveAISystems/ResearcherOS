@@ -22,6 +22,7 @@
     "productName": "ResearcherOS",
     "files": [
       "main.cjs",
+      "updates.cjs",
       "preload.cjs",
       "package.json"
     ],
