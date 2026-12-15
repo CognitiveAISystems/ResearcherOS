@@ -256,37 +256,37 @@ jobs:
           (cd built-installers && sha256sum -- *.exe *.AppImage *.dmg > SHA256SUMS.txt)
           {
             if [[ "$PRERELEASE" == true ]]; then
-              echo 'Канал beta-test: сборка для A/B-тестирования из ветки beta.'
+              echo 'Beta test build from `beta` for A/B testing.'
             else
-              echo 'Стабильный выпуск из ветки main.'
+              echo 'Stable release from `main`.'
             fi
             echo
-            echo 'На Windows исправлена блокировка запуска Codex CLI из чата карточки. Команда /run использует встроенную песочницу Codex в режиме workspace-write. Для запуска привяжите рабочую папку Git-репозитория и выберите ветку. Запросы на чтение сохраняют режим read-only.'
+            echo '## Highlights'
             echo
-            echo 'Из предыдущих выпусков'
-            echo 'Исправлен запуск OpenCode 1.x: параметры --standalone и --auto передаются только при поддержке установленной программой OpenCode. Совместимость проверена на Windows Server 2022 с OpenCode 1.19.5 и 2.3.0; обе версии вернули ответ при запуске через ResearcherOS.'
-            echo 'В окне создания дерева добавлен выбор модели рядом с агентом. Выбор сохраняется; ошибки модели и провайдера показываются в этом же чате, а после ошибки можно повторить отправку без потери черновика.'
-            echo 'Длинные задания OpenCode на Windows передаются через временный файл, чтобы обойти ограничения командной строки.'
+            echo 'ResearcherOS now lets Codex CLI start from a card chat on Windows. To run an experiment with `/run`, link the working folder of your Git repository and select a branch. Codex uses its native sandbox in `workspace-write` mode for the experiment. Read-only requests stay in `read-only` mode.'
             echo
-            echo 'Исправлена ошибка проверки сертификата при подключении Zotero (#16). Меню агентов показывает установленные CLI, включая OpenCode в онбординге. Если ни одного CLI нет, приложение предложит проверить установку повторно.'
+            echo '- **OpenCode on Windows.** ResearcherOS passes `--standalone` and `--auto` only when the installed version supports them. Both OpenCode 1.19.5 and 2.3.0 returned a response in tests on Windows Server 2022. Long prompts now go through a temporary file to avoid command-line length limits.'
+            echo '- **Model selection.** You can choose an agent and a model in chat. Click the agent name below the message box, then hover over an agent to see its available models. The New Tree window also saves your model selection. If a model or provider returns an error, you can retry in the same chat without losing your draft.'
+            echo '- **Agent setup.** The agent menu lists installed CLIs, including OpenCode during onboarding. If ResearcherOS finds none, you can check again after installation.'
+            echo '- **Chat recovery.** If you close ResearcherOS while an agent is responding, the chat no longer gets stuck on “Agent is responding…”. The interrupted turn ends with a warning and you can send another message immediately.'
+            echo '- **Claude Code** works in chat and in the New Tree window to explore a project and build its research tree. Install Claude Code, sign in, and make sure ResearcherOS can find the `claude` command.'
+            echo '- **Zotero.** Fixed a certificate validation error when connecting to Zotero (#16).'
             echo
-            echo 'Если закрыть ResearcherOS во время ответа агента, чат больше не зависает на «Агент отвечает…»: ход закрывается с предупреждением, и можно сразу отправить следующее сообщение.'
+            echo '## Installation'
             echo
-            echo 'В чате теперь можно выбрать не только агента, но и модель. Нажмите на название агента под полем ввода и наведите на нужного агента: справа откроется список моделей, которые сообщает установленная программа.'
+            echo 'Download the installer for your platform below. You do not need Git LFS or a local copy of the repository.'
             echo
-            echo 'Claude Code доступен в чате и в окне «Новое дерево» для знакомства с проектом и построения дерева исследования. Перед использованием установите Claude Code и войдите в аккаунт; приложение должно видеть команду claude.'
+            echo '- **Windows** — Run the `.exe` installer.'
+            echo '- **Linux x86_64** — Download the `.AppImage` and make it executable.'
+            echo '- **macOS** — Choose `arm64.dmg` for Apple Silicon or `x64.dmg` for Intel. Drag ResearcherOS to Applications.'
             echo
-            echo 'Windows: скачайте .exe. Linux x86_64: скачайте .AppImage и разрешите выполнение.'
-            echo 'Git LFS и клонирование ResearcherOS для установки не нужны.'
-            echo 'macOS: скачайте arm64.dmg для Apple Silicon или x64.dmg для Intel и перенесите приложение в Applications.'
-            echo 'DMG без сертификата Developer ID и notarization. Если macOS блокирует первый запуск, разрешите его в Системных настройках → Конфиденциальность и безопасность.'
-            echo 'Альтернатива для macOS: скрипт installers/Установить ResearcherOS.command в клоне репозитория.'
+            echo "The macOS disk images are unsigned and have not been notarized. If macOS blocks the first launch, review the prompt in **System Settings → Privacy & Security**. If you already cloned the repository, you can also use the [macOS installation script](https://github.com/CognitiveAISystems/ResearcherOS/blob/$SOURCE_SHA/installers/%D0%A3%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%B8%D1%82%D1%8C%20ResearcherOS.command)."
             echo
-            echo "Source: $SOURCE_SHA"
-            echo "Build and smoke checks: $BUILD_RUN_URL"
-            echo 'Проверены установка и запуск macOS на Apple Silicon и Intel, установка и запуск Windows, запуск Linux на Ubuntu 22.04 и 24.04.'
-            echo 'Проверка Gatekeeper после скачивания в браузере на отдельном Mac пока не выполнена.'
-            echo 'Обновление поверх прежней установки и работа на физическом экране требуют отдельной проверки.'
+            echo '## Verification'
+            echo
+            echo "[Source commit](https://github.com/CognitiveAISystems/ResearcherOS/commit/$SOURCE_SHA) · [Build and smoke checks]($BUILD_RUN_URL)"
+            echo
+            echo 'The checks covered installation and launch on Windows and macOS (Apple Silicon and Intel), plus launch on Ubuntu 22.04 and 24.04. Testing is still pending for Gatekeeper after a browser download on a separate Mac, upgrades over an existing installation, and use with a physical display.'
           } > release-notes.md
           flags=(--prerelease=false)
           if [[ "$PRERELEASE" == true ]]; then

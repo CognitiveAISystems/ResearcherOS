@@ -99,9 +99,10 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
                 notes = (self.root / 'release-notes.md').read_text()
                 self.assertIn('abc123', notes)
                 self.assertIn('https://example.org/build/1', notes)
-                self.assertIn('Claude Code доступен в чате и в окне «Новое дерево»', notes)
-                self.assertIn('можно выбрать не только агента, но и модель', notes)
-                self.assertIn('чат больше не зависает на «Агент отвечает…»', notes)
+                self.assertIn('**Claude Code** works in chat', notes)
+                self.assertIn('choose an agent and a model', notes)
+                self.assertIn('the chat no longer gets stuck', notes)
+                self.assertNotRegex(notes, '[А-Яа-яЁё]')
                 assets = self.root / 'built-installers'
                 for line in (assets / 'SHA256SUMS.txt').read_text().splitlines():
                     digest, filename = line.split('  ', 1)
