@@ -1,4 +1,4 @@
-const player = document.querySelector('#player');
+const player = document.querySelector('video');
 const steps = [...document.querySelectorAll('.steps button')];
 const titles = [
   'Add a research method',
@@ -9,34 +9,16 @@ const titles = [
 ];
 let current = 0;
 
-let youtube;
-let requested = false;
-let ticker;
-
-window.onYouTubeIframeAPIReady = () => {
-  new YT.Player(player, { events: {
-    onReady({target}) {
-      youtube = target;
-      youtube.mute();
-      if (requested) youtube.loadVideoById(steps[current].dataset.id);
-    },
-    onStateChange({data}) {
-      clearInterval(ticker);
-      if (!youtube || youtube.getVideoData().video_id !== steps[current].dataset.id) return;
-      if (data === YT.PlayerState.ENDED) show(current + 1);
-      if (data === YT.PlayerState.PLAYING) {
-        ticker = setInterval(updateProgress, 200);
-      }
-    }
-  }});
-};
-const api = document.createElement('script');
-api.src = 'https://www.youtube.com/iframe_api';
-document.head.append(api);
+function play() {
+  player.play().catch(() => {
+    if (player.paused) player.controls = true;
+  });
+}
 
 function show(index) {
-  restoreSpeed();
-  slowedCue = null;
+  clearTimeout(readingTimer);
+  readingTimer = null;
+  heldCue = null;
   current = (index + steps.length) % steps.length;
   steps.forEach((button, i) => {
     button.setAttribute('aria-pressed', i === current);
@@ -45,25 +27,30 @@ function show(index) {
   });
   document.querySelector('.caption h2').textContent = titles[current];
   comment(0);
-  clearInterval(ticker);
-  requested = true;
-  youtube?.loadVideoById(steps[current].dataset.id);
+  // Keep the outgoing frame visible while the next file loads.
+  if (location.protocol !== 'file:' && player.readyState >= 2 && player.videoWidth) {
+    const frame = document.createElement('canvas');
+    frame.width = Math.min(player.videoWidth, player.clientWidth * devicePixelRatio);
+    frame.height = Math.round(frame.width * player.videoHeight / player.videoWidth);
+    frame.getContext('2d').drawImage(player, 0, 0, frame.width, frame.height);
+    player.poster = frame.toDataURL('image/jpeg', 0.9);
+  }
+  player.controls = false;
+  player.src = steps[current].dataset.file;
+  play();
 }
 
 steps.forEach((button, i) => button.onclick = () => show(i));
 const [previous, next] = document.querySelectorAll('.caption button');
 previous.onclick = () => show(current - 1);
 next.onclick = () => show(current + 1);
-
+player.onended = () => show(current + 1);
 
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
   const observer = new IntersectionObserver(([entry]) => {
     if (entry.intersectionRatio >= observer.thresholds[0]) {
       observer.disconnect();
-      if (!requested && (!youtube || youtube.getPlayerState() < 0 || youtube.getPlayerState() === 5)) {
-        requested = true;
-        youtube?.playVideo();
-      }
+      if (!player.played.length) play();
     }
   }, { threshold: Math.min(0.75, innerHeight * 0.8 / player.offsetHeight) });
   observer.observe(player);
@@ -149,35 +136,52 @@ function comment(time) {
     if (!motion.matches) speech.animate([{transform:'translateY(4px)'},{transform:'none'}], 200);
   }
 }
-
-let slowedCue;
-let speedTimer;
-let previousSpeed;
-
-function restoreSpeed() {
-  clearTimeout(speedTimer);
-  if (previousSpeed && youtube.getPlaybackRate() === 0.25) {
-    youtube.setPlaybackRate(previousSpeed);
+// Let the action start before holding the frame for the reader.
+let readingTimer;
+let heldCue;
+player.addEventListener('timeupdate', () => {
+  if (Number.isFinite(player.duration) && player.duration > 0) {
+    steps[current].style.setProperty('--played', player.currentTime / player.duration * 100 + '%');
   }
-  previousSpeed = null;
+  comment(player.currentTime);
+  const elapsed = player.currentTime - cue[0];
+  if (heldCue === cue || player.paused || player.seeking || elapsed < 0.45) return;
+  heldCue = cue;
+  if (elapsed > 1.2 || progress < 1) return;
+  player.controls = false;
+  player.pause();
+  readingTimer = setTimeout(play, 1500);
+});
+// Only manual pauses need a visible timeline.
+player.tabIndex = 0;
+function togglePlayback() {
+  if (player.controls) return;
+  if (player.paused && !readingTimer) play();
+  else {
+    clearTimeout(readingTimer);
+    readingTimer = null;
+    player.pause();
+    player.controls = true;
+  }
 }
-
-function updateProgress() {
-  const time = youtube.getCurrentTime();
-  const duration = youtube.getDuration();
-  if (duration > 0) steps[current].style.setProperty('--played', time / duration * 100 + '%');
-  comment(time);
-  const elapsed = time - cue[0];
-  if (previousSpeed && (cue !== slowedCue || elapsed > 1.5)) restoreSpeed();
-  if (progress < 1 || cue === slowedCue || elapsed < 0.45 || elapsed > 1.2) return;
-  slowedCue = cue;
-  const rate = youtube.getPlaybackRate();
-  if (rate <= 0.25 || !youtube.getAvailablePlaybackRates().includes(0.25)) return;
-  previousSpeed = rate;
-  youtube.setPlaybackRate(0.25);
-  // Two seconds at quarter speed give the reader 1.5 extra seconds at normal speed.
-  speedTimer = setTimeout(restoreSpeed, 2000);
-}
+player.addEventListener('click', togglePlayback);
+player.addEventListener('keydown', event => {
+  if (!player.controls && ['Space', 'Enter'].includes(event.code)) {
+    event.preventDefault();
+    togglePlayback();
+  }
+});
+player.addEventListener('play', () => {
+  player.controls = false;
+  clearTimeout(readingTimer);
+  readingTimer = null;
+});
+player.addEventListener('seeking', () => {
+  clearTimeout(readingTimer);
+  readingTimer = null;
+  comment(player.currentTime);
+  heldCue = cue;
+});
 comment(0);
 
 let rebound;

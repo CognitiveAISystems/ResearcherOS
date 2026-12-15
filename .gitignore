@@ -31,7 +31,6 @@ REFACTORING_PLAN.md
 *.zip
 
 # Local landing page video assets and editing files
-/docs/site/landing/*.mp4
 /docs/site/landing/*.webm
 /docs/site/landing/*.mov
 /landing-video/
