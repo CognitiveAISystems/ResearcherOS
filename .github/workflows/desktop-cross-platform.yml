@@ -256,22 +256,33 @@ jobs:
           (cd built-installers && sha256sum -- *.exe *.AppImage *.dmg > SHA256SUMS.txt)
           {
             if [[ "$PRERELEASE" == true ]]; then
-              echo 'Beta test build from `beta` for A/B testing.'
+              echo 'Beta test build from `beta`.'
             else
               echo 'Stable release from `main`.'
             fi
             echo
-            echo '## Highlights'
-            echo
-            echo 'ResearcherOS now lets Codex CLI start from a card chat on Windows. To run an experiment with `/run`, link the working folder of your Git repository and select a branch. Codex uses its native sandbox in `workspace-write` mode for the experiment. Read-only requests stay in `read-only` mode.'
-            echo
-            echo '- **OpenCode on Windows.** ResearcherOS passes `--standalone` and `--auto` only when the installed version supports them. Both OpenCode 1.19.5 and 2.3.0 returned a response in tests on Windows Server 2022. Long prompts now go through a temporary file to avoid command-line length limits.'
-            echo '- **Model selection.** You can choose an agent and a model in chat. Click the agent name below the message box, then hover over an agent to see its available models. The New Tree window also saves your model selection. If a model or provider returns an error, you can retry in the same chat without losing your draft.'
-            echo '- **Agent setup.** The agent menu lists installed CLIs, including OpenCode during onboarding. If ResearcherOS finds none, you can check again after installation.'
-            echo '- **Chat recovery.** If you close ResearcherOS while an agent is responding, the chat no longer gets stuck on “Agent is responding…”. The interrupted turn ends with a warning and you can send another message immediately.'
-            echo '- **Claude Code** works in chat and in the New Tree window to explore a project and build its research tree. Install Claude Code, sign in, and make sure ResearcherOS can find the `claude` command.'
-            echo '- **Zotero.** Fixed a certificate validation error when connecting to Zotero (#16).'
-            echo
+            if [[ "$RELEASE_TAG" == v0.4.4-beta-test.1 ]]; then
+              echo '## Experiment logging and live charts'
+              echo
+              echo '**This feature is still unstable and under active testing.** Keep your original TensorBoard logs and verify important results against them.'
+              echo
+              echo 'ResearcherOS can now read TensorBoard logs from local training runs and remote hosts over SSH. Compare runs in the Experiments panel, search for metrics, pin charts, and adjust smoothing.'
+              echo
+              echo 'Ask your agent to set up logging, restore synchronization, or add interactive charts to a report. You can place charts side by side and follow each run’s status. Moving a card to Done saves the charts as PNG images for Git.'
+              echo
+            else
+              echo '## Highlights'
+              echo
+              echo 'ResearcherOS now lets Codex CLI start from a card chat on Windows. To run an experiment with `/run`, link the working folder of your Git repository and select a branch. Codex uses its native sandbox in `workspace-write` mode for the experiment. Read-only requests stay in `read-only` mode.'
+              echo
+              echo '- **OpenCode on Windows.** ResearcherOS passes `--standalone` and `--auto` only when the installed version supports them. Both OpenCode 1.19.5 and 2.3.0 returned a response in tests on Windows Server 2022. Long prompts now go through a temporary file to avoid command-line length limits.'
+              echo '- **Model selection.** You can choose an agent and a model in chat. Click the agent name below the message box, then hover over an agent to see its available models. The New Tree window also saves your model selection. If a model or provider returns an error, you can retry in the same chat without losing your draft.'
+              echo '- **Agent setup.** The agent menu lists installed CLIs, including OpenCode during onboarding. If ResearcherOS finds none, you can check again after installation.'
+              echo '- **Chat recovery.** If you close ResearcherOS while an agent is responding, the chat no longer gets stuck on “Agent is responding…”. The interrupted turn ends with a warning and you can send another message immediately.'
+              echo '- **Claude Code** works in chat and in the New Tree window to explore a project and build its research tree. Install Claude Code, sign in, and make sure ResearcherOS can find the `claude` command.'
+              echo '- **Zotero.** Fixed a certificate validation error when connecting to Zotero (#16).'
+              echo
+            fi
             echo '## Installation'
             echo
             echo 'Download the installer for your platform below. You do not need Git LFS or a local copy of the repository.'

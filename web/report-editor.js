@@ -1,3 +1,4 @@
+import { chooseCharts, reportCharts } from "./experiments.js";
 import { marked } from "./vendor-marked.mjs";
 
 export const EMPTY_REPORT = "## Цель\n\n## Постановка эксперимента\n\n## Задачи\n\n## Эксперименты\n\n## Результаты\n";
@@ -70,12 +71,13 @@ const BLOCK_TYPES = [
   ["Код", "code", "</>", "```\n\n```", "code", 4],
   ["Формула", "math equation latex формулы", "∑", "$$\nx = \\frac{a}{b}\n$$", "blockMath"],
   ["Таблица", "table", "▦", "| Столбец 1 | Столбец 2 |\n| --- | --- |\n|  |  |", "table"],
+  ["Интерактивный график", "графики chart experiment tensorboard", "↗", "", "experiment"],
   ["Разделитель", "divider", "—", "---", "hr"],
 ];
 
 export class ReportEditor {
-  constructor(host, { render, onChange, onAgent, onGlossary, onPaste, hookLinks, readOnly = false, toc = null }) {
-    Object.assign(this, { host, render, onChange, onAgent, onGlossary, onPaste, hookLinks, readOnly, toc });
+  constructor(host, { render, onChange, onAgent, onGlossary, onPaste, charts, hookLinks, readOnly = false, toc = null }) {
+    Object.assign(this, { host, render, onChange, onAgent, onGlossary, onPaste, charts, hookLinks, readOnly, toc });
     if (toc) {
       this.tocMedia = window.matchMedia('(min-width: 1101px)');
       const resize = () => { toc.open = this.tocMedia.matches; };
@@ -174,7 +176,32 @@ export class ReportEditor {
     const definitions = Object.entries(links).map(([name, link]) => `[${name}]: <${link.href}>${link.title ? ` ${JSON.stringify(link.title)}` : ""}`).join("\n");
     return this.render(raw + (definitions ? "\n\n" + definitions : ""));
   }
+  async configureCharts(block, previous) {
+    const config = await chooseCharts(this.charts(), previous);
+    const index = this.blocks.indexOf(block);
+    if (index < 0 || this.readOnly) return;
+    if (config) {
+      const row = {type: "code", raw: "```experiment\n" + JSON.stringify(config) + "\n```\n\n"};
+      if (!previous && block.raw.trim() && !block.raw.startsWith("/")) {
+        this.blocks.splice(index, 0, row);
+      } else this.blocks[index] = row;
+    } else if (!previous && block.raw.startsWith("/")) block.raw = "";
+    else return;
+    this.changed();
+    this.paint();
+  }
   visualBlock(el, index, focus = false) {
+    const row = this.blocks[index];
+    if (this.charts && /^```experiment[ \t]*\r?\n[^\n]+\r?\n```\s*$/.test(row.raw)) {
+      if (el.classList.contains("chart-row")) return true;
+      let config;
+      try { config = JSON.parse(row.raw.trim().split("\n")[1]); } catch { return false; }
+      if (!Array.isArray(config?.metrics) || !Array.isArray(config.runs) || config.metrics.length > 4) return false;
+      reportCharts(el, this.charts(), config,
+        this.readOnly ? null : () => this.configureCharts(row, config),
+        () => { this.blocks.splice(index, 1); this.changed(); this.paint(); });
+      return true;
+    }
     if (this.readOnly) return false;
     const block = this.blocks[index];
     const token = marked.lexer(block.raw)[0];
@@ -591,11 +618,15 @@ export class ReportEditor {
       title.className = "report-block-menu-title";
       title.textContent = "Тип блока · ↑ ↓ выбрать · Enter вставить · Esc закрыть";
       menu.append(title);
-      const matches = BLOCK_TYPES.filter(([label, aliases]) => `${label} ${aliases}`.toLowerCase().includes(query.toLowerCase()));
+      const matches = BLOCK_TYPES.filter(([label, aliases, , , type]) => (type !== "experiment" || this.charts) && `${label} ${aliases}`.toLowerCase().includes(query.toLowerCase()));
       let active = 0;
       const select = item => {
         this.closeBlockMenu();
         const [, , , raw, type, cursor = raw.length] = item;
+        if (type === "experiment") {
+          void this.configureCharts(block);
+          return;
+        }
         // A slash query is replaced; opening with + preserves existing content.
         const content = input.value.startsWith("/") ? "" : input.value;
         input.value = raw + content;

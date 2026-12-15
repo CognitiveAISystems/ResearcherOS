@@ -78,7 +78,7 @@ def _check_scope(project_id, board_id=None, card_id=None):
 
 
 @router.get("/agent-conversations")
-def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper", "literature_chat", "report", "canvas"] | None = None, review_id: str | None = None, document_path: str | None = None, paper_slug: str | None = None):
+def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper", "literature_chat", "report", "canvas", "experiments"] | None = None, review_id: str | None = None, document_path: str | None = None, paper_slug: str | None = None):
     if (board_id or card_id) and not project_id:
         raise HTTPException(400, "Project required")
     if project_id:
@@ -216,7 +216,7 @@ def mark_conversation_read(cid: str, body: ConversationReadBody):
 @_locked
 def move_conversation(cid: str, body: ConversationScopeBody):
     row = _conversation(cid)
-    if row.get("kind") in ("paper", "report", "knowledge", "literature_chat", "canvas"):
+    if row.get("kind") in ("paper", "report", "knowledge", "literature_chat", "canvas", "experiments"):
         raise HTTPException(409, "Чат привязан к сущности этого дерева.")
     if row.get("kind") == "git_sync":
         raise HTTPException(409, "Чат изменений связан с Git этого дерева и не переносится.")

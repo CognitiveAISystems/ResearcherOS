@@ -83,7 +83,7 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
 
     def test_publish_flags_checksums_and_provenance(self):
         self.prepare_publish()
-        for prerelease, tag in [('true', 'v0.3.0-beta-test.1'), ('false', 'v0.3.0')]:
+        for prerelease, tag in [('true', 'v0.4.4-beta-test.1'), ('false', 'v0.3.0')]:
             with self.subTest(prerelease=prerelease):
                 result = self.run_script('Publish verified installers to GitHub Releases',
                                          PRERELEASE=prerelease, RELEASE_TAG=tag)
@@ -97,11 +97,15 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn('built-installers/ResearcherOS-0.3.0-arm64.dmg', args)
                 self.assertIn('built-installers/ResearcherOS-0.3.0-x64.dmg', args)
                 notes = (self.root / 'release-notes.md').read_text()
+                self.assertEqual('unstable and under active testing' in notes, prerelease == 'true')
                 self.assertIn('abc123', notes)
                 self.assertIn('https://example.org/build/1', notes)
-                self.assertIn('**Claude Code** works in chat', notes)
-                self.assertIn('choose an agent and a model', notes)
-                self.assertIn('the chat no longer gets stuck', notes)
+                if prerelease == 'true':
+                    self.assertIn('TensorBoard', notes)
+                else:
+                    self.assertIn('**Claude Code** works in chat', notes)
+                    self.assertIn('choose an agent and a model', notes)
+                    self.assertIn('the chat no longer gets stuck', notes)
                 self.assertNotRegex(notes, '[А-Яа-яЁё]')
                 assets = self.root / 'built-installers'
                 for line in (assets / 'SHA256SUMS.txt').read_text().splitlines():

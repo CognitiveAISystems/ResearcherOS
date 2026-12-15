@@ -89,7 +89,7 @@ ensure_venv() {
     echo "Creating venv in $VENV ($py)"
     "$py" -m venv "$VENV"
   fi
-  if ! "$VENV/bin/python" -c "import uvicorn" 2>/dev/null; then
+  if ! "$VENV/bin/python" -c "import uvicorn, tensorboard, google_crc32c" 2>/dev/null; then
     echo "Installing Python dependencies in $VENV"
     "$VENV/bin/pip" install -q --upgrade pip
     "$VENV/bin/pip" install -q -r "$KOI_ROOT/requirements.txt"

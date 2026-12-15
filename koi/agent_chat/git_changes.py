@@ -661,25 +661,26 @@ def _save_schedule(state):
     os.replace(temp, SCHEDULE_PATH)
 
 
-def request_check(project_id, done_events):
+def request_check(project_id, done_events, charts=None):
     """Persist the trigger; saving a card never waits for Git or an agent."""
     with SCHEDULE_LOCK:
         state = _load_schedule()
         pending = state.setdefault("pending", {})
         events = {**pending.get(project_id, {}).get("done", {}), **done_events}
-        pending[project_id] = {"revision": uuid4().hex, "done": events}
+        images = {**pending.get(project_id, {}).get("charts", {}), **(charts or {})}
+        pending[project_id] = {"revision": uuid4().hex, "done": events, "charts": images}
         _save_schedule(state)
     WAKE.set()
 
 
-def on_project_saved(before, after):
+def on_project_saved(before, after, charts=None):
     if before is None:
         return
     old = {f"{b.id}/{c.id}": c.column_id for b in before.boards for c in b.cards}
     events = {f"{b.id}/{c.id}": c.title for b in after.boards for c in b.cards
               if c.column_id == "done" and old.get(f"{b.id}/{c.id}") != "done"}
     if events:
-        request_check(after.id, events)
+        request_check(after.id, events, charts)
 
 
 def _observe_done(mounts):
@@ -750,12 +751,18 @@ def scan_once(*, now=None, fetch=True, check_incoming=False):
                 if not getattr(fetched, "returncode", 0):
                     state = snapshot(mount)
                     events = request["done"]
+                    if request.get("charts"):
+                        from .git_selection import publish_charts
+                        publish_charts(mount, state, request["charts"])
+                        state = snapshot(mount)
                     if not request.get("incoming_only") or state["behind"] or (chat or {}).get("git_panel", {}).get("behind"):
                         item = notify(mount, state, force=bool(events), done_events=events)
                         if item:
                             items.append(item)
                 else:
                     log.warning("Cannot fetch research Git for %s", mount.project_id)
+                    if request.get("charts"):
+                        continue
             with SCHEDULE_LOCK:
                 current = _load_schedule()
                 if current.get("pending", {}).get(mount.project_id, {}).get("revision") == request["revision"]:

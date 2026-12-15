@@ -138,11 +138,44 @@ def bind(project_id: str, name: str, scope: str, target_id: str = "", *, remove=
         lock.rmdir()
 
 
+def experiments_context(project_id=None):
+    return {"experiments_command": ([sys.executable, "--experiments"] if getattr(sys, "frozen", False)
+                                      else [sys.executable, "-m", "koi.experiments"]),
+              "experiments_project": project_id,
+              "experiments_help": (
+                  "For authorized training or TensorBoard monitoring use experiments_command in engine_root. "
+                  "For every authorized training with logging automatically attach EACH run to its card "
+                  "without waiting for a separate graph request. Use the existing writer or enable TensorBoard. "
+                  "For new foreground training commands use python3 scripts/track-training.py LOG_DIR COMMAND ARGS "
+                  "on the training host (standalone script from engine_root, one per run, same TensorBoard folder). "
+                  "Do not wrap a scheduler submission. For existing or scheduled runs without a wrapper, use "
+                  "state PROJECT --run ID --state queued|running|finished|failed|cancelled|paused|unknown "
+                  "only on verified status changes or checks. Running expires after 120s without confirmation. "
+                  "Never infer success from logs stopping. "
+                  "For sync recovery run sync PROJECT with this command. It retries failed remote sources "
+                  "from saved offsets. Report recovered and unavailable runs separately. Do not restart training, "
+                  "change credentials, switch folders or detach sources during recovery. One folder per run. "
+                  "Append: discover PROJECT --dir ROOT [--host SSH_ALIAS], then attach PROJECT --card CARD_ID "
+                  "--name NAME --dir RUN_FOLDER [--host SSH_ALIAS]. Use experiments_project and current card, or resolve the authorized project and cards from the chat context. "
+                  "Remote paths must be absolute. Check SSH alias first. Never send passwords. For ssh_error "
+                  "check reachability and host key, then if needed ask user to run login PROJECT --host SSH_ALIAS "
+                  "in their terminal. Verify via status PROJECT [--run ID]. waiting means no scalars yet. "
+                  "metrics or compare PROJECT [--run ID ...] [--metric TAG] returns sampled histories. "
+                  "To control the Experiments UI use panel PROJECT --pin TAG --pin TAG --unpin TAG --smoothing 0.3 "
+                  "(all flags optional, exact tags from status, 0 to 0.9). No browser automation. "
+                  "To append an interactive row to an open card report: report PROJECT --card CARD_ID "
+                  "--metric TAG [--metric TAG ...] [--run ID ...] [--smoothing 0.3]. One to four metrics per row. "
+                  "Defaults to matching runs of that card. Each row becomes a PNG at done. "
+                  "detach PROJECT --run ID removes the local cache only. Respect chat scope and read-only mode."
+              ),
+              "engine_root": str(CREATOR.parents[3])}
+
+
 def context(project_id: str, *, method_id=None, card_id=None, board_id=None, question="") -> dict:
     """Select reusable skills by screen level and resolve the current work boundary."""
     result = {"skill_creator_path": str(CREATOR), "python": sys.executable,
               "project_skill_command": command(),
-              "engine_root": str(CREATOR.parents[3]),
+              **experiments_context(project_id),
               "project_skill_instructions": POLICY, "applicable_project_skills": [], "skill_errors": []}
     try:
         root = _root(project_id)

@@ -20,7 +20,11 @@ def main() -> int:
     parser.add_argument("--research-runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--research-mcp", nargs=3, help=argparse.SUPPRESS)
     parser.add_argument("--project-skills", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    parser.add_argument("--experiments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.experiments is not None:
+        from koi.experiments import main as experiments_main
+        return experiments_main(args.experiments)
     if args.project_skills is not None:
         from koi.agent_chat.project_skills import main as skills_main
         skills_main(args.project_skills)

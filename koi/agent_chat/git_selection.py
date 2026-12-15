@@ -155,7 +155,43 @@ def _project_text(base_text, local_text, selected):
     return "".join(lines)
 
 
-def send(mount, state, selected, *, commit_only=False, whole_tree=False):
+def publish_charts(mount, state, charts):
+    """Only publish freshly frozen reports alongside their selected card projections."""
+    import hashlib
+    from .git_changes import _research_file
+    if state["ahead"] or state["behind"] or state["merging"] or not state["remote"] or state["branch"] != mount.git_sync_branch:
+        return False
+    root = sync._koi_rel(mount)
+    entries = {row["id"]: row for row in state["panel"]["outgoing"]}
+    index = _json(_load(mount, None, "reports/index.json"))
+    _, cards = _records(_load(mount, None, "project.md"))
+    extra = []
+    for key, files in charts.items():
+        board, cid = key.split("/", 1)
+        card = cards.get((board, cid))
+        if not card or card.column_id != "done" or key not in entries or cid not in index:
+            return False
+        report = Path("reports") / index[cid]
+        if report.as_posix() not in files:
+            return False
+        for name, digest in files.items():
+            path = mount.koi_root / name
+            relative = f"{root}/{name}"
+            if not _research_file(root, relative) or path.is_symlink() or not path.resolve().is_relative_to(mount.koi_root.resolve()):
+                return False
+            if Path(name) != report and (Path(name).parent != report.parent / "assets" or
+                                        not re.fullmatch(r"chart-[a-f0-9]{20}\.png", path.name)):
+                return False
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                return False
+            if relative in state["files"]:
+                extra.append(relative)
+            elif sync._run_git(sync._koi_git_cwd(mount), "ls-files", "--error-unmatch", "--", relative).returncode:
+                return False
+    return send(mount, state, list(charts), chart_paths=extra).startswith("Отправлено в Git")
+
+
+def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_paths=()):
     from .git_changes import _git, snapshot
     cwd, root = sync._koi_git_cwd(mount), sync._koi_rel(mount)
     panel = state["panel"]
@@ -167,6 +203,7 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False):
     head = state["head"]
     if rows or whole_tree:
         paths = state["files"] if whole_tree else sorted({p for row in rows for p in row["paths"]})
+        paths = sorted(set(paths).union(chart_paths))
         if _git(cwd, "diff", "--cached", "--name-only", "--", *paths):
             raise RuntimeError("Файл карточек уже подготовлен к коммиту в Git. Завершите его отдельно.")
         with tempfile.TemporaryDirectory() as temp:
@@ -181,6 +218,9 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False):
             if whole_tree:
                 run("add", "-A", "--", *paths)
             for path in ([] if whole_tree else paths):
+                if path in chart_paths:
+                    run("add", "--", path)
+                    continue
                 name = path.removeprefix(root + "/")
                 base, local = [_load(mount, ref, name) for ref in (head, None)]
                 if name == "project.md":

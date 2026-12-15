@@ -38,6 +38,7 @@ def main() -> None:
         "--collect-all", "faster_whisper", "--collect-all", "ctranslate2",
         "--collect-all", "av", "--collect-all", "onnxruntime",
     ]
+    command.extend(("--add-data", f"{root / 'scripts/track-training.py'}{os.pathsep}scripts"))
     for name in ("web", "koi/widgets", "koi/paper/templates", "agents", "docs"):
         source = docs_copy if name == "docs" else root / name
         command.extend(("--add-data", f"{source}{os.pathsep}{name}"))

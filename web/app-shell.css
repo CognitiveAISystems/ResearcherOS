@@ -1873,22 +1873,22 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
   stroke-linejoin: round;
 }
 #workspace-chat-fold[hidden] { display: none; }
-[data-app-variant="quick"] .unified-navigation:has(> #literature-workspace:not([hidden]), > .project-canvas[open]) {
+[data-app-variant="quick"] .unified-navigation:has(> :is(#literature-workspace, #experiments-workspace):not([hidden]), > .project-canvas[open]) {
   --workspace-tool-start: var(--workspace-chat-edge, var(--shell-rail-width));
 }
-[data-app-variant="quick"] .unified-navigation > :is(#literature-workspace, .project-canvas) {
+[data-app-variant="quick"] .unified-navigation > :is(:is(#literature-workspace, #experiments-workspace), .project-canvas) {
   inset-inline-start: var(--workspace-tool-start, var(--shell-rail-width));
   width: calc(100% - var(--workspace-tool-start, var(--shell-rail-width)));
 }
 /* Stack the reader above an active conversation when both cannot fit side by side. */
 @media (max-width: 700px) {
-  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> #literature-workspace:not([hidden])) {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> :is(#literature-workspace, #experiments-workspace):not([hidden])) {
     --workspace-tool-start: 0px;
   }
-  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)) > #literature-workspace {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)) > :is(#literature-workspace, #experiments-workspace) {
     height: calc(55% - var(--workspace-path-space, 0px));
   }
-  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> #literature-workspace:not([hidden])) #agent-chat-panel {
+  [data-app-variant="quick"] .unified-navigation:is(.is-chat-open, :not(.is-chat-list-hidden)):has(> :is(#literature-workspace, #experiments-workspace):not([hidden])) #agent-chat-panel {
     position: absolute;
     inset: 55% 0 0;
     width: 100%;

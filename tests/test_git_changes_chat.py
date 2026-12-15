@@ -785,3 +785,35 @@ def test_merge_preserves_both_cards_added_to_same_cell(tree):
     assert set(changes._cards((mount.koi_root / "project.md").read_text(), "demo")) == {
         "b/c-memory", "b/local", "b/remote"}
     assert not git(mount.repo_root, "status", "--porcelain")
+
+
+def test_done_publishes_chart_row_without_other_edits(tree, monkeypatch):
+    from koi import experiments
+    from koi.adapters import card_storage
+    from koi.core.md_io import parse_project_md
+    from koi.experiment_charts import freeze
+    import json
+    mount, _ = tree
+    seed_card(mount)
+    root = mount.koi_root
+    before, after = [parse_project_md(card_document(s), project_id="demo") for s in ("running", "done")]
+    report = root / "reports" / "test.md"
+    report.parent.mkdir(exist_ok=True)
+    (report.parent / "index.json").write_text(json.dumps({"c-memory": "test.md"}))
+    report.write_text('Results\n\n```experiment\n{"metrics":["train/loss","env/return"],"runs":["r"]}\n```\n')
+    monkeypatch.setattr(experiments, "snapshot", lambda project: [
+        dict(id="r", name="Обучение", metrics={"train/loss": [[1,2],[2,1]], "env/return": [[1,1],[2,3]]})])
+    (root / "private.md").write_text("unrelated")
+    files = card_storage.prepare(root, after, before)
+    files[root / "project.md"] = card_document("done").encode()
+    charts = freeze(root, after, before, files)
+    card_storage.commit(root, files)
+    changes.on_project_saved(before, after, charts)
+    changes.scan_once(fetch=True)
+    remote = mount.repo_root.parent.parent / "remote.git"
+    text = git(remote, "show", "koi/research:koi-structure/reports/test.md")
+    assert "Results" in text and "```experiment" not in text
+    png, = (report.parent / "assets").glob("chart-*.png")
+    assert png.name in text and png.read_bytes().startswith(b"\x89PNG")
+    names = git(remote, "ls-tree", "-r", "--name-only", "koi/research")
+    assert png.name in names and "private.md" not in names

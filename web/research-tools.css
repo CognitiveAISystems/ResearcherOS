@@ -77,7 +77,7 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   pointer-events: none;
 }
 /* The header and navigation rail frame each project tool. */
-.unified-navigation > :is(#paper-modal, #knowledge-modal, #literature-workspace, .project-canvas) {
+.unified-navigation > :is(#paper-modal, #knowledge-modal, :is(#literature-workspace, #experiments-workspace), .project-canvas) {
   position: absolute;
   inset: var(--workspace-path-space, 0px) 0 0 var(--shell-rail-width);
   width: calc(100% - var(--shell-rail-width));
@@ -377,3 +377,132 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   color: var(--shell-text);
 }
 #rw-reading-page .rw-cluster-venn-legend-item:is(:hover, .is-hot) { background: var(--surface-selected); }
+
+#experiments-workspace:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) clamp(220px,21vw,320px);
+  color: var(--shell-text);
+  font: 13px/1.5 Inter, system-ui, sans-serif;
+  container-type: inline-size;
+}
+#experiments-workspace :is(h2,h3,p) { margin: 0; overflow-wrap: anywhere; }
+#experiments-workspace h2 { font-size: 21px; }
+#experiments-workspace h3 { font-size: 14px; }
+#experiments-workspace :is(header,label) { display:flex; align-items:center; gap:8px; }
+#experiments-workspace header { justify-content:space-between; margin-block-end:16px; flex-wrap:wrap; }
+#experiments-workspace :is(input,select) { accent-color:var(--shell-accent); font:inherit; }
+#experiments-workspace aside { border-inline-start:1px solid var(--shell-border); padding:18px; overflow:auto; }
+#experiments-workspace aside :is(select,input[type=search]) {
+  width:100%; padding:8px; margin-block-start:12px; color:inherit;
+  border:1px solid var(--shell-border); background:var(--shell-surface); border-radius:8px;
+}
+.exp-content {
+  overflow:auto; padding:20px; background-color:var(--shell-workspace);
+  background-image:linear-gradient(var(--shell-grid) 1px, transparent 1px),linear-gradient(90deg,var(--shell-grid) 1px, transparent 1px);
+  background-size:28px 28px;
+}
+.exp-plots > section + section { margin-top:22px; }
+#experiments-workspace .exp-plots > section > h3 { margin-bottom:9px; font-size:16px; }
+.exp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:14px; }
+.exp-plots article { background:var(--shell-surface); border:1px solid var(--shell-border); border-radius:14px; padding:14px; min-width:0; }
+.exp-plots canvas { width:100%; height:clamp(168px,24vh,320px); display:block; cursor:crosshair; }
+.exp-plots output { display:inline-block; font-size:12px; margin:6px 12px 6px 0; font-variant-numeric:tabular-nums; }
+#experiments-workspace .exp-runs input[type=checkbox] {
+  flex:none; align-self:flex-start; margin:6px 0 0; accent-color:var(--shell-muted);
+}
+.exp-runs .exp-path { color:var(--shell-text); margin-bottom:4px; }
+.exp-runs > div, .exp-heading, .exp-selection { display:flex; justify-content:space-between; gap:6px; align-items:flex-start; }
+.exp-runs > div { padding:14px 0; border-bottom:1px solid var(--shell-border); }
+.exp-runs label { flex:1; min-width:0; cursor:pointer; overflow-wrap:anywhere; }
+.exp-selection { margin-top:12px; flex-wrap:wrap; }
+.exp-selection button, .exp-pin { color:var(--shell-muted); font:inherit; border:0; background:transparent; cursor:pointer; }
+.exp-selection button { font-size:12px; padding:4px 0; }
+.exp-selection button:disabled { opacity:.55; cursor:default; }
+.exp-selection button:enabled:hover, .exp-pin:hover, .exp-pin[aria-pressed=true] { color:var(--shell-accent); }
+.exp-pin { display:grid; place-items:center; padding:4px; border-radius:6px; }
+.exp-pin[aria-pressed=true] svg { fill:currentColor; }
+.exp-pin:hover { background:var(--shell-workspace); }
+#experiments-workspace [hidden] { display:none; }
+.exp-runs small { display:block; color:var(--shell-muted); font-size:12px; }
+.exp-runs { --run-name: black; }
+.exp-runs label div > b { display:flex; gap:7px; margin-block:3px; color:var(--run-name); }
+.exp-runs label div > b::before {
+  content:""; flex:none; width:9px; height:9px; margin-top:calc(.75em - 4.5px);
+  border-radius:50%; background:var(--run-color);
+}
+@container (max-width:620px) {
+  #experiments-workspace aside,.exp-content { grid-column:1/-1; }
+  #experiments-workspace aside { grid-row:1; max-height:25vh; }
+}
+
+@media (min-width:701px) {
+  .unified-navigation > #experiments-workspace:not([hidden]) { top:0; height:100%; }
+}
+#experiments-workspace aside header { margin:0; }
+.exp-sync {
+  display:grid; place-items:center; width:30px; height:30px; border:0;
+  background:transparent; color:var(--shell-accent); border-radius:7px; cursor:pointer;
+}
+.exp-sync:hover { background:var(--shell-workspace); }
+.exp-sync:focus-visible { outline:2px solid currentColor; }
+.exp-sync:disabled { opacity:.55; cursor:progress; }
+
+.exp-search, .chart-picker input[type=search] {
+  background:var(--shell-surface); color:var(--shell-text); border:1px solid var(--shell-border);
+  border-radius:9px; padding:9px 12px; font:inherit; max-width:100%;
+}
+.exp-search { width:min(48%, 330px); }
+.chart-picker {
+  margin:auto;
+  width:min(480px, 94vw); max-height:90vh; overflow:auto; background:var(--shell-surface);
+  border:1px solid var(--shell-border); border-radius:16px; padding:22px;
+  color:var(--shell-text); font:13px/1.5 Inter,system-ui,sans-serif;
+}
+.chart-picker::backdrop { background:color-mix(in srgb,var(--shell-text) 32%,transparent); }
+.chart-picker form { display:grid; gap:10px; }
+.chart-picker h3 { margin:0 0 4px; font-size:17px; }
+.chart-picker label:not([hidden]), .chart-picker footer { display:flex; gap:9px; align-items:center; }
+.chart-picker input { accent-color:var(--shell-accent); }
+.chart-picker footer { justify-content:flex-end; }
+.chart-picker .chart-insert:enabled { transition:none; color:var(--shell-accent-text); background:var(--shell-accent); }
+.chart-row > small { color:var(--shell-muted); display:block; margin-bottom:5px; }
+.chart-row > small:empty { display:none; }
+.chart-options { max-height:20vh; overflow:auto; border-block:1px solid var(--shell-border); }
+.chart-options label { cursor:pointer; padding:7px; overflow-wrap:anywhere; }
+.chart-options label:hover { background:var(--shell-workspace); }
+.chart-row { min-width:0; color:var(--shell-text); cursor:default; }
+.chart-row .exp-heading { align-items:center; margin-bottom:8px; }
+.chart-row .exp-heading > div { flex:1; display:flex; gap:8px 20px; flex-wrap:wrap; font-size:12px; }
+.report-chart-run { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.report-chart-run > span::before { content:""; display:inline-block; width:9px; height:9px; margin-right:6px; border-radius:50%; background:var(--run-color); }
+.report-chart-grid { display:grid; gap:8px; grid-template-columns:repeat(var(--columns), minmax(245px, 1fr)); overflow-x:auto; }
+.report-chart-grid h3 { margin:0; font-size:14px; overflow-wrap:anywhere; }
+
+.exp-series {
+  display:grid; grid-template-columns:1fr auto; align-items:center; gap:1px 8px;
+  margin-block:7px; font-size:12px; line-height:1.5;
+}
+.exp-series > span {
+  grid-column:1/-1; display:block; min-width:0; max-width:100%;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550;
+}
+.exp-series > span::before {
+  content:""; display:inline-block; width:8px; height:8px; margin-right:6px;
+  border-radius:50%; background:var(--run-color);
+}
+.exp-plots .exp-series output { margin:0 0 0 auto; white-space:nowrap; }
+.exp-state {
+  --active-training:#127052;
+  font:400 12px/1.5 Inter,system-ui,sans-serif; color:var(--shell-muted); white-space:nowrap;
+}
+.exp-state b { font-weight:550; }
+.exp-state [data-state=failed] { color:var(--shell-accent); }
+.exp-state [data-state=running] { color:var(--active-training); }
+.exp-state [data-state=running]::after {
+  content:""; display:inline-block; width:7px; height:7px; margin-left:6px;
+  border-radius:50%; vertical-align:1px; background:currentColor;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .exp-state [data-state=running]::after { animation:training-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes training-pulse { 50% { opacity:.35; transform:scale(.8); } }

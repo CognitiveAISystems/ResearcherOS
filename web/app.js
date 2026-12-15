@@ -33,6 +33,7 @@ import {
   computeCostChipHtml,
   mergeComputeCost,
 } from "./compute-cost.js";
+import { experimentsPanel, syncQuestion } from "./experiments.js";
 import { KoiApi } from "./api.js?v=20261021paper-edits";
 import { openNewProjectWizard, openLocalTreeInterview } from "./desktop-onboarding.js";
 import { createPaperCollabClient, localUserName } from "./paper-collab.js?v=20260829d";
@@ -3699,6 +3700,11 @@ function reportIdentity() { return `${reportWriteProjectId()}/${state.reportBoar
 function getReportBlockEditor() {
   if (!reportBlockEditor) reportBlockEditor = new ReportEditor(document.getElementById("card-report-preview"), {
     toc: document.getElementById("report-toc"),
+    charts: () => {
+      const identity = reportIdentity();
+      return {project: reportWriteProjectId(), card: state.reportCardId, load: KoiApi.getExperiments,
+        active: () => identity === reportIdentity() && !document.getElementById("card-report-modal").classList.contains("hidden")};
+    },
     render: source => renderMarkdown(source, { assetUrlFn: reportAssetUrlFn, collapsibleSections: false }),
     hookLinks: hookReportLinks,
     readOnly: isHubMode(),
@@ -8267,6 +8273,11 @@ function treeNumberLabel(number) {
 }
 
 function syncTreeContext(id) {
+  const panel = document.getElementById("experiments-workspace");
+  if (panel && !panel.hidden && panel.dataset.project !== (id || "")) {
+    panel.open(id);
+    void syncWorkspaceChatContext();
+  }
   const select = document.getElementById("tree-context-select");
   const path = document.getElementById("tree-context");
   select.value = id || "";
@@ -9252,6 +9263,10 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       let answerHtml;
       if (item.streaming) {
         answerHtml = `<div class="agent-chat-reply reply">${formatAgentChatReply(reply)}</div>`;
+      } else if (pending && item.question === syncQuestion && !item.awaitingDecision) {
+        const sources = document.getElementById("experiments-workspace")?.failedSources;
+        const message = isProcessing ? "Агент восстанавливает синхронизацию метрик…" : "Запрос на восстановление синхронизации в очереди.";
+        answerHtml = `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${message}${sources ? "<br>" + escapeHtml(sources) : ""}</div>`;
       } else if (isProcessing && answering) {
         answerHtml = agentChatTypingHtml(item);
       } else if (pending) {
@@ -10861,6 +10876,55 @@ function withLiveAnswer(data) {
 }
 
 function mountResearchWorkspace(workspace, dock, treeLink) {
+  const experimentsButton = document.createElement("button");
+  experimentsButton.id = "btn-experiments";
+  experimentsButton.className = "workspace-dock__item";
+  experimentsButton.title = "Эксперименты";
+  experimentsButton.setAttribute("aria-label", experimentsButton.title);
+  experimentsButton.innerHTML = '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3v14h16M5 13l4-5 3 2 5-7"/></svg>';
+  if (!window.__HUB__) treeLink.after(experimentsButton);
+  const experiments = experimentsPanel(KoiApi, async project => {
+    await syncWorkspaceChatContext();
+    const inScope = () => !experiments.hidden && experiments.dataset.project === project &&
+      mainConversations.contextScope?.kind === "experiments" &&
+      mainConversations.contextScope.project_id === project;
+    if (!inScope()) return;
+    workspace.classList.remove("is-chat-list-hidden");
+    const chats = await KoiApi.listConversations({project_id: project});
+    if (!inScope()) return;
+    const existing = chats.items.find(row => row.kind === "experiments" && row.pending && row.last_message_preview === syncQuestion);
+    if (existing) {
+      await mainConversations.select(existing);
+      return;
+    }
+    const {item} = await KoiApi.createConversation({
+      project_id: project, kind: "experiments", title: "Синхронизация метрик",
+    });
+    if (!inScope()) return;
+    await mainConversations.select(item);
+    if (!inScope() || mainConversations.row?.id !== item.id) return;
+    const agent = chatCliAgent(), model = chatCliModel();
+    const res = await KoiApi.sendAgentQuestion({
+      project_id: project, conversation_id: item.id, question: syncQuestion, purpose: "agent",
+      cli_agent: agent, cli_model: model, ...codexOptions(agent, model),
+    });
+    if (!res?.item?.id) throw new Error("Не удалось отправить запрос агенту.");
+    if (inScope() && mainConversations.row?.id === item.id) {
+      agentChatItems = [res.item, ...agentChatItems.filter(i => i.id !== res.item.id)];
+      renderAgentChatLog({scrollToBottom: true});
+      await refreshAgentChat({scrollToBottom: true});
+    }
+  });
+  workspace.append(experiments);
+  experimentsButton.addEventListener("click", async () => {
+    if (!await leaveCardWorkspace()) return;
+    const url = new URL(location.href);
+    for (const key of ["board", "card", "discuss"]) url.searchParams.delete(key);
+    history.replaceState(history.state, "", url);
+    experiments.open(state.project?.id);
+    updateSelection();
+    void syncWorkspaceChatContext();
+  });
   const literature = document.createElement("iframe");
   literature.id = "literature-workspace";
   literature.title = "Обзор литературы";
@@ -10875,6 +10939,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
   const canvasButton = document.getElementById("btn-project-canvas");
   const treeModes = workspace.querySelector(".view-control--canvas");
   function activeTool() {
+    if (!experiments.hidden) return experimentsButton;
     return workspace.querySelector(".project-canvas[open]") ? canvasButton : !literature.hidden ? related : !paper.classList.contains("hidden") ? paperButton
       : !knowledge.classList.contains("hidden") ? knowledgeButton : treeLink;
   }
@@ -10901,7 +10966,9 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
 
     if (tool === knowledgeButton) {
       await openKnowledgeModal();
-
+    } else if (tool === experimentsButton) {
+      experiments.open(target);
+      await syncWorkspaceChatContext();
     } else if (tool === related) {
       if (isCompositeView() && !state.literatureBranchId) setLiteratureBranchId(primaryMemberProjectId());
       openLiterature();
@@ -10973,7 +11040,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
       chatArea = area;
       let saved = null;
       try { saved = localStorage.getItem(area); } catch { /* Use the area default. */ }
-      const visible = saved === null ? active === treeLink : saved === "true";
+      const visible = saved === null ? active === treeLink || active === experimentsButton : saved === "true";
       workspace.classList.toggle("is-chat-list-hidden", !visible);
       toggleAgentChatPanel(false);
     }
@@ -10983,7 +11050,7 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     }
     updateViewChrome();
     syncChatChevron();
-    for (const button of [treeLink, related, paperButton, knowledgeButton, canvasButton]) {
+    for (const button of [treeLink, experimentsButton, related, paperButton, knowledgeButton, canvasButton]) {
       if (button === active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
@@ -11014,15 +11081,18 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
       }
     }
     if (!knowledge.classList.contains("hidden")) hideModal("knowledge-modal");
+    const leavingExperiments = !experiments.hidden;
+    experiments.close();
     const leavingLiterature = !literature.hidden;
     literature.hidden = true;
     updateSelection();
-    if (leavingLiterature) void syncWorkspaceChatContext();
+    if (leavingLiterature || leavingExperiments) void syncWorkspaceChatContext();
   }
   dock.addEventListener("click", event => {
     const button = event.target.closest(".workspace-dock__item");
     if (!button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (button !== treeLink && button.getAttribute("aria-current") === "page") {
+    const covered = button === experimentsButton && (isKanbanModalOpen() || state.reportCardId);
+    if (!covered && button !== treeLink && button.getAttribute("aria-current") === "page") {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
@@ -11273,12 +11343,16 @@ async function syncWorkspaceChatContext() {
   if (isHubMode() || !usesChatNavigation() || !mainConversations) return;
   const visible = id => !document.getElementById(id).classList.contains("hidden");
   let scope = null, title = "";
+  const experiments = document.querySelector("#experiments-workspace:not([hidden])");
   const frame = document.getElementById("literature-workspace");
   const paper = visible("paper-modal") && activePaperEntry();
   const canvas = document.querySelector(".project-canvas[open]");
   if (canvas) {
     scope = {project_id: canvas.dataset.projectId, kind: "canvas"};
     title = "Холст";
+  } else if (experiments?.dataset.project) {
+    scope = {project_id: experiments.dataset.project, kind: "experiments"};
+    title = "Эксперименты";
   } else if (frame && !frame.hidden && frame.dataset.projectId) {
     scope = {project_id: frame.dataset.projectId, kind: "literature_chat"};
     if (frame.dataset.reviewId) scope.review_id = frame.dataset.reviewId;
@@ -11387,7 +11461,7 @@ function initConversationLists() {
   initUnifiedNavigation();
   const projectName = id => state.lab?.projectsById?.[id]?.title || id;
   mainConversations = new ChatConversations({ api: KoiApi, main: true,
-    titleForScope: isHubMode() ? null : scope => researchChatNavigation?.groups().flatMap(g => g.trees).find(t => scope?.project_id && t.projectIds.includes(scope.project_id))?.title || researchChatNavigation?.groups().find(g => g.id === scope?.program_id)?.title || (scope?.project_id ? projectName(scope.project_id) : "Общий чат"),
+    titleForScope: isHubMode() ? null : scope => scope?.kind === "experiments" ? "Эксперименты" : researchChatNavigation?.groups().flatMap(g => g.trees).find(t => scope?.project_id && t.projectIds.includes(scope.project_id))?.title || researchChatNavigation?.groups().find(g => g.id === scope?.program_id)?.title || (scope?.project_id ? projectName(scope.project_id) : "Общий чат"),
     renderNavigation: isHubMode() || !usesChatNavigation() ? null : renderUnifiedNavigation,
     sidebar: document.getElementById("agent-chat-conversations"),
     controls: document.getElementById("agent-chat-controls"),
@@ -11780,13 +11854,18 @@ window.addEventListener("pageshow", event => {
   if (!activeKnowledgeEditor && event.persisted && knowledgeState.projectId && !document.getElementById("knowledge-modal").classList.contains("hidden")) void loadKnowledgeTab();
 });
 
-async function openKnowledgeModal() {
+async function leaveCardWorkspace() {
   const report = document.getElementById("card-report-modal");
   if (!report.classList.contains("hidden")) {
     await closeReportModal();
-    if (!report.classList.contains("hidden")) return;
+    if (!report.classList.contains("hidden")) return false;
   }
   if (isKanbanModalOpen()) hideModal("kanban-modal");
+  return true;
+}
+
+async function openKnowledgeModal() {
+  if (!await leaveCardWorkspace()) return;
   if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) {
     showModal("knowledge-modal");
     return;

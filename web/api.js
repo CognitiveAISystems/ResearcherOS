@@ -89,6 +89,8 @@ async function api(path, options = {}) {
 }
 
 export const KoiApi = {
+  experimentPanel: projectId => api(`/projects/${encodeURIComponent(projectId)}/experiments/panel`),
+  getExperiments: projectId => api(`/projects/${encodeURIComponent(projectId)}/experiments`),
   getCanvas: (projectId) => api(`/projects/${encodeURIComponent(projectId)}/canvas`),
   saveCanvas: (projectId, revision, scene, signal) =>
     api(`/projects/${encodeURIComponent(projectId)}/canvas`, {

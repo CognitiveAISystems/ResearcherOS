@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from koi import experiments
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.routers import agents, collaboration, composites, glossary, cursor, desktop, knowledge, library, meta, pages, paper, programs, projects, review, sync, voice, widgets
@@ -42,6 +43,16 @@ for router in (
     app.include_router(router)
 
 
+@app.get("/projects/{project_id}/experiments/panel")
+def experiment_panel(project_id: str):
+    return experiments.panel(project_id)
+
+
+@app.get("/projects/{project_id}/experiments")
+def experiment_runs(project_id: str):
+    return experiments.snapshot(project_id)
+
+
 @app.on_event("startup")
 def _startup() -> None:
     from koi.adapters.project_discovery_watch import start_project_discovery_watch
@@ -62,10 +73,12 @@ def _startup() -> None:
     from koi.agent_chat.setup_pipeline import resume_pending
 
     resume_pending()
+    experiments.start()
 
 
 @app.on_event("shutdown")
 def _shutdown() -> None:
+    experiments.STOP.set()
     from koi.agent_chat.interrupt import interrupt_open_turns
 
     try:

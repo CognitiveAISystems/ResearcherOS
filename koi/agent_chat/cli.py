@@ -14,7 +14,7 @@ from koi.adapters.workspace import get_workspace
 _ws = get_workspace()
 
 from koi.agent_chat.formatting import ANSWER_FORMAT_INSTRUCTIONS
-from koi.agent_chat.project_skills import context as skill_context
+from koi.agent_chat.project_skills import context as skill_context, experiments_context
 from koi.agent_chat.card_links import INSTRUCTIONS as CARD_LINK_INSTRUCTIONS
 from koi.adapters.agent_chat_queue import list_for_project, find_item, list_pending, mark_processing, submit_answer
 from koi.adapters.card_reports import read_report
@@ -152,6 +152,7 @@ def _build_context(item_id: str, item) -> dict:
         contexts = for_program(catalog(), program_id)
         allowed = {p["project_id"] for p in contexts}
         return {
+            **experiments_context(),
             "glossary": vocabulary,
             **({"attachments": attachments} if attachments else {}),
             "queue_id": item["id"], "project_id": None,

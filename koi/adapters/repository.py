@@ -188,6 +188,8 @@ def save_project(project: Project) -> Path:
         text = _merge_preserved_frontmatter(text, path)
         card_integrity.check_projection(text, project)
         files = card_storage.prepare(folder, project, before, getattr(project, "_deleted_cards", ()))
+        from koi.experiment_charts import freeze
+        charts = freeze(folder, project, before, files)
         files[path] = text.encode()
         card_storage.commit(folder, files)
         project._source_md = text
@@ -208,7 +210,7 @@ def save_project(project: Project) -> Path:
         from koi.agent_chat.git_changes import on_project_saved
 
         try:
-            on_project_saved(before, project)
+            on_project_saved(before, project, charts)
         except OSError:
             logging.getLogger(__name__).warning("Could not schedule research Git check for %s", project.id)
     return path
