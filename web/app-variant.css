@@ -65,6 +65,16 @@
   .app-variant-dialog .modal-close { top: 6px; right: 6px; }
 }
 #btn-app-variant { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 10px; }
+.conversation-rail #btn-app-variant {
+  color: var(--shell-muted);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.conversation-rail #btn-app-variant:is(:hover, :focus-visible) {
+  color: var(--shell-accent);
+  background: var(--shell-workspace);
+}
 #btn-app-variant[hidden] { display: none; }
 #btn-app-variant svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #btn-app-variant:focus-visible, .app-variant-dialog :is(input, button):focus-visible { outline: 2px solid var(--shell-accent); outline-offset: 3px; }

@@ -4,7 +4,7 @@ function mountVariantSettings() {
   if (document.getElementById("app-variant-dialog")) return;
   const template = document.createElement("template");
   template.innerHTML = `
-    <button type="button" id="btn-app-variant" class="btn conversation-icon-button" aria-label="Настроить интерфейс" title="Настроить интерфейс" aria-haspopup="dialog" aria-controls="app-variant-dialog" hidden>
+    <button type="button" id="btn-app-variant" class="btn conversation-icon-button" aria-label="Настройки" title="Настройки" aria-haspopup="dialog" aria-controls="app-variant-dialog" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.5 2-2 1-2-.5-2 3.5L5 10.5v3L3.5 15l2 3.5 2-.5 2 1 .5 2h4l.5-2 2-1 2 .5 2-3.5-1.5-1.5v-3L20.5 9l-2-3.5-2 .5-2-1L14 3Z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
     <dialog id="app-variant-dialog" class="tag-settings-dialog app-variant-dialog" aria-labelledby="app-variant-title">
@@ -72,7 +72,6 @@ export async function initAppVariant(api, prepareSwitch, trees) {
   const apply = form.querySelector('[type="submit"]');
   const cancel = dialog.querySelector('[data-cancel]');
   trigger.hidden = false;
-  trigger.title = "Настройки";
   trigger.onclick = async () => {
     status.textContent = "";
     columns.replaceChildren();

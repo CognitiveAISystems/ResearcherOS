@@ -11194,7 +11194,9 @@ function initUnifiedNavigation() {
   manage.setAttribute("aria-pressed", "false");
   manage.onclick = () => document.getElementById("btn-app-variant").click();
   layout.querySelector(".conversation-rail").insertBefore(manage, document.getElementById("btn-app-variant"));
-  if (researchChatNavigation.quick) document.getElementById("btn-app-variant").replaceChildren(manage.firstElementChild.cloneNode(true));
+  if (researchChatNavigation.quick) {
+    document.getElementById("btn-app-variant").innerHTML = '<span class="liquid-icon liquid-icon--Settings" aria-hidden="true"></span>';
+  }
   const chatHeader = panel.querySelector(".agent-chat-header");
   const back = document.getElementById("btn-chat-collapse"); back.setAttribute("aria-label", "Вернуться к чатам"); back.title = "Вернуться к чатам";
   chatHeader.prepend(back);

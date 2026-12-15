@@ -20,7 +20,9 @@ async def smoke(url):
         await page.route('https://**/*', lambda route: route.abort())
         await page.request.put(url + '/api/desktop/archived-trees', data={'ids': [f'scroll-{i}' for i in range(12)]})
         await page.goto(url + '?desktop=1', wait_until='networkidle')
-        await page.locator('#btn-app-variant').click()
+        settings = page.get_by_role('button', name='Настройки', exact=True)
+        await settings.locator('.liquid-icon--Settings').wait_for()
+        await settings.click()
         dialog = page.locator('#app-variant-dialog')
         assert await dialog.get_by_role('button', name='Закрыть настройки', exact=True).is_visible()
         assert await dialog.get_by_role('button', name='Закрыть', exact=True).count() == 0
