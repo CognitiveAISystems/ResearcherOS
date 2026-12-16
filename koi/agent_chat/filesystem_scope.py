@@ -19,6 +19,25 @@ _windows_codex = ContextVar("windows_codex_command", default=None)
 _codex_writes = ContextVar("codex_writable_paths", default=None)
 
 
+_chat = ContextVar("scoped_chat", default=None)
+
+
+def edit_hint(chat):
+    kind = chat.get("kind")
+    if kind == "report":
+        return ("В этом чате агент может редактировать только отчёт текущей карточки. "
+                "Для изменения карточки откройте её чат. Новую карточку можно создать кнопкой «+» на канбане.")
+    if chat.get("card_id") or kind == "card":
+        return ("В этом чате агент может редактировать только текущую карточку и её отчёт. "
+                "Чтобы создать карточку, откройте чат канбана или нажмите «+» в нужной колонке.")
+    area = {"knowledge": "выбранные материалы раздела «Знания»", "paper": "текущую статью",
+            "literature": "текущий раздел литературы", "literature_chat": "текущий обзор",
+            "canvas": "текущий холст"}.get(kind)
+    if not area:
+        area = "этот канбан и его карточки" if chat.get("board_id") else "материалы текущего дерева"
+    return f"В этом чате агент может редактировать только {area}. Для других изменений откройте чат нужной области."
+
+
 def _research_targets(chat, mount):
     root = mount.koi_root.resolve()
     kind = chat.get("kind")
@@ -92,12 +111,14 @@ def for_conversation(chat_id):
                 windows_token = _windows_targets.set(tuple(p for p in targets if p.suffix == ".md" and p.is_file()))
             else:
                 windows_token = _windows_targets.set(())
+        chat_token = _chat.set(chat)
         token = _active.set((protected, targets))
     try:
         yield
     finally:
         if token is not None:
             _active.reset(token)
+            _chat.reset(chat_token)
         if windows_token is not None:
             _windows_targets.reset(windows_token)
         if code_token is not None:
@@ -211,5 +232,9 @@ def command(argv):
                 args.extend(["--bind", str(path), str(path)])
         return [*args, "--", *argv]
     from koi.adapters.agent_backends import AgentBackendError
+    if sys.platform == "win32":
+        raise AgentBackendError(edit_hint(_chat.get() or {}) + "\n\n"
+                                "Агент не запущен. В Windows ResearcherOS поддерживает защищённый запуск "
+                                "в этом чате только через Codex. Выберите Codex в списке агентов.")
     raise AgentBackendError("Для запуска CLI в области чата нужна системная изоляция файлов "
                             "(sandbox-exec на macOS или bubblewrap на Linux).")

@@ -97,3 +97,13 @@ def test_report_without_checkout_uses_isolated_workspace(checkout, monkeypatch):
         assert scratch.is_dir() and not list(scratch.iterdir())
         assert argv[2:4] == ["--add-dir", str((checkout.parent / "tree/reports/selected.md").resolve())]
     assert not scratch.exists()
+
+
+def test_windows_opencode_explains_card_scope_and_launch_failure(checkout, monkeypatch):
+    monkeypatch.setattr(backend, "_opencode_bin", lambda: "opencode.exe")
+    monkeypatch.setattr(backend, "_opencode_run_flags", lambda _: frozenset())
+    with pytest.raises(backend.AgentBackendError) as error:
+        backend.run_opencode("Создай карточку", cwd=checkout, allow_edits=True)
+    message = str(error.value)
+    assert "текущую карточку" in message and "чат канбана" in message
+    assert "Windows" in message and "Codex" in message and "bubblewrap" not in message
