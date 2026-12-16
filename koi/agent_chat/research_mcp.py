@@ -43,6 +43,12 @@ def codex_command(context):
     if os.environ.get('KOI_CODEX_DOCKER_MCP') != '1':
         yield command(context)
         return
+    with local_bridge(context) as (port, secret):
+        yield ['python3', '-c', _DOCKER_CLIENT, port, secret]
+
+
+@contextmanager
+def local_bridge(context):
     token = secrets.token_hex(32).encode()
     closed = threading.Event()
 
@@ -63,7 +69,7 @@ def codex_command(context):
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
-            yield ['python3', '-c', _DOCKER_CLIENT, str(server.server_address[1]), token.decode()]
+            yield str(server.server_address[1]), token.decode()
         finally:
             closed.set()
             server.shutdown()
@@ -101,9 +107,15 @@ def configuration(backend, context):
     elif backend == 'opencode':
         config = json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT', '{}'))
         mcp = config.setdefault('mcp', {}).setdefault('servers', {})
-        mcp['researcheros'] = {'type': 'local', 'command': cmd, 'codemode': False}
-        config.setdefault('permissions', []).append({'action': 'researcheros_*', 'resource': '*', 'effect': 'allow'})
-        yield [], {'OPENCODE_CONFIG_CONTENT': json.dumps(config)}
+        from contextlib import ExitStack
+        from koi.agent_chat.filesystem_scope import windows_scoped
+        with ExitStack() as stack:
+            if windows_scoped():
+                port, secret = stack.enter_context(local_bridge(context))
+                cmd[-3:] = ['loopback', port, secret]
+            mcp['researcheros'] = {'type': 'local', 'command': cmd, 'codemode': False}
+            config.setdefault('permissions', []).append({'action': 'researcheros_*', 'resource': '*', 'effect': 'allow'})
+            yield [], {'OPENCODE_CONFIG_CONTENT': json.dumps(config)}
     else:
         yield [], {}
 
@@ -179,6 +191,14 @@ def call(run_id, parent_id, name, args):
 
 def main(argv=None):
     run_id, parent_id, registry = (sys.argv[1:] if argv is None else argv)
+    if run_id == "loopback":
+        import socket
+        for line in sys.stdin.buffer:
+            with socket.create_connection(("127.0.0.1", int(parent_id))) as sock:
+                sock.sendall(registry.encode() + b"\n" + line)
+                sys.stdout.buffer.write(sock.makefile("rb").readline())
+                sys.stdout.buffer.flush()
+        return
     research.PATH = Path(registry)
     # The CLI may omit KOI_DATA_DIR. Keep the journal beside the host registry.
     agent_chat_activity.ACTIVITY_DIR = research.PATH.parent / "agent-chat-activity"

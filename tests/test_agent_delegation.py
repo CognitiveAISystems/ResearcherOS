@@ -314,3 +314,15 @@ def test_create_card_mcp_requires_host_and_board_permission(chat, monkeypatch):
     assert research_mcp.call(run, parent, 'create_card', args) == {
         'board_id': 'b', 'card_id': 'c', 'column_id': 'backlog'}
     assert calls == [(run, 'create_card', args, True)]
+
+
+def test_windows_opencode_bridge_only_routes_to_host(chat, monkeypatch):
+    from koi.agent_chat import filesystem_scope
+    monkeypatch.setattr(filesystem_scope, "windows_scoped", lambda: True)
+    _, context, cwd = chat
+    with research_mcp.configuration("opencode", context) as (_, env):
+        cmd = json.loads(env["OPENCODE_CONFIG_CONTENT"])["mcp"]["servers"]["researcheros"]["command"]
+        assert cmd[-3] == "loopback"
+        payload = json.dumps({"id": 5, "method": "tools/list"}) + "\n"
+        proc = subprocess.run(cmd, cwd=cwd, input=payload, capture_output=True, text=True, timeout=15)
+        assert proc.returncode == 0 and json.loads(proc.stdout)["result"]["tools"]

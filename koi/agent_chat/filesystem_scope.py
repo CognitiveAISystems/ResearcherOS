@@ -125,6 +125,10 @@ def for_conversation(chat_id):
             _code_root.reset(code_token)
 
 
+def windows_scoped():
+    return sys.platform == "win32" and _active.get() is not None
+
+
 def uses_macos_scope():
     return sys.platform == "darwin" and _active.get() is not None
 
@@ -234,7 +238,7 @@ def command(argv):
     from koi.adapters.agent_backends import AgentBackendError
     if sys.platform == "win32":
         raise AgentBackendError(edit_hint(_chat.get() or {}) + "\n\n"
-                                "Агент не запущен. В Windows ResearcherOS поддерживает защищённый запуск "
-                                "в этом чате только через Codex. Выберите Codex в списке агентов.")
+                                "Агент не запущен. В Windows для защищённого запуска в этом чате "
+                                "выберите Codex или OpenCode с установленным Codex CLI.")
     raise AgentBackendError("Для запуска CLI в области чата нужна системная изоляция файлов "
                             "(sandbox-exec на macOS или bubblewrap на Linux).")
