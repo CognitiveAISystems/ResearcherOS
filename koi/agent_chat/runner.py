@@ -400,12 +400,13 @@ def _run_local_agent(
     delegation=None,
     codex_options=None,
     cli_on_event=None,
+    launch_options=None,
     raise_on_timeout: bool = False,
     resume_session: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Prefer the same Cursor CLI used by literature, without opening Terminal.app."""
     workdir = cwd or _artifact_task_cwd(item_id) or _ws.agent_cwd()
-    stream = _stream_options(item_id) if log_activity else {}
+    stream = launch_options if launch_options is not None else (_stream_options(item_id) if log_activity else {})
     extra = {'delegation': delegation} if delegation else {}
     if cli_agent == "codex" and codex_options:
         extra.update(codex_options=codex_options)
@@ -568,25 +569,6 @@ def _process_item(item_id: str) -> bool:
     if live.cancelled(item_id):
         raise AgentCancelled
 
-    if item.get("purpose") == "run":
-        from koi.projects.commands import start_card
-        english = item.get("language") == "en"
-        try:
-            moved = start_card(item["project_id"], item["board_id"], item["card_id"])
-        except (LookupError, ValueError, OSError) as exc:
-            record(item_id, f"Ошибка перевода в running: {type(exc).__name__}")
-            submit_answer(item_id, "Could not start the card. Check its column and write access." if english else
-                          "Не удалось взять карточку в работу. Проверьте колонку и доступ на запись.", answer_kind="warning")
-            return True
-        if english:
-            message = "Moved the card to Running." if moved else "The card is already in Running."
-            message += " Preparing the agent."
-        else:
-            message = "Перенёс карточку в работу." if moved else "Карточка уже в работе."
-            message += " Подготавливаю запуск агента."
-        live.publish(item_id, message)
-        record(item_id, message)
-
     general_chat = item.get("purpose", "agent") in ("agent", "prose", "compress", "run")
     chosen = (item.get("cli_agent") or "").strip().lower() or None
     catalog = agent_catalog() if chosen else []
@@ -621,6 +603,26 @@ def _process_item(item_id: str) -> bool:
             submit_answer(item_id, no_cursor_key_warning(), answer_kind="warning")
         return True
 
+    moved = None
+    if item.get("purpose") == "run":
+        from koi.projects.commands import start_card
+        english = item.get("language") == "en"
+        try:
+            moved = start_card(item["project_id"], item["board_id"], item["card_id"])
+        except (LookupError, ValueError, OSError) as exc:
+            record(item_id, f"Ошибка перевода в running: {type(exc).__name__}")
+            submit_answer(item_id, "Could not start the card. Check its column and write access." if english else
+                          "Не удалось взять карточку в работу. Проверьте колонку и доступ на запись.", answer_kind="warning")
+            return True
+        if english:
+            message = "Moved the card to Running." if moved else "The card is already in Running."
+            message += " Preparing the agent."
+        else:
+            message = "Перенёс карточку в работу." if moved else "Карточка уже в работе."
+            message += " Подготавливаю запуск агента."
+        live.publish(item_id, message)
+        record(item_id, message)
+
     if local_mode:
         record(
             item_id,
@@ -628,6 +630,7 @@ def _process_item(item_id: str) -> bool:
             if chosen_row else
             "Вопрос принят. Ищу доступного локального агента.",
         )
+    text = None
     try:
         prompt = _sdk_prompt(item_id)
         if item.get("purpose") == "run":
@@ -655,6 +658,19 @@ def _process_item(item_id: str) -> bool:
                 local_kwargs["model"] = model
         from koi.agent_chat.research_runtime import broker
         from koi.agent_chat.filesystem_scope import for_conversation
+        stream = _stream_options(item_id) if moved or not local_mode else {}
+        if moved:
+            attach = stream.get("on_started")
+
+            def started(pid):
+                nonlocal moved
+                moved = None
+                if attach:
+                    attach(pid)
+
+            stream["on_started"] = started
+            if local_mode:
+                local_kwargs["launch_options"] = stream
         with broker(item_id), for_conversation(item.get("conversation_id")):
             text, backend = (
                 _run_local_agent(prompt, item_id, **local_kwargs) if local_mode
@@ -666,7 +682,7 @@ def _process_item(item_id: str) -> bool:
                     **({"codex_options": codex_options} if codex_options else {}),
                     **({"model": model} if model else {}),
                     delegation=(run_id, parent_id),
-                    **_stream_options(item_id),
+                    **stream,
                 )
             )
         if live.cancelled(item_id):
@@ -681,6 +697,13 @@ def _process_item(item_id: str) -> bool:
         record(item_id, f"Ошибка запуска: {type(exc).__name__}.")
         submit_answer(item_id, "Не удалось запустить агента. Подробности доступны в журнале работы.", answer_kind="warning")
         return True
+    finally:
+        if moved and not text:
+            from koi.projects.commands import restore_failed_start
+            try:
+                restore_failed_start(item["project_id"], item["board_id"], item["card_id"], moved)
+            except (LookupError, ValueError, OSError) as exc:
+                record(item_id, f"Не удалось восстановить колонку карточки: {type(exc).__name__}.")
     if text:
         progress = live.text(item_id)
         if progress.strip().endswith(text.strip()):
