@@ -53,6 +53,7 @@ class AgentChatItem(TypedDict, total=False):
     report_markdown: str
     proposal: Optional[dict[str, str]]
     review_passed: bool
+    trusted_opencode: bool
     cli_agent: Optional[str]
     cli_model: Optional[str]
     language: str
@@ -146,6 +147,8 @@ def _normalize(item: dict) -> AgentChatItem:
         out["attachments"] = item["attachments"]
     if cli_agent:
         out["cli_agent"] = str(cli_agent)
+        if cli_agent == "opencode" and item.get("trusted_opencode") is True:
+            out["trusted_opencode"] = True
         if cli_agent == "codex":
             out.update({k: item[k] for k in ("codex_profile", "codex_effort") if item.get(k)})
         if item.get("cli_model"):
@@ -190,6 +193,7 @@ def enqueue_question(
     card_id: Optional[str] = None,
     report_markdown: str = "",
     cli_agent: Optional[str] = None,
+    trusted_opencode: bool = False,
     cli_model: Optional[str] = None,
     codex_profile: Optional[str] = None,
     codex_effort: Optional[str] = None,
@@ -232,6 +236,8 @@ def enqueue_question(
     }
     if cli_agent:
         item["cli_agent"] = cli_agent
+        if cli_agent == "opencode" and trusted_opencode is True:
+            item["trusted_opencode"] = True
         if cli_agent == "codex":
             if codex_profile:
                 item["codex_profile"] = codex_profile

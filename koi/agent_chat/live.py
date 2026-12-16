@@ -52,5 +52,5 @@ def snapshot(item):
 
 
 def delete(item_id):
-    for suffix in (".live.json", ".cancel"):
+    for suffix in (".live.json", ".cancel", ".changes.json"):
         _path(item_id, suffix).unlink(missing_ok=True)

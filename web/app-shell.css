@@ -2047,3 +2047,21 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .canvas-tree-acti
   outline-offset: -2px;
 }
 .conversation-content .agent-chat-card-link { color: var(--shell-accent); }
+
+.agent-advanced [data-trust] :is(label, p),
+.agent-advanced.trust-review :is(p, .aq-code, output) {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agent-advanced.trust-review .aq-code { max-height: 44dvh; overflow: auto; }
+.agent-advanced.trust-review .aq-actions { flex-wrap: wrap; }
+.agent-advanced.trust-review .aq-actions button,
+.agent-advanced:has([data-trust]:not([hidden])) .aq-actions button { min-height: 40px; }
+.agent-chat-thread .agent-chat-reply.trust-warning {
+  margin-block-start: 8px;
+  border-inline-start: 3px solid var(--shell-accent);
+  overflow-wrap: anywhere;
+}
+.trust-warning strong { display: block; margin-block-end: 6px; }
+.trust-warning .btn { margin-block-start: 6px; min-height: 36px; }
