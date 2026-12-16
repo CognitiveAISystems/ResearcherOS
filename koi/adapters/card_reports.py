@@ -476,6 +476,7 @@ def read_report(project: Project, board_id: str, card_id: str, card_title: str) 
     return meta
 
 
+@_index_locked()
 def write_report(
     project: Project, board_id: str, card_id: str, card_title: str, content: str
 ) -> dict[str, str]:

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
 import re
 import shutil
 import threading
-from functools import wraps
+from functools import lru_cache, wraps
 
 _QUEUE_LOCK = threading.RLock()
 
@@ -89,16 +90,25 @@ def delete_attachments(item: AgentChatItem) -> None:
         shutil.rmtree(_attachment_dir(item["id"]), ignore_errors=True)
 
 
+_READ_LOCK = threading.Lock()
+
+
+@lru_cache(maxsize=1)
+def _read_queue(path: Path, version: tuple[int, ...]) -> list[AgentChatItem]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [_normalize(item) for item in data if _valid_item(item)] if isinstance(data, list) else []
+
+
 def _load() -> list[AgentChatItem]:
-    if not QUEUE_PATH.exists():
-        return []
     try:
-        data = json.loads(QUEUE_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [_normalize(item) for item in data if _valid_item(item)]
+        with _READ_LOCK:
+            stat = QUEUE_PATH.stat()
+            version = (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+            items = _read_queue(QUEUE_PATH, version)
+        # Writers edit nested fields before saving. Keep the cached snapshot private.
+        return deepcopy(items)
     except (json.JSONDecodeError, OSError):
-        pass
-    return []
+        return []
 
 
 def _save(items: list[AgentChatItem]) -> None:

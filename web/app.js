@@ -9422,8 +9422,12 @@ function syncAgentChatPolling() {
   const panelOpen = panel && !panel.classList.contains("hidden");
   const shouldPoll = panelOpen || agentChatHasPending();
   if (shouldPoll && !agentChatPollTimer) {
-    agentChatPollTimer = setInterval(() => {
-      void refreshAgentChat();
+    let polling = false;
+    agentChatPollTimer = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try { await refreshAgentChat(); }
+      finally { polling = false; }
     }, AGENT_CHAT_POLL_MS);
   } else if (!shouldPoll && agentChatPollTimer) {
     clearInterval(agentChatPollTimer);

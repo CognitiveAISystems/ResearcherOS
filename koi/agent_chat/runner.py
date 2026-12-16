@@ -9,6 +9,7 @@ CLI и/или Cursor SDK, см. KOI_AGENT_BACKEND). Если ни один бэ�
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -63,6 +64,18 @@ def _artifact_task_cwd(item_id: str):
     return None
 
 
+def _compact_card_prompt(text: str) -> str:
+    # The same report can occur in the saved card, editor draft and history.
+    compact, count = re.subn(
+        r"data:(image/[a-z0-9.+-]+);base64,[a-z0-9+/=]+",
+        r"<inline-\1-omitted>", text, flags=re.IGNORECASE | re.ASCII,
+    )
+    if count:
+        compact += ("\nInline image bytes omitted from chat context only. Read the original report "
+                    "for images. Preserve them in place when editing. Never save omission markers.")
+    return compact
+
+
 def _sdk_prompt(item_id: str) -> str:
     from koi.adapters.glossary import prompt
     from koi.adapters.agent_chat_queue import attachment_context
@@ -89,9 +102,10 @@ def _sdk_prompt(item_id: str) -> str:
             "В ответе кратко перечисли названия обычным текстом. Локальные пути и ссылки "
             "на файлы, карточки и отчёты добавляй только по явной просьбе пользователя.\n"
         )
-    return (prompt(item.get("project_id")) + "\n\n" + (SKILL_POLICY if english else POLICY) + "\n"
+    text = (prompt(item.get("project_id")) + "\n\n" + (SKILL_POLICY if english else POLICY) + "\n"
             + json.dumps(skills, ensure_ascii=False) + attached + "\n\n" + _base_sdk_prompt(item_id) + knowledge_guidance
             + ("\n" + ENGLISH if english else ""))
+    return _compact_card_prompt(text) if item.get("card_id") else text
 
 
 def _base_sdk_prompt(item_id: str) -> str:
