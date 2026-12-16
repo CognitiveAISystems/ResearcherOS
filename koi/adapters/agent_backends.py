@@ -279,6 +279,9 @@ def run_codex_exec(
         if returncode == 0 and not failure:
             text = (stdout or "").strip()
             return text or None
+        if "input_too_large" in diagnostic or "Input exceeds the maximum length" in diagnostic:
+            raise AgentBackendError("Запрос вместе с отчётом и историей чата превышает лимит Codex. "
+                                    "Сократите запрос или начните новый чат с этой карточкой.")
         unsupported = re.search(
             r"The '([a-zA-Z0-9_.-]{1,100})' model is not supported when using Codex with a ChatGPT account",
             diagnostic,
