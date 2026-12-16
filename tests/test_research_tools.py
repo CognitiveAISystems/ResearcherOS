@@ -435,3 +435,22 @@ def test_card_denial_reaches_user_even_if_agent_omits_it(context, tmp_path, monk
     item = queue.submit_answer("aq-123", "Ответ агента")
     assert item["answer_kind"] == "warning"
     assert "чат канбана" in item["answer"] and item["answer"].endswith("Ответ агента")
+
+
+@pytest.mark.parametrize("kind", ["card", "report"])
+def test_direct_chat_moves_only_bound_card(progress_card, monkeypatch, kind):
+    from koi.agent_chat import conversations
+
+    run, project, ref = progress_card
+    monkeypatch.setattr(conversations, "find", lambda _: {"kind": kind, **ref})
+    with research._db() as db:
+        db.execute("UPDATE runs SET metadata=? WHERE id=?", ('{"delegation":true}', run))
+    card = project.boards[0].cards[0]
+    card.column_id = "backlog"
+    for other in ({"board_id": "other"}, {"card_id": "other"}):
+        with pytest.raises(ValueError, match="за область"):
+            research_tools.perform(run, "update_card", {**ref, **other, "column_id": "running"})
+    assert card.column_id == "backlog"
+    for column in ("running", "backlog"):
+        research_tools.perform(run, "update_card", {**ref, "column_id": column})
+        assert card.column_id == column

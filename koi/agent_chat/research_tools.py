@@ -84,10 +84,8 @@ def perform(run_id, operation, args):
                 allowed = {"write_report", "complete_subtask", "publish_image"}
                 if area == "report" and card_id:
                     allowed.add("conclusion")
-                if (area == "report" and card_id and args == {
-                    "board_id": board_id, "card_id": card_id, "column_id": "done",
-                }):
-                    allowed.add("update_card")
+                    if set(args) == {"board_id", "card_id", "column_id"} and args["column_id"] in commands.COLUMNS:
+                        allowed.add("update_card")
                 if area != "report":
                     allowed.update(("update_card", "conclusion"))
                     if not card_id:
@@ -304,8 +302,12 @@ def perform(run_id, operation, args):
             unknown = set(args) - allowed - {"board_id", "card_id"}
             if unknown:
                 raise ValueError(f"Unknown card fields: {sorted(unknown)}")
-            if payload.get("column_id") == "running":
-                workflow = json.loads(run["metadata"]).get("research_workflow", {})
+            # A direct move of the bound card follows /run. Arbor still requires its prepared wave.
+            direct_move = (metadata.get("delegation") and not metadata.get("research_workflow")
+                           and chat.get("board_id") == board.id and chat.get("card_id") == card.id
+                           and set(payload) == {"column_id"})
+            if payload.get("column_id") == "running" and not direct_move:
+                workflow = metadata.get("research_workflow", {})
                 ref = {"board_id": board.id, "card_id": card.id}
                 if workflow.get("phase") != "execution" or ref not in workflow.get("cards", []):
                     raise ValueError("Publish hypotheses and the prepared backlog wave before execution")
