@@ -332,17 +332,27 @@ def create_card(project_id: str, board_id: str, command: CreateCardCommand) -> P
     return project
 
 
-def start_card(project_id: str, board_id: str, card_id: str) -> bool:
+def start_card(project_id: str, board_id: str, card_id: str) -> tuple[str, str] | None:
     """Start or reopen a card on /run without resetting an existing run."""
     project = _require_project(project_id)
     board = _require_board(project, board_id)
     card = _require_card(board, card_id)
     if card.column_id == "running":
-        return False
+        return None
     if card.column_id not in ("backlog", "done"):
         raise ValueError("Unknown card column")
+    previous = card.column_id
     _apply_card_update(project, board, card, UpdateCardCommand(column_id="running"))
-    return True
+    return previous, card.updated_at
+
+
+def restore_failed_start(project_id: str, board_id: str, card_id: str, move: tuple[str, str]) -> None:
+    project = _require_project(project_id)
+    board = _require_board(project, board_id)
+    card = _require_card(board, card_id)
+    previous, moved_at = move
+    if card.column_id == "running" and card.updated_at == moved_at:
+        _apply_card_update(project, board, card, UpdateCardCommand(column_id=previous))
 
 
 def update_card(

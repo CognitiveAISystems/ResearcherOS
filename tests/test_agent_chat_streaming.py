@@ -207,3 +207,38 @@ def test_run_before_prompt_and_silent_tool_progress(state, monkeypatch, column):
     assert "40 с." in observed[2]
     assert observed[3] == "Проверяю результат."
     assert queue.find_item(iid)["answer"] == "Готово"
+
+
+@pytest.mark.parametrize("initial,scenario,expected", [
+    ("backlog", "denied", "backlog"),
+    ("done", "denied", "done"),
+    ("running", "denied", "running"),
+    ("backlog", "user_move", "done"),
+    ("backlog", "started", "running"),
+    ("backlog", "unavailable", "backlog"),
+])
+def test_run_preserves_column_on_launch_failure(state, monkeypatch, initial, scenario, expected):
+    from koi.projects import commands
+    from koi.agent_chat import research
+
+    monkeypatch.setattr(research, "PATH", state / "runs.sqlite3")
+    card = SimpleNamespace(id="c", title="Task", column_id=initial, created_at=None)
+    project = SimpleNamespace(id="demo", boards=[SimpleNamespace(id="b", cards=[card])])
+    monkeypatch.setattr(commands, "_require_project", lambda _: project)
+    monkeypatch.setattr(commands.repository, "save_project", lambda _: None)
+    monkeypatch.setattr(commands, "_enqueue_sync", lambda *args: None)
+    item = queue.enqueue_question("demo", "Run", purpose="run", board_id="b", card_id="c", cli_agent="opencode")
+    if scenario == "unavailable":
+        monkeypatch.setattr(runner, "agent_catalog", lambda: [{"id": "opencode", "available": False, "label": "OpenCode"}])
+
+    def execute(prompt, key, **kwargs):
+        if scenario == "user_move":
+            card.column_id = "done"
+        if scenario == "started":
+            kwargs["launch_options"]["on_started"](os.getpid())
+        raise backends.AgentBackendError("Failure")
+
+    monkeypatch.setattr(runner, "_run_local_agent", execute)
+    assert runner.process_item(item["id"])
+    assert queue.find_item(item["id"])["answer_kind"] == "warning"
+    assert card.column_id == expected
