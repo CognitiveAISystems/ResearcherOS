@@ -3,7 +3,7 @@ import { activeVoiceRecording, initVoiceInput, readChatAttachment } from "./chat
 import { mountKnowledgeEditor } from "./knowledge-editor.js";
 import { mountKnowledgeDashboard } from "./knowledge-dashboard.js";
 import { uploadKnowledgeDocument } from "./knowledge-upload.js";
-import { bindModelSettings, codexOptions } from "./chat-model-settings.js";
+import { bindModelSettings, codexOptions, trustOpenCode } from "./chat-model-settings.js";
 import { layoutDraftTree } from "./lab-draft-layout.js";
 import { organizer, commitCanvas } from "./lab-organizer.js";
 import { openGlossary } from "./glossary.js";
@@ -3909,7 +3909,7 @@ function renderReportInterview() {
       `</div>` +
       answerHtml +
       (pending && item.streaming ? agentChatTypingHtml(item) : "") +
-      agentChatCardLinkHtml(item, cardConversations?.row) +
+      outsideChanges(item) + agentChatCardLinkHtml(item, cardConversations?.row) +
       `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>`;
     if (item.proposal) {
       const details = document.createElement("details");
@@ -3979,7 +3979,7 @@ async function sendReportInterview(event) {
     if (identity !== reportIdentity()) return;
     const cliAgent = chatCliAgent("report-interview");
     const cliModel = chatCliModel("report-interview");
-    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: cliAgent, cli_model: cliModel, ...codexOptions(cliAgent, cliModel) });
+    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: cliAgent, cli_model: cliModel, ...codexOptions(cliAgent, cliModel), trusted_opencode: trustOpenCode(cliAgent) });
     if (identity !== reportIdentity()) return;
     input.value = command.purpose === "grill_me" ? "/grill-me " : "";
     input.setSelectionRange(input.value.length, input.value.length);
@@ -9059,6 +9059,53 @@ async function chooseAgentChatContext(event) {
   }
 }
 
+function outsideChanges(item) {
+  if (!item.outside_changes?.length) return "";
+  const en = document.documentElement.lang === "en";
+  const names = en ? {created: "Created", modified: "Changed", deleted: "Deleted"} : {created: "Создан", modified: "Изменён", deleted: "Удалён"};
+  const area = item.card_id ? "текущая карточка и её отчёт" : item.board_id ? "текущий канбан" : "материалы текущего чата";
+  const files = item.outside_changes.map(change =>
+    `<p>${names[change.kind]} · ${escapeHtml(change.name)}<br><button type="button" class="btn" data-review-change="${escapeHtml(change.id)}" data-turn="${escapeHtml(item.id)}">${en ? "Review changes" : "Посмотреть изменения"}</button></p>`).join("");
+  if (en) return `<div class="agent-chat-reply agent-chat-reply--warning trust-warning" role="status"><strong>⚠ Changes outside this chat’s scope</strong><p>You or another agent may have edited these files while OpenCode was running. Review changes before restoring.</p>${files}</div>`;
+  return `<div class="agent-chat-reply agent-chat-reply--warning trust-warning" role="status"><strong>⚠ Изменения вне области чата</strong><p>Область правок — ${area}${item.project_id ? ` в дереве «${escapeHtml(item.project_id)}»` : ""}. Во время работы OpenCode эти файлы могли изменить вы или другой агент. Сравните версии перед отменой.</p>${files}</div>`;
+}
+
+document.addEventListener("click", async event => {
+  const button = event.target.closest("[data-review-change]");
+  if (!button) return;
+  const {turn, reviewChange} = button.dataset;
+  const dialog = document.createElement("dialog");
+  dialog.className = "agent-advanced trust-review";
+  dialog.setAttribute("aria-label", "Изменения вне области чата");
+  dialog.innerHTML = `<h2>Проверка изменений</h2><p></p><pre class="aq-code"></pre><output role="status">Загрузка…</output>
+    <div class="aq-actions"><button type="button" data-cancel>Закрыть</button><button type="button" class="aq-save" hidden>Отменить изменение</button></div>`;
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+  dialog.showModal();
+  const status = dialog.querySelector("output");
+  const undo = dialog.querySelector(".aq-save");
+  try {
+    const data = await KoiApi.reviewChange(turn, reviewChange);
+    dialog.querySelector("p").textContent = data.name;
+    dialog.querySelector("pre").textContent = data.diff ?? "Предпросмотр недоступен для этого файла.";
+    status.textContent = data.can_undo ? "" : "Отмена доступна после завершения запроса для обычных текстовых файлов.";
+    undo.textContent = data.kind === "created" ? "Удалить созданный файл" : "Восстановить версию до запуска";
+    undo.hidden = !data.can_undo;
+    undo.onclick = async () => {
+      const action = data.kind === "created" ? "Удалить созданный файл" : "Восстановить прежнюю версию";
+      if (!confirm(`${action} «${data.name}»?`)) return;
+      undo.disabled = true;
+      try {
+        await KoiApi.reviewChange(turn, reviewChange, true);
+        dialog.close();
+        void refreshAgentChat();
+        if (cardConversations?.row) void refreshReportInterview();
+      } catch (error) { status.textContent = error.message; }
+    };
+  } catch (error) { status.textContent = error.message; }
+});
+
 function agentChatCardLinkHtml(item, conversation) {
   const scope = item.card_id ? item : conversation;
   const links = [...(item.card_links || [])];
@@ -9296,7 +9343,7 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
         (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${chatAttachmentNames(item.attachments, canvas).map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
         answerHtml +
         (pending && item.streaming ? agentChatTypingHtml(item) : "") +
-        agentChatContextSuggestionsHtml(item) +
+        outsideChanges(item) + agentChatContextSuggestionsHtml(item) +
         (knowledgeTurn ? "" : agentChatCardLinkHtml(item, mainConversations?.row)) +
         `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>` +
         `</article>`
@@ -9574,6 +9621,7 @@ function renderCliTrigger(select) {
   const label = cliModelLabels.get(`${select.value}\n${model}`);
   button.disabled = select.disabled;
   button.textContent = agent ? agent.textContent + (!select.modelSettings && model ? ` · ${label || model}` : "") : "Нет доступных";
+  if (trustOpenCode(select.value)) button.textContent += document.documentElement.lang === "en" ? " · Trusted" : " · Доверенный";
   button.title = agent ? `Агент: ${agent.textContent}${select.modelSettings ? "" : `. Модель: ${model || "по умолчанию"}`}` : "Нет доступных агентов";
   if (select.modelSettings) {
     select.modelSettings.disabled = select.disabled;
@@ -9869,6 +9917,7 @@ async function submitAgentQuestion(e) {
       cli_agent: chatCliAgent(),
       cli_model: chatCliModel(),
       ...codexOptions(chatCliAgent(), chatCliModel()),
+      trusted_opencode: trustOpenCode(chatCliAgent()),
       ...(attachments.length ? {attachments} : {}),
     });
     if (!res?.item?.id) throw new Error("Сервер не подтвердил отправку. Попробуйте ещё раз.");

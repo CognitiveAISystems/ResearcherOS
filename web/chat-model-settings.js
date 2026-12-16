@@ -8,6 +8,10 @@ function options(agent) {
   catch { return {}; }
 }
 
+export function trustOpenCode(agent) {
+  return agent === "opencode" && options(agent).trusted === true;
+}
+
 export function codexOptions(agent, model) {
   if (agent !== "codex") return {};
   const c = options(agent);
@@ -35,6 +39,12 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
       <input id="${prefix}-profile" name="profile" maxlength="80" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*" placeholder="Например, research">
       <p data-profile-path></p><label class="aq-inherit"><input type="checkbox" name="inherit"> Использовать модель и уровень рассуждений из конфигурации Codex</label>
       <h3>Предпросмотр команды <button type="button" data-copy>Копировать</button></h3><pre class="aq-code"></pre><output aria-live="polite"></output></div>
+    <div data-trust hidden>
+      <label class="aq-inherit"><input type="checkbox" name="trusted" aria-describedby="trust-details"> Доверять локальному агенту OpenCode</label>
+      <p id="trust-details">В чатах проектов OpenCode сможет менять и удалять файлы с вашими правами без системной изоляции. Для этого режима не нужен Codex CLI.</p>
+      <p>ResearcherOS предупредит об изменениях за пределами чата в подключённых деревьях. Другие файлы компьютера не отслеживаются. Отмена доступна не для всех изменений.</p>
+      <p>Настройка действует для следующих запросов в этом браузере. Чтобы вернуть строгий режим, снимите флажок.</p>
+    </div>
     <p data-default>Конфигурация запуска не задана.</p>
     <div class="aq-actions"><button type="button" data-cancel>Отмена</button><button type="submit" class="aq-save">Сохранить</button></div>
   </form></dialog>`;
@@ -147,8 +157,14 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     close();
     const codex = agent === "codex";
     field.querySelector("[data-codex]").hidden = !codex;
-    field.querySelector("[data-default]").hidden = codex;
-    field.querySelector("[type=submit]").hidden = !codex;
+    const openCode = agent === "opencode" && trigger.id === "btn-agent-model-settings";
+    field.querySelector("[data-trust]").hidden = !openCode;
+    field.elements.trusted.checked = trustOpenCode(agent);
+    field.querySelector("h2").textContent = openCode ? "Доступ OpenCode к файлам" : "Расширенные настройки оркестратора";
+    field.querySelector("h2 + p").hidden = openCode;
+    field.elements.profile.disabled = !codex;
+    field.querySelector("[data-default]").hidden = codex || openCode;
+    field.querySelector("[type=submit]").hidden = !codex && !openCode;
     field.elements.profile.value = current().profile || "";
     field.elements.inherit.checked = inherited();
     preview(); dialog.showModal();
@@ -162,6 +178,12 @@ export function bindModelSettings(select, trigger, loadModels, choose) {
     event.preventDefault();
     const inherit = field.elements.inherit.checked;
     const model = select.dataset.model || current().model || "";
+    if (agent === "opencode") {
+      save({trusted: field.elements.trusted.checked});
+      choose(agent, select.dataset.model || "");
+      dialog.close();
+      return;
+    }
     save({profile: field.elements.profile.value.trim(), inherit, model});
     choose(agent, inherit ? "" : model);
     dialog.close();

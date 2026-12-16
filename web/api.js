@@ -608,6 +608,9 @@ export const KoiApi = {
   chooseConversationContext: (id, body) => api(`/agent-conversations/${encodeURIComponent(id)}/context-choice`, { method: "POST", body: JSON.stringify(body) }),
   deleteConversation: id => api(`/agent-conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   participantActivity: (cid, agentId) => api(`/agent-conversations/${encodeURIComponent(cid)}/participants/${encodeURIComponent(agentId)}`),
+  reviewChange: (id, change, undo = false) => api(
+    `/agent-chat/${encodeURIComponent(id)}/changes/${encodeURIComponent(change)}${undo ? "/undo" : ""}`,
+    {method: undo ? "POST" : "GET"}),
   getConversation: id => api(`/agent-conversations/${encodeURIComponent(id)}`),
   markConversationRead: (id, answerId) => api(`/agent-conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ answer_id: answerId }) }),
   conversationActivity: id => api(`/agent-conversations/${encodeURIComponent(id)}/activity`),
