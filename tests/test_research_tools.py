@@ -418,3 +418,20 @@ def test_report_chat_publishes_only_own_done_finding(progress_card, monkeypatch,
     done_research_auto.publish_conclusion("demo", "board", "card", {"question":"Stale", "narrative":"Yes"}, automatic=True)
     findings = build_summary(project, report_index={}, documents=[], recent_log=[])["findings"]
     assert [(q["card_id"], q["narrative"]) for q in findings] == [("card", "No.")]
+
+
+def test_card_denial_reaches_user_even_if_agent_omits_it(context, tmp_path, monkeypatch):
+    from koi.adapters import agent_chat_queue as queue
+    from koi.agent_chat import conversations
+
+    run, project = context
+    monkeypatch.setattr(queue, "QUEUE_PATH", tmp_path / "queue.json")
+    monkeypatch.setattr(queue, "_note_inbox", lambda *_: None)
+    monkeypatch.setattr(conversations, "find", lambda _: {"kind": "card", "board_id": "b", "card_id": "c"})
+    queue._save([dict(id="aq-123", project_id="demo", question="Создай карточку", enqueued_at="now")])
+    with pytest.raises(ValueError, match="текущую карточку"):
+        research_tools.perform(run, "create_card", {"board_id": "b", "title": "Experiment"})
+    assert not project.boards
+    item = queue.submit_answer("aq-123", "Ответ агента")
+    assert item["answer_kind"] == "warning"
+    assert "чат канбана" in item["answer"] and item["answer"].endswith("Ответ агента")

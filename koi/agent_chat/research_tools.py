@@ -66,13 +66,21 @@ def perform(run_id, operation, args):
         from koi.agent_chat.conversations import find
         if operation not in ("view", "read_report", "contract"):
             chat = find(run["conversation_id"]) or {}
+
+            def deny(reason):
+                from koi.adapters.agent_chat_queue import note_scope_denial
+                from koi.agent_chat.filesystem_scope import edit_hint
+                message = reason + ". " + edit_hint(chat)
+                note_scope_denial(run["item_id"], message)
+                raise ValueError(message)
+
             area = chat.get("kind")
             if area in ("knowledge", "paper", "literature_chat", "literature", "canvas"):
-                raise ValueError("Из этого чата исследовательское дерево доступно только для чтения")
+                deny("Из этого чата исследовательское дерево доступно только для чтения")
             board_id, card_id = chat.get("board_id"), chat.get("card_id")
             if board_id:
                 if args.get("board_id") != board_id or (card_id and args.get("card_id") != card_id):
-                    raise ValueError("Операция выходит за область чата")
+                    deny("Операция выходит за область чата")
                 allowed = {"write_report", "complete_subtask", "publish_image"}
                 if area == "report" and card_id:
                     allowed.add("conclusion")
@@ -85,7 +93,7 @@ def perform(run_id, operation, args):
                     if not card_id:
                         allowed.add("create_card")
                 if operation not in allowed:
-                    raise ValueError("Операция недоступна в этой области чата")
+                    deny("Операция недоступна в этой области чата")
         skill_scope = metadata.get("skill_execution_scope")
         if skill_scope and skill_scope["level"] != "tree" and operation in ("scope", "meta"):
             raise ValueError("A skill cannot expand its execution level or edit tree settings")

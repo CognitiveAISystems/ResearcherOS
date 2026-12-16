@@ -59,6 +59,7 @@ class AgentChatItem(TypedDict, total=False):
     conversation_id: Optional[str]
     paper_slug: Optional[str]
     context_suggestions: Optional[dict]
+    scope_warning: str
     card_links: list[dict]
     git_selection: Optional[list[str]]
     git_snapshot: Optional[str]
@@ -121,6 +122,7 @@ def _normalize(item: dict) -> AgentChatItem:
         "node_id": item.get("node_id") or None,
         "status": item.get("status") or "pending",
         "answer": item.get("answer") or None,
+        "scope_warning": item.get("scope_warning", ""),
         "processing_at": item.get("processing_at") or None,
         "processing_pid": item.get("processing_pid"),
         "answered_at": item.get("answered_at") or None,
@@ -314,6 +316,17 @@ def agent_active(item: AgentChatItem) -> bool:
 
 
 @_locked
+def note_scope_denial(item_id: str, message: str) -> None:
+    # Keep the host's decision even if the agent omits a failed tool call.
+    items = _load()
+    for item in items:
+        if item["id"] == item_id and item["status"] != "answered":
+            item["scope_warning"] = message
+            _save(items)
+            return
+
+
+@_locked
 def submit_answer(
     item_id: str,
     answer: str,
@@ -343,6 +356,10 @@ def submit_answer(
             item["review_passed"] = review_passed
             text, proposal = parse_reply(text)
             item["proposal"] = proposal if item["review_passed"] else None
+        if warning := item.get("scope_warning"):
+            if warning not in text:
+                text = warning + "\n\n" + text
+            answer_kind = "warning"
         item["answer"] = text
         item["answer_kind"] = answer_kind
         item["answered_at"] = datetime.now(timezone.utc).isoformat()
