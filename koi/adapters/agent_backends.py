@@ -584,8 +584,31 @@ def run_opencode(
                 task = Path(directory) / "task.txt"
                 task.write_text(prompt, encoding="utf-8")
                 args = ["Выполни задание из приложенного файла task.txt. Верни ответ в указанном в нём формате.", "--file", str(task)]
-            code = run_json(cmd + args, "", cwd=cwd, timeout=timeout, on_event=receive,
-                            is_cancelled=is_cancelled, on_started=on_started, feed_stdin=False, env=mcp_env)
+            from koi.agent_chat import filesystem_scope
+            if filesystem_scope.windows_scoped():
+                from koi.agent_chat.windows_cli import opencode_launch
+                with opencode_launch(cmd + args, cwd, directory, mcp_env, allow_edits) as (wrapped, work, env):
+                    pending = on_started
+                    pid = None
+
+                    def launched(process_id):
+                        nonlocal pid
+                        pid = process_id
+
+                    def event(data):
+                        nonlocal pending
+                        if pending:
+                            pending(pid)
+                            pending = None
+                        receive(data)
+
+                    code = run_json(wrapped, "", cwd=work, timeout=timeout, on_event=event,
+                                    is_cancelled=is_cancelled, on_started=launched, feed_stdin=False, env=env)
+                    if code and not error_message:
+                        raise AgentBackendError("OpenCode завершился с ошибкой. Проверьте запуск OpenCode и codex sandbox в Windows.")
+            else:
+                code = run_json(cmd + args, "", cwd=cwd, timeout=timeout, on_event=receive,
+                                is_cancelled=is_cancelled, on_started=on_started, feed_stdin=False, env=mcp_env)
     except subprocess.TimeoutExpired:
         if raise_on_timeout:
             raise
