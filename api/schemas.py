@@ -212,6 +212,7 @@ class AgentChatAttachment(BaseModel):
 
 
 class AgentChatBody(CliSettings):
+    trusted_opencode: bool = Field(default=False, strict=True)
     language: Literal["ru", "en"] = "ru"
     research_scope: Optional[Literal["tree", "method"]] = None
     project_id: Optional[str] = Field(default=None, min_length=1)

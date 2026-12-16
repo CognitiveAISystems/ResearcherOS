@@ -1,4 +1,13 @@
 window.koiEnglish = {
+  "Доступ OpenCode к файлам": "OpenCode file access",
+  "Доверять локальному агенту OpenCode": "Trust the local OpenCode agent",
+  "В чатах проектов OpenCode сможет менять и удалять файлы с вашими правами без системной изоляции. Для этого режима не нужен Codex CLI.": "In project chats, OpenCode can change and delete files with your permissions, without system sandboxing. This mode does not require Codex CLI.",
+  "ResearcherOS предупредит об изменениях за пределами чата в подключённых деревьях. Другие файлы компьютера не отслеживаются. Отмена доступна не для всех изменений.": "ResearcherOS flags changes outside this chat’s scope in connected trees. It does not monitor other files on your computer. Some changes cannot be undone.",
+  "Настройка действует для следующих запросов в этом браузере. Чтобы вернуть строгий режим, снимите флажок.": "This applies to future requests in this browser. Clear the checkbox to restore strict mode.",
+  "Проверка изменений": "Review changes",
+  "Восстановить версию до запуска": "Restore previous version",
+  "Удалить созданный файл": "Delete new file",
+  "Отмена доступна после завершения запроса для обычных текстовых файлов.": "You can undo changes to ordinary text files once the request is complete.",
   "Агент ждёт вашего решения": "The agent is waiting for your decision",
   "(из": "is",
   "). Проверьте файл": "Check the file",

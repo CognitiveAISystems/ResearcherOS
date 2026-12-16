@@ -671,7 +671,9 @@ def _process_item(item_id: str) -> bool:
             stream["on_started"] = started
             if local_mode:
                 local_kwargs["launch_options"] = stream
-        with broker(item_id), for_conversation(item.get("conversation_id")):
+        from koi.agent_chat.trusted import watch
+        with broker(item_id), for_conversation(item.get("conversation_id")), watch(item) as instructions:
+            prompt += instructions
             text, backend = (
                 _run_local_agent(prompt, item_id, **local_kwargs) if local_mode
                 else run_agent(

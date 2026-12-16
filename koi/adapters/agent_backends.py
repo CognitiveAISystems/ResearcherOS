@@ -584,8 +584,13 @@ def run_opencode(
                 task = Path(directory) / "task.txt"
                 task.write_text(prompt, encoding="utf-8")
                 args = ["Выполни задание из приложенного файла task.txt. Верни ответ в указанном в нём формате.", "--file", str(task)]
-            from koi.agent_chat import filesystem_scope
-            if filesystem_scope.windows_scoped():
+            from koi.agent_chat import filesystem_scope, trusted
+            if trusted.active():
+                argv = cmd + args
+                with trusted.permit(argv):
+                    code = run_json(argv, "", cwd=cwd, timeout=timeout, on_event=receive,
+                                    is_cancelled=is_cancelled, on_started=on_started, feed_stdin=False, env=mcp_env)
+            elif filesystem_scope.windows_scoped():
                 from koi.agent_chat.windows_cli import opencode_launch
                 with opencode_launch(cmd + args, cwd, directory, mcp_env, allow_edits) as (wrapped, work, env):
                     pending = on_started

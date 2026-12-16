@@ -168,6 +168,9 @@ def get_conversation(cid: str):
         else:
             row["git_error"] = "Для дерева не настроена синхронизация Git."
     items = conversations.messages(cid)
+    from koi.agent_chat.trusted import summary
+    items = [{**item, "outside_changes": summary(item["id"])} if item.get("trusted_opencode") else item
+             for item in items]
     active = next((i for i in items if i["status"] != "answered"), None)
     current_live = acp_client.snapshot(cid) or (live_for(active) if active else None)
     consent = approvals.snapshot(cid) if active else None
@@ -426,6 +429,8 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             report_markdown=getattr(body, "report_markdown", ""),
             cli_agent=cli_agent,
             cli_model=cli_model,
+            **({"trusted_opencode": True} if getattr(body, "trusted_opencode", False) is True
+               and cid and body.project_id and cli_agent == "opencode" and not git_chat else {}),
             **{k: getattr(body, k) for k in ("codex_profile", "codex_effort") if cli_agent == "codex" and getattr(body, k, None)},
             **({"attachments": files} if files else {}),
             **({"conversation_id": cid} if cid else {}),
@@ -461,6 +466,29 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             else None
         ),
     }
+
+
+def _review_change(item_id, change_id, undo):
+    from koi.agent_chat.trusted import review
+    item = find_item(item_id)
+    if not item or not item.get("trusted_opencode"):
+        raise HTTPException(404, "Chat change not found")
+    try:
+        return review(item, change_id, undo=undo)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(409, "Не удалось открыть или восстановить файл. Проверьте текущую версию.") from exc
+
+
+@router.get("/agent-chat/{item_id}/changes/{change_id}")
+def review_change(item_id: str, change_id: str):
+    return _review_change(item_id, change_id, False)
+
+
+@router.post("/agent-chat/{item_id}/changes/{change_id}/undo")
+def undo_change(item_id: str, change_id: str):
+    return _review_change(item_id, change_id, True)
 
 
 @router.get("/agent-chat/edits")
