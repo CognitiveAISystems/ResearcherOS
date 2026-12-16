@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from typing import Annotated
+
+from fastapi import FastAPI, Query
 from koi import experiments
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -49,8 +51,12 @@ def experiment_panel(project_id: str):
 
 
 @app.get("/projects/{project_id}/experiments")
-def experiment_runs(project_id: str):
-    return experiments.snapshot(project_id)
+def experiment_runs(
+    project_id: str,
+    run: Annotated[list[str] | None, Query()] = None,
+    metric: Annotated[list[str] | None, Query()] = None,
+):
+    return experiments.snapshot(project_id, chart_runs=run, chart_metrics=metric)
 
 
 @app.on_event("startup")

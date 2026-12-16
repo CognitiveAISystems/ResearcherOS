@@ -205,7 +205,7 @@ def start():
         WORKER.start()
 
 
-def snapshot(project, selected=None, metric=None, history=True):
+def snapshot(project, selected=None, metric=None, history=True, *, chart_runs=None, chart_metrics=None):
     with database() as db:
         result = []
         for row in db.execute("""SELECT id,card,title,method,name,host,status,checked,updated,
@@ -216,8 +216,16 @@ def snapshot(project, selected=None, metric=None, history=True):
             if selected and row["id"] not in selected:
                 continue
             series = {}
-            tags = db.execute("SELECT tag,count(*) FROM points WHERE run=? GROUP BY tag", (row["id"],))
-            for tag, count in tags:
+            # Keep project order for consistent chart colors, even for unplotted runs.
+            if chart_runs and row["id"] not in chart_runs:
+                result.append(dict(row, metrics=series))
+                continue
+            query = "SELECT tag,count(*) FROM points WHERE run=?"
+            params = [row["id"]]
+            if chart_metrics:
+                query += " AND tag IN (" + ",".join("?" for _ in chart_metrics) + ")"
+                params.extend(chart_metrics)
+            for tag, count in db.execute(query + " GROUP BY tag", params):
                 if metric and tag != metric:
                     continue
                 if history:

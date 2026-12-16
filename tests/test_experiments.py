@@ -162,3 +162,21 @@ def test_training_status_is_independent_of_log_access(folder):
         assert result.returncode == code
         current = refresh()
         assert current["status"] == "connected" and current["training"] == expected
+
+
+def test_report_requests_only_plotted_history(folder):
+    from fastapi.testclient import TestClient
+    from api.main import app
+
+    with exp.database() as db:
+        for run in ("A", "B"):
+            db.execute("INSERT INTO runs(id,project,name) VALUES (?, 'test', ?)", (run, run))
+            for tag in ("env/return", "loss", "unused"):
+                db.execute("INSERT INTO points VALUES (?,?,1,2)", (run, tag))
+    client = TestClient(app)
+    url = "/projects/test/experiments"
+    rows = client.get(url, params={"run": "B", "metric": ["env/return", "loss"]}).json()
+    assert [r["id"] for r in rows] == ["A", "B"]
+    assert rows[0]["metrics"] == {}
+    assert rows[1]["metrics"] == {"env/return": [[1, 2]], "loss": [[1, 2]]}
+    assert all(len(r["metrics"]) == 3 for r in client.get(url).json())

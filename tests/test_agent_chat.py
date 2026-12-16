@@ -112,3 +112,17 @@ def test_service_imports_remain_compatible(
     legacy_name: str, canonical_name: str
 ) -> None:
     assert import_module(legacy_name) is import_module(canonical_name)
+
+
+def test_queue_cache_isolated_and_invalidated(tmp_path, monkeypatch):
+    from koi.adapters import agent_chat_queue as queue
+
+    monkeypatch.setattr(queue, "QUEUE_PATH", tmp_path / "queue.json")
+    queue._save([dict(id="1", project_id="p", question="A", enqueued_at="now", card_links=[])])
+    items = queue._load()
+    items[0]["card_links"].append({"id": "card"})
+    assert queue._load()[0]["card_links"] == []
+    queue._save(items)
+    assert queue._load()[0]["card_links"] == [{"id": "card"}]
+    queue.QUEUE_PATH.write_text("[]")
+    assert queue._load() == []

@@ -335,12 +335,22 @@ export function experimentsPanel(api, recover) {
   return panel;
 }
 
-// Use one project read per refresh even when the report has several chart rows.
+// Batch chart rows rendered together without requesting unrelated histories.
 const loading = new Map();
-function readRuns(context) {
+function readRuns(context, config) {
   const key = context.project;
-  if (!loading.has(key)) loading.set(key, context.load(key).finally(() => loading.delete(key)));
-  return loading.get(key);
+  if (!loading.has(key)) {
+    const batch = {runs: new Set(), metrics: new Set()};
+    batch.promise = Promise.resolve().then(() => {
+      loading.delete(key);
+      return context.load(key, batch);
+    });
+    loading.set(key, batch);
+  }
+  const batch = loading.get(key);
+  for (const id of config.runs) batch.runs.add(id);
+  for (const tag of config.metrics) batch.metrics.add(tag);
+  return batch.promise;
 }
 
 export async function chooseCharts(context, previous) {
@@ -383,7 +393,7 @@ export async function chooseCharts(context, previous) {
     box.type = "checkbox"; box.value = value; box.checked = checked;
     node("span", row, label);
   }
-  readRuns(context).then(data => {
+  context.load(context.project).then(data => {
     const names = new Set(data.flatMap(r => Object.keys(r.metrics)));
     for (const tag of [...names].sort()) choice(tags, tag, tag, previous?.metrics.includes(tag));
     for (const r of data) choice(runs, r.name + " · " + r.title, r.id,
@@ -438,7 +448,7 @@ export function reportCharts(el, context, config, edit, remove) {
   async function update() {
     try {
       if (!context.active()) return;
-      const data = await readRuns(context);
+      const data = await readRuns(context, config);
       if (!el.isConnected || !el.contains(grid) || !context.active()) return;
       const rows = data.map((r, i) => ({...r, color: colors[i % colors.length]})).filter(r => config.runs.includes(r.id));
       legend.replaceChildren();
