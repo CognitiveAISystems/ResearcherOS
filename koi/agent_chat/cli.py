@@ -213,7 +213,8 @@ def _build_context(item_id: str, item) -> dict:
 
     if chat_scope.get("card_id"):
         access["report_edit_instructions"] = (
-            "Для чтения и сохранения отчёта используй операции read_report и write_report "
+            "Существующий Markdown-отчёт текущей карточки можно редактировать напрямую. "
+            "Для создания отчёта или при отказе в доступе используй операции read_report и write_report "
             "инструмента ResearcherOS с board_id и card_id из chat_scope. "
             "Для закрытия карточки по запросу пользователя вызови tool_commands.project из engine_root "
             "с JSON на stdin: run_id текущего запуска, operation=update_card, args с board_id, "
