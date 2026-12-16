@@ -107,3 +107,42 @@ def test_windows_opencode_explains_card_scope_and_launch_failure(checkout, monke
     message = str(error.value)
     assert "текущую карточку" in message and "чат канбана" in message
     assert "Windows" in message and "Codex" in message and "bubblewrap" not in message
+
+
+def test_opencode_native_sandbox_keeps_prompt_and_report_separate(checkout, monkeypatch):
+    (checkout.parent / "codex.exe").touch()
+    (checkout.parent / "opencode.exe").touch()
+    monkeypatch.setattr(backend, "_codex_bin", lambda: str(checkout.parent / "codex.exe"))
+    monkeypatch.setattr(backend, "_opencode_bin", lambda: str(checkout.parent / "opencode.exe"))
+    monkeypatch.setattr(backend, "_opencode_run_flags", lambda _: frozenset())
+    monkeypatch.setenv("XDG_DATA_HOME", str(checkout.parent / "data"))
+    launched = []
+
+    def launch(cmd, prompt, **kwargs):
+        assert scope.command(cmd) is cmd
+        assert kwargs["cwd"] == checkout.resolve()
+        assert cmd[1] == "sandbox" and cmd[-1] == "Вопрос"
+        assert cmd[cmd.index("--") + 1].endswith("opencode.exe")
+        paths = next(x for x in cmd if x.startswith("sandbox_workspace_write.writable_roots="))
+        assert "selected.md" in paths and "other.md" not in paths
+        assert "research-runs" not in paths
+        kwargs["on_started"](123)
+        assert not launched
+        kwargs["on_event"]({"type": "text", "part": {"text": "OK"}})
+        return 0
+
+    monkeypatch.setattr(backend, "run_json", launch)
+    assert backend.run_opencode("Вопрос", cwd=checkout, allow_edits=True, on_started=launched.append) == "OK"
+    assert launched == [123]
+    with pytest.raises(backend.AgentBackendError):
+        scope.command(["opencode.exe", "run"])
+
+
+def test_opencode_cannot_grant_workspace_parent(checkout, monkeypatch):
+    (checkout.parent / "codex.exe").touch()
+    (checkout.parent / "opencode.exe").touch()
+    monkeypatch.setattr(backend, "_codex_bin", lambda: str(checkout.parent / "codex.exe"))
+    monkeypatch.setattr(backend, "_opencode_bin", lambda: str(checkout.parent / "opencode.exe"))
+    monkeypatch.setattr(backend, "_opencode_run_flags", lambda _: frozenset())
+    with pytest.raises(backend.AgentBackendError, match="репозитория"):
+        backend.run_opencode("task", cwd=checkout.parent, allow_edits=True)
