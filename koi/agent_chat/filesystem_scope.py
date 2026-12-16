@@ -1,5 +1,5 @@
 """Limit direct CLI writes to the chat's research materials on supported platforms."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 import os
@@ -14,6 +14,7 @@ _active = ContextVar("chat_filesystem_scope", default=None)
 
 
 _code_root = ContextVar("chat_code_root", default=None)
+_windows_targets = ContextVar("windows_research_targets", default=())
 _windows_codex = ContextVar("windows_codex_command", default=None)
 _codex_writes = ContextVar("codex_writable_paths", default=None)
 
@@ -36,8 +37,11 @@ def _research_targets(chat, mount):
     if kind in ("literature_chat", "literature"):
         from koi.literature.cluster_orch import literature_dir
         directory = literature_dir(mount.project_id)
-        target = (directory / (chat.get("review_id") or chat.get("literature_run_id") or "")).resolve()
-        return [target] if target.is_relative_to(directory.resolve()) and target.is_relative_to(root) else []
+        name = chat.get("review_id") or chat.get("literature_run_id")
+        if not name or Path(name).name != name or name in (".", "..") or ":" in name:
+            return []
+        target = directory / name
+        return [target.resolve()] if target.resolve() == root / "literature" / name else []
     # Structured tree mutations go through the host tools. An open report can
     # also be edited in place by an agent that uses a file editor.
     from koi.core.card_integrity import report_name
@@ -59,7 +63,7 @@ def _research_targets(chat, mount):
         relative = index[cid]
         report_name(relative)
         report = root / "reports" / relative
-        if report.is_file() and not report.is_symlink() and report.resolve().is_relative_to(root / "reports"):
+        if report.is_file() and report.resolve() == report:
             targets.append(report.resolve())
     return targets
 
@@ -69,7 +73,7 @@ def for_conversation(chat_id):
     from koi.agent_chat.conversations import find
     chat = find(chat_id) if chat_id else None
     mount = get_mount(chat["project_id"]) if chat and chat.get("project_id") else None
-    token = code_token = None
+    token = code_token = windows_token = None
     if mount and chat.get("kind") != "git_sync":
         from koi.agent_chat.cli import code_checkout
         mounts = list_mounts()
@@ -81,12 +85,21 @@ def for_conversation(chat_id):
         if not checkout["code_branch"] and mount.code_root.is_dir():
             protected.add(mount.code_root.resolve())
         targets = _research_targets(chat, mount)
+        if sys.platform == "win32":
+            if chat.get("kind") in ("literature", "literature_chat"):
+                windows_token = _windows_targets.set(tuple(p for p in targets if p.is_dir()))
+            elif chat.get("card_id"):
+                windows_token = _windows_targets.set(tuple(p for p in targets if p.suffix == ".md" and p.is_file()))
+            else:
+                windows_token = _windows_targets.set(())
         token = _active.set((protected, targets))
     try:
         yield
     finally:
         if token is not None:
             _active.reset(token)
+        if windows_token is not None:
+            _windows_targets.reset(windows_token)
         if code_token is not None:
             _code_root.reset(code_token)
 
@@ -106,18 +119,28 @@ def codex_launch(allow_edits, output, env, *, argv=None, cwd=None, sandbox=None)
         options = os.environ.get("KOI_CODEX_ARGS", "").split()
         if options and options != ["-c", "sandbox_workspace_write.network_access=false"]:
             raise AgentBackendError("Для защищённого запуска Codex на Windows уберите дополнительные KOI_CODEX_ARGS.")
-        if allow_edits:
-            root = _code_root.get()
-            directory = Path(cwd).resolve()
-            if root is None or not directory.is_relative_to(root):
-                raise AgentBackendError("Выберите рабочую папку Git-репозитория и ветку для запуска Codex.")
-            if any(path.is_relative_to(directory) or directory.is_relative_to(path) for path in _active.get()[0]):
-                raise AgentBackendError("Рабочая папка Codex пересекается с защищёнными данными проекта.")
-        token = _windows_codex.set(argv)
-        try:
-            yield env
-        finally:
-            _windows_codex.reset(token)
+        with ExitStack() as stack:
+            if allow_edits:
+                root = _code_root.get()
+                directory = Path(cwd).resolve()
+                targets = _windows_targets.get()
+                if root is None and targets and directory not in targets:
+                    # Never grant the default workspace (often the entire projects folder).
+                    scratch = stack.enter_context(tempfile.TemporaryDirectory(prefix="koi-chat-"))
+                    argv[argv.index("-C") + 1] = scratch
+                elif directory not in targets:
+                    if root is None or not directory.is_relative_to(root):
+                        raise AgentBackendError("Выберите рабочую папку Git-репозитория и ветку для запуска Codex.")
+                    if any(path.is_relative_to(directory) or directory.is_relative_to(path) for path in _active.get()[0]):
+                        raise AgentBackendError("Рабочая папка Codex пересекается с защищёнными данными проекта.")
+                for target in targets:
+                    if target != directory:
+                        argv[2:2] = ["--add-dir", str(target)]
+            token = _windows_codex.set(argv)
+            try:
+                yield env
+            finally:
+                _windows_codex.reset(token)
         return
     if not uses_macos_scope():
         yield env
@@ -149,7 +172,7 @@ def writable_directories():
     scope = _active.get()
     if scope is None:
         return []
-    # Codex grants whole directories. Keep individual reports behind the host tools.
+    # Windows grants exact targets in codex_launch, never a report’s parent.
     if sys.platform == "win32":
         return []
     return sorted({p if p.is_dir() else p.parent for p in scope[1] if p.parent.is_dir()})

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -13,14 +15,19 @@ def checkout(tmp_path, monkeypatch):
     repo.mkdir()
     tree = tmp_path / "tree"
     tree.mkdir()
-    report = tree / "selected.md"
+    reports = tree / "reports"
+    reports.mkdir()
+    (reports / "index.json").write_text('{"a":"selected.md","b":"other.md"}')
+    (reports / "other.md").touch()
+    (reports / "selected.card.json").touch()
+    report = reports / "selected.md"
     report.touch()
     mount = SimpleNamespace(code_root=repo, koi_root=tree, project_id="demo")
     monkeypatch.setattr(scope, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(conversations, "find", lambda _: {"project_id": "demo", "kind": "card"})
+    monkeypatch.setattr(conversations, "find", lambda _: {"project_id": "demo", "kind": "card", "card_id": "a"})
     monkeypatch.setattr(scope, "get_mount", lambda _: mount)
     monkeypatch.setattr(scope, "list_mounts", lambda: [mount])
-    monkeypatch.setattr(scope, "_research_targets", lambda *_: [report])
+    monkeypatch.setattr("koi.literature.cluster_orch.literature_dir", lambda _: tree / "literature")
     monkeypatch.setattr("koi.agent_chat.cli.code_checkout", lambda _: {"code_branch": "main"})
     monkeypatch.setattr(backend, "_codex_bin", lambda: "codex.exe")
     monkeypatch.setattr(backend, "get_workspace", lambda: SimpleNamespace(run_dir=tmp_path / "run"))
@@ -45,7 +52,7 @@ def test_windows_codex_reaches_process(checkout, monkeypatch, edit, stream):
     assert cmd[cmd.index("-C") + 1] == str(checkout)
     assert cmd[cmd.index("-s") + 1] == ("workspace-write" if edit else "read-only")
     assert [cmd[i+1] for i, arg in enumerate(cmd) if arg == "--add-dir"] == (
-        [str((checkout.parent / "run").resolve())] if edit else [])
+        [str((checkout.parent / "tree/reports/selected.md").resolve()), str((checkout.parent / "run").resolve())] if edit else [])
     with pytest.raises(backend.AgentBackendError):
         scope.command(cmd)
 
@@ -61,3 +68,32 @@ def test_windows_scope_rejects_unprotected_launches(checkout, monkeypatch):
     monkeypatch.setenv("KOI_CODEX_ARGS", "--add-dir unrelated")
     with pytest.raises(backend.AgentBackendError, match="KOI_CODEX_ARGS"):
         backend.run_codex_exec("task", cwd=checkout, allow_edits=True)
+
+
+def test_review_workspace_without_checkout(checkout, monkeypatch):
+    folder = checkout.parent / "tree/literature/run1"
+    folder.mkdir(parents=True)
+    chat = {"project_id": "demo", "kind": "literature", "literature_run_id": "run1"}
+    monkeypatch.setattr(conversations, "find", lambda _: chat)
+    monkeypatch.setattr("koi.agent_chat.cli.code_checkout", lambda _: {"code_branch": None})
+    with scope.for_conversation("review"):
+        argv = ["codex", "exec", "-C", str(folder)]
+        with scope.codex_launch(True, None, None, argv=argv, cwd=folder, sandbox="workspace-write"):
+            assert argv == ["codex", "exec", "-C", str(folder)]
+    for name in ("", ".", "..", "../reports", "run1/.."):
+        chat["literature_run_id"] = name
+        with scope.for_conversation("review"), pytest.raises(backend.AgentBackendError):
+            with scope.codex_launch(True, None, None, argv=argv, cwd=folder, sandbox="workspace-write"):
+                pytest.fail("invalid review workspace")
+
+
+def test_report_without_checkout_uses_isolated_workspace(checkout, monkeypatch):
+    monkeypatch.setattr("koi.agent_chat.cli.code_checkout", lambda _: {"code_branch": None})
+    argv = ["codex", "exec", "-C", str(checkout.parent)]
+    with scope.for_conversation("card"), scope.codex_launch(
+        True, None, None, argv=argv, cwd=checkout.parent, sandbox="workspace-write"
+    ):
+        scratch = Path(argv[argv.index("-C") + 1])
+        assert scratch.is_dir() and not list(scratch.iterdir())
+        assert argv[2:4] == ["--add-dir", str((checkout.parent / "tree/reports/selected.md").resolve())]
+    assert not scratch.exists()
