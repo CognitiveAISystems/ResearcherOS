@@ -192,13 +192,15 @@ def publish_charts(mount, state, charts):
     return send(mount, state, list(charts), chart_paths=extra).startswith("Отправлено в Git")
 
 
-def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_paths=()):
+def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_paths=(), publish=False):
     from .git_changes import _git, snapshot
     cwd, root = sync._koi_git_cwd(mount), sync._koi_rel(mount)
     panel = state["panel"]
     rows = [r for r in panel["outgoing"] if r["id"] in selected]
     if panel["history_blocked"] and not commit_only:
         return panel["history_problem"]
+    if not commit_only and publish != bool(panel.get("publish_branch")):
+        return "Проверьте список коммитов и подтвердите создание ветки в панели отправки."
     if set(selected) != {r["id"] for r in rows} or state["merging"] or (state["behind"] and not commit_only) or state["branch"] != mount.git_sync_branch:
         raise RuntimeError("Обновите список карточек перед отправкой.")
     head = state["head"]
@@ -275,7 +277,12 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_p
     if commit_only:
         return "Сохранён коммит."
     try:
-        _git(cwd, "push", "origin", f"{head}:refs/heads/{mount.git_sync_branch}")
+        ref = f"refs/heads/{mount.git_sync_branch}"
+        # An empty expected value permits creation only, even after a concurrent push.
+        lease = [f"--force-with-lease={ref}:"] if publish else []
+        _git(cwd, "push", *lease, "origin", f"{head}:{ref}")
     except RuntimeError:
         return "Коммит сохранён. Отправка не удалась."
+    if publish:
+        return f"Отправлено в Git. Создана ветка {mount.git_sync_branch}."
     return "Отправлено в Git: " + ", ".join(r["title"] for r in rows)
