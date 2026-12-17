@@ -32,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters.project_mount import (
     DEFAULT_SYNC_BRANCH,
     KOI_STRUCTURE_DIR,
@@ -402,7 +403,7 @@ def _bootstrap_orphan_branch(
         return {"ok": False, "action": "failed", "error": _git_err(added)}
 
     committed = _run_git(
-        bootstrap, "commit", "-m", f"chore(koi): init sync branch {branch}"
+        bootstrap, "commit", "-m", with_koi_coauthor(f"chore(koi): init sync branch {branch}")
     )
     if committed.returncode != 0:
         _remove_worktree(code_root, bootstrap)

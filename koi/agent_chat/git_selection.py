@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 
+from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters import project_sync as sync
 from koi.core.card_integrity import report_name, validated
 from koi.core.md_io import KANBAN_START_RE, _write_kanban, parse_project_md
@@ -225,7 +226,7 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False):
             if snapshot(mount)["token"] != state["token"]:
                 raise RuntimeError("Появились новые правки. Обновите список.")
             message = "Обновление исследования " + mount.project_id if whole_tree else "Карточки: " + ", ".join(r["title"] for r in rows)
-            created = run("commit-tree", tree, "-p", head, "-m", message)
+            created = run("commit-tree", tree, "-p", head, "-m", with_koi_coauthor(message))
             _git(cwd, "update-ref", "HEAD", created, head)
             _git(cwd, "reset", "-q", created, "--", *paths)
             head = created

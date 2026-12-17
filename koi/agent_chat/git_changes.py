@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from uuid import uuid4
 
+from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters import agent_chat_queue as queue
 from koi.adapters import project_sync as sync
 from koi.adapters.project_mount import get_mount
@@ -472,7 +473,9 @@ def _execute(mount, state, action):
         if result.returncode:
             return "Слияние остановлено. Сохраните локальные изменения дерева и повторите."
     else:
-        result = sync._run_git(cwd, "merge", "--no-edit", "--autostash", *options, state["remote"])
+        result = sync._run_git(cwd, "merge", "--no-edit", "--autostash",
+                               "-m", with_koi_coauthor(f"Merge {state['remote']}"),
+                               *options, state["remote"])
     if result.returncode:
         conflicts = sync._run_git(cwd, "diff", "--name-only", "--diff-filter=U").stdout.strip()
         preview = ""

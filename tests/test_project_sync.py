@@ -191,3 +191,12 @@ def test_pull_mount_delegates_ref_changes_to_callback(
 
     assert calls == [("before-ref", "after-ref", mount.repo_root)]
     assert pulled["rq_discoveries"] == [{"key": "demo:rq-1:sig"}]
+
+
+def test_coauthor_preserves_existing_trailers():
+    from koi.adapters.git_message import KOI_TRAILER, with_koi_coauthor
+
+    message = "Update results\n\nDetails\n\nCo-authored-by: Alex <alex@example.org>"
+    result = with_koi_coauthor(message)
+    assert result == message + "\n" + KOI_TRAILER
+    assert with_koi_coauthor(result) == result

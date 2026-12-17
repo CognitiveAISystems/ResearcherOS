@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters.project_mount import (
     BOOTSTRAP_WORKTREE_DIR,
     DEFAULT_SYNC_BRANCH,
@@ -336,7 +337,7 @@ def ensure_sync_branch(
         bootstrap,
         "commit",
         "-m",
-        f"chore(koi): init sync branch {branch}",
+        with_koi_coauthor(f"chore(koi): init sync branch {branch}"),
     )
     if committed.returncode != 0:
         _remove_worktree(repo, bootstrap)
@@ -682,7 +683,7 @@ def push_mount(
         }
 
     commit_msg = message or f"projects({mount.project_id}): sync koi-structure"
-    committed = _run_git(wt, "commit", "-m", commit_msg)
+    committed = _run_git(wt, "commit", "-m", with_koi_coauthor(commit_msg))
     if committed.returncode != 0:
         return {
             "ok": False,

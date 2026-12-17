@@ -9,6 +9,7 @@ import tempfile
 import re
 from pathlib import Path
 
+from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters.card_storage import encode
 from koi.adapters.project_sync import GIT_COMMAND_TIMEOUT_SEC
 from koi.core import card_integrity as integrity
@@ -247,4 +248,4 @@ def plan_merge(cwd, root, head, remote, choice=None):
         if head == base and tree == git('rev-parse', remote + '^{tree}').strip():
             return remote
         parents = ['-p', remote] if head == base else ['-p', head, '-p', remote]
-        return git('commit-tree', tree, *parents, '-m', 'Объединить карточки исследования по ID').strip()
+        return git('commit-tree', tree, *parents, '-m', with_koi_coauthor('Объединить карточки исследования по ID')).strip()
