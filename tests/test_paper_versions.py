@@ -67,3 +67,32 @@ def test_incoming_commits_are_flagged(tmp_path: Path) -> None:
     assert versions["commits"][0]["sha"] == remote
     assert versions["commits"][0]["incoming"] is True
     assert versions["commits"][0]["subject"] == "Remote edit"
+
+
+def test_paper_commit_and_divergent_pull_credit_koi(tmp_path):
+    from koi.adapters.git_message import KOI_TRAILER
+    from koi.paper.versions import commit_and_push_paper, pull_paper_versions
+
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--bare", "-b", "main", str(remote))
+    repo = tmp_path / "local"
+    _git(tmp_path, "clone", str(remote), str(repo))
+    _git(repo, "config", "user.name", "Researcher")
+    _git(repo, "config", "user.email", "researcher@example.org")
+    _git(repo, "config", "pull.rebase", "false")
+    _git(repo, "commit", "--allow-empty", "-m", "Initial")
+    _git(repo, "push", "-u", "origin", "main")
+    tex = repo / "paper" / "main.tex"
+    tex.parent.mkdir()
+    tex.write_text("Draft")
+    commit_and_push_paper("demo", tex, slug="paper")
+    assert _git(remote, "log", "-1", "--format=%(trailers)") == KOI_TRAILER
+
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", str(remote), str(other))
+    _git(other, "commit", "--allow-empty", "-m", "Remote")
+    _git(other, "push")
+    _git(repo, "commit", "--allow-empty", "-m", "Local")
+    pull_paper_versions("demo", tex)
+    assert _git(repo, "log", "-1", "--format=%(trailers)") == KOI_TRAILER
+    assert _git(repo, "log", "-1", "--format=%B", "HEAD^") == "Local"

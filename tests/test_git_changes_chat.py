@@ -327,6 +327,10 @@ def test_commit_and_push_are_separate_and_exclude_unrelated_staging(tree):
     remote_before = git(remote, "rev-parse", "koi/research")
     reply = command(chat, "Сохранить коммит")
     assert "Сохранён коммит" in reply["answer"]
+    assert git(mount.repo_root, "log", "-1", "--format=%an|%ae|%cn|%ce") == (
+        "Research test|test@example.invalid|Research test|test@example.invalid")
+    assert git(mount.repo_root, "log", "-1", "--format=%(trailers)") == (
+        "Co-authored-by: Koi-Agent <370163333+koi-research-agent@users.noreply.github.com>")
     assert git(mount.repo_root, "show", "--format=", "--name-only", "HEAD").splitlines() == [
         "koi-structure/new report.md", "koi-structure/project.md"]
     assert git(mount.repo_root, "diff", "--cached", "--name-only") == "outside.txt"

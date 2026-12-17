@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
+from koi.adapters.git_message import KOI_TRAILER, with_koi_coauthor
+
 _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _SLOT_COMMIT_NAMES = ("main.tex", "comments.json", "paper.json")
 
 
-def _run_git(root: Path, *args: str, timeout: float = 8) -> subprocess.CompletedProcess[str]:
+def _run_git(root: Path, *args: str, timeout: float = 8, env=None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             ["git", *args],
             cwd=root,
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -146,7 +150,10 @@ def pull_paper_versions(project_id: str, tex_path: Path) -> dict[str, Any]:
     _fetch_origin(repo, force=True)
     pulled = _run_git(repo, "pull", "--ff-only", "--quiet", timeout=30)
     if pulled.returncode != 0:
-        fallback = _run_git(repo, "pull", "--quiet", timeout=30)
+        # Pull generates its own merge message and has no -m option.
+        editor = f"git interpret-trailers --in-place --if-exists addIfDifferent --trailer '{KOI_TRAILER}'"
+        fallback = _run_git(repo, "pull", "--quiet", "--edit", timeout=30,
+                            env={**os.environ, "GIT_EDITOR": editor})
         if fallback.returncode != 0:
             raise RuntimeError(_git_error(fallback) or _git_error(pulled) or "Не удалось забрать обновления")
     return list_paper_versions(project_id, tex_path)
@@ -173,7 +180,7 @@ def commit_and_push_paper(project_id: str, tex_path: Path, *, slug: str) -> dict
     committed = False
     if staged.returncode == 1:
         message = f"Update {slug} paper"
-        committed_run = _run_git(repo, "commit", "-m", message)
+        committed_run = _run_git(repo, "commit", "-m", with_koi_coauthor(message))
         if committed_run.returncode != 0:
             raise RuntimeError(_git_error(committed_run) or "Не удалось закоммитить статью")
         committed = True
