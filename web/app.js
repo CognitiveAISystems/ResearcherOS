@@ -9134,6 +9134,7 @@ async function openChatCard(params) {
 }
 
 let gitSelectionToken;
+const gitPublishLabel = "Создать ветку и отправить";
 const gitSelection = new Set();
 const gitSubmitting = new Map();
 
@@ -9177,10 +9178,12 @@ function gitPanelHtml(row, hasResult) {
   let html = "";
   if (panel.outgoing.length || panel.commits.length || panel.history_problem) {
     const reason = blocked || (panel.history_blocked ? escapeHtml(panel.history_problem || "Проверьте историю дерева.") : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
-    html += `<section class="git-request"><h3>Отправить в Git</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><label><input type="checkbox" data-git-select ${gitSelection.size === panel.outgoing.length ? "checked" : ""} ${busy ? "disabled" : ""}>Выбрать все</label><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
+    const first = panel.publish_branch;
+    html += `<section class="git-request"><h3>${first ? "Первая отправка в Git" : "Отправить в Git"}</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><label><input type="checkbox" data-git-select ${gitSelection.size === panel.outgoing.length ? "checked" : ""} ${busy ? "disabled" : ""}>Выбрать все</label><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
       <ul>${panel.outgoing.map(item => entry(item, true)).join("")}</ul>
-      ${panel.commits.length ? `<p>В отправку входят сохранённые коммиты</p><ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
-      ${reason ? `<p>${reason}</p>` : ""}${button("push", row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
+      ${first ? `<p>В новую ветку <strong>origin/${escapeHtml(first)}</strong> войдут все коммиты ниже${gitSelection.size ? " и выбранные изменения" : ""}.</p>` : ""}
+      ${panel.commits.length ? `${first ? "" : "<p>В отправку входят сохранённые коммиты</p>"}<ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
+      ${reason ? `<p>${reason}</p>` : ""}${button("push", first ? gitPublishLabel : row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
   }
   if (panel.behind) {
     const reason = blocked || escapeHtml(panel.incoming_problem || panel.history_problem || "");
@@ -9218,7 +9221,7 @@ function bindGitPanel(log, row) {
       renderAgentChatLog({scrollToBottom: true});
       try {
         const res = await KoiApi.sendAgentQuestion({project_id: row.project_id, conversation_id: row.id,
-          question: push ? "Отправить выбранные изменения" : button.dataset.gitAction === "review"
+          question: push ? (row.git_panel.publish_branch ? gitPublishLabel : "Отправить выбранные изменения") : button.dataset.gitAction === "review"
             ? "Проверить изменения" : button.dataset.gitAction === "merge-local"
               ? "Объединить с локальными вариантами" : button.dataset.gitAction === "merge-remote"
                 ? "Объединить с входящими вариантами" : "Объединить изменения",

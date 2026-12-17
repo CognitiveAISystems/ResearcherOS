@@ -789,3 +789,84 @@ def test_merge_preserves_both_cards_added_to_same_cell(tree):
     assert set(changes._cards((mount.koi_root / "project.md").read_text(), "demo")) == {
         "b/c-memory", "b/local", "b/remote"}
     assert not git(mount.repo_root, "status", "--porcelain")
+
+
+@pytest.fixture
+def unpublished(tree):
+    mount, _ = tree
+    repo = mount.repo_root
+    remote = repo.parent / "empty.git"
+    git(repo, "init", "--bare", str(remote))
+    git(repo, "remote", "rename", "origin", "old")
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "rm", "outside.txt")
+    git(repo, "commit", "--amend", "-m", "Start research")
+    (mount.koi_root / "project.md").write_text(card_document("running"))
+    git(repo, "commit", "-am", "Add card")
+    return mount, remote
+
+
+def publish(chat, selected, question=changes.PUBLISH):
+    item = queue.enqueue_question("demo", question, purpose="git_chat", conversation_id=chat["id"],
+                                  git_snapshot=chat["git_snapshot"], git_selection=selected)
+    changes.process(item)
+    return queue.find_item(item["id"])["answer"]
+
+
+def test_first_publish_requires_confirmation_and_preserves_selection(unpublished):
+    mount, remote = unpublished
+    (mount.koi_root / "project.md").write_text(card_document("done"))
+    (mount.koi_root / "note.md").write_text("Local notes")
+    chat = notice(mount)
+    panel = chat["git_panel"]
+    assert panel["publish_branch"] == "koi/research"
+    assert [s.split(" ", 1)[1] for s in panel["commits"]] == ["Add card", "Start research"]
+    assert "подтвердите" in publish(chat, ["b/c-memory"], "Отправить выбранные изменения")
+    assert not git(remote, "branch")
+    assert "Отправлено в Git" in publish(chat, ["b/c-memory"])
+    assert git(remote, "rev-list", "--count", "koi/research") == "3"
+    assert "note.md" not in git(remote, "ls-tree", "-r", "--name-only", "koi/research")
+    assert (mount.koi_root / "note.md").read_text() == "Local notes"
+    assert not changes.snapshot(mount)["panel"]["publish_branch"]
+
+
+def test_first_publish_existing_commits_only(unpublished):
+    mount, remote = unpublished
+    chat = notice(mount)
+    assert "Отправлено в Git" in publish(chat, [])
+    assert git(remote, "rev-parse", "koi/research") == git(mount.repo_root, "rev-parse", "HEAD")
+
+
+def test_first_publish_checks_intermediate_history(unpublished):
+    mount, _ = unpublished
+    (mount.repo_root / "outside.txt").write_text("outside")
+    git(mount.repo_root, "add", ".")
+    git(mount.repo_root, "commit", "-m", "Outside")
+    git(mount.repo_root, "rm", "outside.txt")
+    git(mount.repo_root, "commit", "-m", "Remove")
+    assert "outside.txt" in changes.snapshot(mount)["panel"]["history_problem"]
+
+
+def test_first_publish_rechecks_remote(unpublished):
+    mount, remote = unpublished
+    chat = notice(mount)
+    git(mount.repo_root, "push", str(remote), "HEAD~1:refs/heads/koi/research")
+    assert "Появились новые правки" in publish(chat, [])
+    assert git(remote, "rev-list", "--count", "koi/research") == "1"
+
+
+def test_first_publish_cannot_update_branch_created_after_check(unpublished):
+    from koi.agent_chat.git_selection import send
+    mount, remote = unpublished
+    state = changes.snapshot(mount)
+    git(mount.repo_root, "push", str(remote), "HEAD~1:refs/heads/koi/research")
+    assert "не удалась" in send(mount, state, [], publish=True)
+    assert git(remote, "rev-list", "--count", "koi/research") == "1"
+
+
+def test_first_publish_unreachable_origin_is_not_missing_branch(unpublished):
+    mount, remote = unpublished
+    git(mount.repo_root, "remote", "set-url", "origin", str(remote / "missing"))
+    chat = notice(mount)
+    assert "Не удалось получить" in publish(chat, [])
+    assert not git(remote, "branch")

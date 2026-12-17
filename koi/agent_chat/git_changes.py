@@ -44,6 +44,7 @@ ACTIONS = {
 CONFLICT_ACTIONS = {"Объединить с локальными вариантами": "merge_ours",
                     "Объединить с входящими вариантами": "merge_theirs"}
 NOTICE_VERSION = 5
+PUBLISH = "Создать ветку и отправить"
 HELP = "Сохранить и отправить изменения? Напишите в чат, если нужно."
 REVIEW_FAILED = "Агент не смог разобрать изменения. Напишите «проверь изменения», чтобы повторить."
 POLICY = """Ты агент ResearcherOS в чате изменений исследования. Работай только с
@@ -132,13 +133,26 @@ def _research_file(root, name):
 
 def _history_problem(cwd, root, base, tip):
     # Check intermediate commits too, including changes reverted before the tip.
-    for commit in _git(cwd, "rev-list", f"{base}..{tip}").splitlines():
+    for commit in _git(cwd, "rev-list", f"{base}..{tip}" if base else tip).splitlines():
         paths = _git(cwd, "diff-tree", "--root", "-m", "-r", "--no-renames",
                      "--no-commit-id", "--name-only", "-z", commit)
         for name in paths.split("\0"):
             if name and not _research_file(root, name):
                 return f"Коммит {commit[:10]} затрагивает файл вне исследовательского состояния: {name}"
     return ""
+
+
+def _refresh_branch(mount):
+    branch = mount.git_sync_branch
+    result = sync._fetch_branch(mount.repo_root, branch)
+    if not getattr(result, "returncode", 0):
+        return True
+    # Only exit code 2 means the server was reachable but the ref was absent.
+    missing = sync._run_git(mount.repo_root, "ls-remote", "--exit-code", "--heads",
+                            "origin", f"refs/heads/{branch}")
+    return missing.returncode == 2 and sync._run_git(
+        mount.repo_root, "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{branch}"
+    ).returncode == 1
 
 
 def snapshot(mount):
@@ -165,6 +179,9 @@ def snapshot(mount):
     ref = sync._run_git(cwd, "rev-parse", "--verify", f"refs/remotes/origin/{mount.git_sync_branch}")
     remote = ref.stdout.strip() if ref.returncode == 0 else None
     ahead, behind = sync._ahead_behind(cwd, head, remote)
+    first = not remote and branch == mount.git_sync_branch
+    if first:
+        ahead = int(_git(cwd, "rev-list", "--count", head))
     digest = hashlib.sha256(json.dumps([NOTICE_VERSION, head, branch, safe_status], ensure_ascii=False).encode())
     for name in files:
         path = cwd / name
@@ -182,6 +199,10 @@ def snapshot(mount):
     merging = sync._run_git(cwd, "rev-parse", "--verify", "MERGE_HEAD").returncode == 0
     digest.update(str(merging).encode())
     local_token = digest.hexdigest()
+    if first:
+        # Bind confirmation to the push destination without exposing its URL.
+        url = sync._run_git(cwd, "remote", "get-url", "--push", "--all", "origin")
+        digest.update(url.stdout.encode())
     digest.update(str(remote).encode())
     state = {"local_token": local_token, "token": digest.hexdigest(), "files": files, "head": head,
             "remote": remote, "ahead": ahead, "behind": behind,
@@ -194,12 +215,20 @@ def snapshot(mount):
     incoming = units(mount, _names_between(cwd, common, remote, root), common, remote,
                      state["facts"]["incoming"].get("cards", {})) if behind else []
     problem = "" if remote else "Удалённая исследовательская ветка не найдена."
-    if remote and ahead:
+    if first and (url.returncode or len(url.stdout.splitlines()) != 1):
+        problem = "Проверьте адрес репозитория origin."
+    elif first and _git(cwd, "rev-parse", "--is-shallow-repository") == "true":
+        problem = "Для первой публикации нужна полная история ветки."
+    elif ahead:
         problem = _history_problem(cwd, root, remote, head)
     incoming_problem = _history_problem(cwd, root, head, remote) if remote and behind else ""
     approved = not problem
-    commits = _git(cwd, "log", "--format=%s", f"{remote}..{head}").splitlines() if approved and ahead else []
-    state["panel"] = dict(version=6, outgoing=local, incoming=incoming, commits=commits, behind=behind,
+    commits = []
+    if approved and ahead:
+        commits = _git(cwd, "log", "--format=%h %s" if first else "--format=%s",
+                       head if first else f"{remote}..{head}").splitlines()
+    state["panel"] = dict(version=7, publish_branch=branch if first and approved else None,
+                          outgoing=local, incoming=incoming, commits=commits, behind=behind,
                           history_blocked=not approved, history_problem=problem, incoming_problem=incoming_problem,
                           authors=state["facts"]["authors"], dirty=state["dirty"], merging=merging,
                           wrong_branch=branch != mount.git_sync_branch)
@@ -348,6 +377,8 @@ def _bullets(facts, done_events=None):
 def _summary(state, done_events=None):
     panel = state["panel"]
     lines = []
+    if panel["publish_branch"]:
+        lines.append(f"Первая отправка в origin/{panel['publish_branch']}. Сохранённых коммитов: {len(panel['commits'])}.")
     if state["behind"] and panel["authors"]:
         lines.append("Новый коммит от " + ", ".join(panel["authors"]) + ".")
     if state["facts"]["outgoing"]["reports"]:
@@ -395,6 +426,8 @@ def _execute(mount, state, action):
     if state["merging"]:
         return "В дереве есть незавершённое слияние. Сначала выберите содержимое конфликтующих файлов и завершите его."
     panel = state["panel"]
+    if panel.get("publish_branch") and action != "commit":
+        return "Проверьте список коммитов и подтвердите создание ветки в панели отправки."
     if action != "commit" and panel["history_problem"]:
         return panel["history_problem"]
     if action in ("sync", "merge", *CONFLICT_ACTIONS.values()) and panel["incoming_problem"]:
@@ -566,8 +599,7 @@ def process(item):
                 live.publish(item["id"], "Проверяю ветку и состав изменений дерева…")
             before_fetch = snapshot(mount) if action in ("merge", "sync") and not confirmed_offer else None
             if action in ("sync", "review", "merge", "push", "commit_push", "selected_push", *CONFLICT_ACTIONS.values()):
-                fetched = sync._fetch_branch(mount.repo_root, mount.git_sync_branch)
-                if fetched.returncode:
+                if not _refresh_branch(mount):
                     raise RuntimeError("Не удалось получить актуальную ветку из Git. Проверьте подключение и повторите поручение.")
             state = snapshot(mount)
             done_events = chat.get("git_done_events") or {}
@@ -589,7 +621,8 @@ def process(item):
                                 answer = "Изменения сохранены и отправлены."
                         elif action == "selected_push":
                             from .git_selection import send
-                            answer = send(mount, state, item["git_selection"])
+                            answer = send(mount, state, item["git_selection"],
+                                          publish=item["question"] == PUBLISH)
                         else:
                             answer = _execute(mount, state, action)
                     except MergeConflict as exc:
@@ -613,7 +646,7 @@ def process(item):
             conversations.update(chat["id"], git_seen=state["token"], git_snapshot=state["token"], git_panel=state["panel"], git_summary=summary,
                                  git_proposal=None)
             details = _diff(mount, state) if action == "diff" else summary
-            can_offer = bool(state["panel"]["outgoing"]) and not state["panel"]["history_blocked"]
+            can_offer = bool(state["panel"]["outgoing"]) and not state["panel"]["history_blocked"] and not state["panel"]["publish_branch"]
             proposal = None
             if state["behind"] and not state["dirty"] and not state["ahead"] and not state["panel"]["incoming_problem"]:
                 proposal = "merge"
@@ -749,8 +782,7 @@ def scan_once(*, now=None, fetch=True, check_incoming=False):
                 chat = _chat(mount)
                 if chat and chat.get("pending"):
                     continue
-                fetched = sync._fetch_branch(mount.repo_root, mount.git_sync_branch) if fetch else None
-                if not getattr(fetched, "returncode", 0):
+                if not fetch or _refresh_branch(mount):
                     state = snapshot(mount)
                     events = request["done"]
                     if not request.get("incoming_only") or state["behind"] or (chat or {}).get("git_panel", {}).get("behind"):
