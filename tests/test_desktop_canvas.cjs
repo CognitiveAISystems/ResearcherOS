@@ -9,9 +9,14 @@ const path = require('node:path');
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ros-canvas-'));
 app.setPath('userData', profile);
 const desktop = path.join(__dirname, '../desktop');
-const source = fs.readFileSync(path.join(desktop, 'main.cjs'), 'utf8');
-const handlers = source.slice(source.indexOf('const canvasPath'), source.indexOf("ipcMain.handle('researchos:choose-directory'"));
-new Function('app', 'ipcMain', 'fs', 'path', handlers)(app, ipcMain, fs, path);
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ros-home-'));
+const name = 'canvas-organizer.v1.json';
+const file = path.join(profile, name);
+const backup = path.join(home, '.researcheros', name);
+const group = { id: 'g', title: 'Группа', projectId: 'demo', nodes: ['a','b'], offset: { x: 8, y: 12 } };
+fs.writeFileSync(file, JSON.stringify({ groups: [group], history: [{ label: 'old' }] }));
+require('../desktop/canvas.cjs').registerCanvas({ getPath: key => key === 'home' ? home : profile }, ipcMain);
+ipcMain.on('researchos:language', event => { event.returnValue = { language: 'ru' }; });
 
 async function launch() {
   const server = http.createServer((req, res) => {
@@ -29,10 +34,18 @@ async function launch() {
 
 app.whenReady().then(async () => {
   const first = await launch();
-  await first("canvas.organizer.groups.push({projectId:'demo', nodes:['a','b']}); canvas.commitCanvas('group','demo')");
+  assert.deepEqual(await first('canvas.organizer.groups'), [group]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup)), { groups: [group] });
+  await first("canvas.organizer.groups[0].title = 'Новое имя'; canvas.commitCanvas('rename','demo')");
+  group.title = 'Новое имя';
   const second = await launch();
-  assert.deepEqual(await second('canvas.organizer.groups'), [{ projectId: 'demo', nodes: ['a', 'b'] }]);
-  await second("canvas.organizer.groups = []; canvas.commitCanvas('ungroup','demo')");
+  assert.deepEqual(await second('canvas.organizer.groups'), [group]);
+  fs.unlinkSync(file);
+  const reinstall = await launch();
+  assert.deepEqual(await reinstall('canvas.organizer.groups'), [group]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).groups, [group]);
+  await reinstall("canvas.organizer.groups = []; canvas.commitCanvas('ungroup','demo')");
+  fs.writeFileSync(file, '{');
   const third = await launch();
   assert.deepEqual(await third('canvas.organizer.groups'), []);
   app.exit(0);
