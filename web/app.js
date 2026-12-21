@@ -11,7 +11,7 @@ import { organizer, commitCanvas } from "./lab-organizer.js";
 import { openGlossary } from "./glossary.js";
 import { projectTreeNodes } from "./tree-projection.js";
 import { EDGE_LABELS, edgeCaption, edgeLabelHeight, treeEdgeDefs, appendTreeEdge } from "./tree-edges.js";
-import { renderMessageCard, ChatConversations } from "./chat-conversations.js";
+import { conversationDisplayTitle, renderMessageCard, ChatConversations } from "./chat-conversations.js";
 import { ResearchChatNavigation } from "./research-chat-navigation.js";
 import { initAppVariant, usesChatNavigation, preserveVariantDrafts, restoreVariantDrafts } from "./app-variant.js?v=20261214";
 import { attachReportChatResize, attachMainChatResize } from "./report-chat-resize.js";
@@ -10175,9 +10175,10 @@ function formatRqDiscoveryWhen(iso) {
 }
 
 const usesAgentMessageBell = () => document.documentElement.dataset.appVariant === "quick";
-let agentBellUnread = 0;
+let openActiveChat;
+let activeChatCount = 0;
 let agentBellRequest = 0;
-const agentBellHistory = new Map();
+
 
 const notificationObjectTitles = new Map();
 
@@ -10186,84 +10187,93 @@ function notificationSource(row) {
   const board = getBoard(project, row.board_id);
   const path = row.document_path || row.knowledge_paths?.[0];
   const review = row.review_id || row.literature_run_id;
-  const params = new URLSearchParams({project: row.project_id || ""});
-  let area = "Дерево", object = "", action = "Открыть дерево", page = location.pathname;
+  let area = "Дерево", object = "";
   if (row.card_id || row.board_id) {
-    area = row.card_id ? "Отчёт" : "Канбан";
-    action = row.card_id ? "Открыть отчёт" : "Открыть канбан";
-    params.set("board", row.board_id);
-    if (row.card_id) params.set("card", row.card_id);
+    area = row.card_id ? (row.kind === "report" ? "Отчёт" : "Карточка") : "Канбан";
     object = row.card_id ? board?.cards?.find(c => c.id === row.card_id)?.title : project?.nodes?.find(n => n.id === board?.owner_node_id)?.title;
-  } else if (row.kind === "canvas") {
-    area = "Холст"; action = "Открыть холст"; params.set("canvas", "1");
-  } else if (row.kind === "knowledge") {
-    area = "Знания"; action = path ? "Открыть документ" : "Открыть знания"; params.set("knowledge", "1");
-    if (path) { params.set("path", path); object = path.split("/").pop().replace(/\.md$/i, ""); }
+  } else if (row.kind === "experiments") area = "Эксперименты";
+  else if (row.kind === "canvas") area = "Холст";
+  else if (row.kind === "knowledge") {
+    area = "Знания";
+    object = path?.split("/").pop().replace(/\.md$/i, "");
   } else if (row.kind === "paper") {
-    area = "Статья"; action = "Открыть статью"; object = row.paper_slug; params.set("paper", row.paper_slug);
+    area = "Статья";
+    object = row.paper_slug;
   } else if (["literature_chat", "literature"].includes(row.kind)) {
-    area = "Литература"; action = review ? "Открыть обзор" : "Открыть литературу"; page = "literature.html";
-    if (review) { params.set("review", review); object = row.review_title || review; }
+    area = "Литература";
+    object = row.review_title || review;
   } else if (row.kind === "git_sync") area = "Синхронизация Git";
-  const tree = mainConversations.titleForScope?.(row) || project?.title || row.project_id;
-  return {title: row.project_id ? ["Агент в " + tree, area, notificationObjectTitles.get(row.id) || object].filter(Boolean).join(" · ") : "Агент в общем чате",
-    href: row.project_id ? page + "?" + params : null, action};
+  const treeId = researchChatNavigation?.groups().flatMap(group => group.trees)
+    .find(tree => tree.projectIds.includes(row.project_id))?.id || row.project_id;
+  const option = treeId && document.querySelector(`#tree-context-select option[value="${CSS.escape(treeId)}"]`);
+  const tree = option ? option.dataset.name || treeNumberLabel(option.dataset.number)
+    : state.lab?.grouped?.tree_names?.[treeId] || (row.project_id || mainConversations?.titleForScope?.(row));
+  const origin = row.project_id ? [tree, area, notificationObjectTitles.get(row.id) || object || row.card_id || row.board_id]
+    : [row.program_id && tree, row.kind === "experiments" ? area : "Общий чат"];
+  return origin.filter(Boolean);
 }
 
-async function refreshAgentMessageBell(includeHistory = false) {
+async function refreshAgentMessageBell(showList = rqBellPanelOpen) {
   const request = ++agentBellRequest;
   const list = document.getElementById("rq-bell-list");
   const empty = document.getElementById("rq-bell-empty");
   try {
-    const [{ items = [] }] = await Promise.all([KoiApi.listConversations(), restoreArchivedTrees()]);
+    const [{ items = [] }] = await Promise.all([KoiApi.listConversations({active_only: true}), restoreArchivedTrees()]);
     if (request !== agentBellRequest) return;
-    const visible = items.filter(row => !row.archived && isMonitorProjectAllowed(row.project_id));
-    agentBellUnread = visible.reduce((sum, row) => sum + (row.unread_count ?? Number(Boolean(row.unread))), 0);
+    const chats = items.filter(row => row.active_id && !row.archived && isMonitorProjectAllowed(row.project_id));
+    activeChatCount = chats.length;
+    document.getElementById("rq-bell-badge").classList.toggle("needs-action", chats.some(row => row.waiting));
     updateRqBellBadge();
-    if (!includeHistory || !rqBellPanelOpen) return;
-    const chats = visible.filter((row) => row.latest_answer_at);
-    const ids = new Set(chats.map(({ id }) => id));
-    for (const id of agentBellHistory.keys()) if (!ids.has(id)) agentBellHistory.delete(id);
-    const renderMessages = (failed = false, loading = false) => {
-      const messages = chats.flatMap((row) => {
-        const cached = agentBellHistory.get(row.id);
-        const history = cached?.messages || [];
-        const latest = history.some(({ id }) => id === row.latest_answer_id);
-        const preview = !latest ? [{
-          id: row.latest_answer_id, answered_at: row.latest_answer_at,
-          answer: row.last_message_role === "assistant" ? row.last_message_preview : "Открыть переписку",
-        }] : [];
-        return [...history, ...preview].map((item) => ({ row, item }));
-      }).sort((a, b) => b.item.answered_at.localeCompare(a.item.answered_at));
-      list.replaceChildren(...messages.map(({ row, item }) => {
+    if (!showList || !rqBellPanelOpen) return;
+    const renderMessages = () => {
+      const focused = document.activeElement?.closest("#rq-bell-list li")?.dataset.chat;
+      list.replaceChildren(...chats.map(row => {
         const li = document.createElement("li");
         li.className = "rq-bell-item";
-        if (item.answered_at > (row.read_through || "")) li.classList.add("is-unread");
+        li.dataset.chat = row.id;
         const card = document.createElement("article");
+        const title = conversationDisplayTitle(row.title) || "Новый чат";
         renderMessageCard(card, {
-          title: notificationSource(row).title,
-          author: String(item.cli_agent || row.backend || "Агент"),
-          text: item.answer,
-          date: item.answered_at,
-          unread: li.classList.contains("is-unread"),
-          decision: item.priority === "decision",
+          title,
+          author: row.backend || "Агент",
+          text: row.preview === title ? "" : row.preview,
+          date: row.updated_at,
+          decision: row.waiting,
           openChat: async () => {
             if (!mainConversations) return;
             setRqBellPanelOpen(false);
-            await mainConversations.openNotification(row, item.id);
+            try {
+              await openActiveChat(row);
+            } catch (error) {
+              setStatus(error.message, true);
+            }
             await refreshAgentMessageBell();
           },
         });
+        const source = document.createElement("div");
+        source.className = "chat-origin";
+        notificationSource(row).forEach((part, index, parts) => {
+          if (index) source.append(" › ");
+          const label = document.createElement(index === parts.length - 1 ? "strong" : "span");
+          label.textContent = part;
+          source.append(label);
+        });
+        if (row.cycle) {
+          const status = document.createElement("span");
+          status.textContent = row.cycle === "waiting" ? "Цикл ждёт следующего шага" : "Цикл выполняется";
+          source.append(document.createElement("br"), status);
+        }
+        card.prepend(source);
         card.onclick = event => { if (!event.target.closest("button")) card.querySelector("button")?.click(); };
         li.append(card);
         return li;
       }));
+      if (focused) list.querySelector(`[data-chat="${CSS.escape(focused)}"] button`)?.focus({preventScroll:true});
       filterAgentBellMessages();
-      empty.textContent = loading ? "Загружаем историю…" : failed ? "Не удалось загрузить часть сообщений. Откройте ленту ещё раз." : "Сообщений от агентов пока нет.";
-      empty.classList.toggle("hidden", Boolean(messages.length) && !failed);
     };
-    renderMessages(false, true);
-    const projects = new Set(chats.map(row => row.project_id).filter(Boolean));
+    renderMessages();
+    const projects = new Set(chats.filter(row => (row.paper_slug || row.review_id || row.literature_run_id) && !notificationObjectTitles.get(row.id)).map(row => row.project_id).filter(Boolean));
+    if (!projects.size) return;
     await Promise.allSettled([...projects].flatMap(project => {
       const rows = chats.filter(row => row.project_id === project);
       const requests = [];
@@ -10280,25 +10290,9 @@ async function refreshAgentMessageBell(includeHistory = false) {
       return requests;
     }));
     if (request !== agentBellRequest || !rqBellPanelOpen) return;
-    let failed = false;
-    for (let i = 0; i < chats.length; i += 6) {
-      const results = await Promise.allSettled(chats.slice(i, i + 6).map(async (row) => {
-        if (agentBellHistory.get(row.id)?.version === row.latest_answer_id) return;
-        let timeout;
-        const detail = await Promise.race([
-          KoiApi.getConversation(row.id),
-          new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("История недоступна")), 8000); }),
-        ]).finally(() => clearTimeout(timeout));
-        if (request !== agentBellRequest) return;
-        agentBellHistory.set(row.id, { version: row.latest_answer_id,
-          messages: detail.items.filter((item) => item.status === "answered" && item.answer && item.answered_at) });
-      }));
-      if (request !== agentBellRequest || !rqBellPanelOpen) return;
-      failed ||= results.some(({ status }) => status === "rejected");
-    }
-    renderMessages(failed);
+    renderMessages();
   } catch {
-    if (request === agentBellRequest && includeHistory && rqBellPanelOpen) {
+    if (request === agentBellRequest && showList && rqBellPanelOpen) {
       empty.textContent = "Не удалось загрузить сообщения агентов.";
       empty.classList.remove("hidden");
     }
@@ -10309,13 +10303,13 @@ function updateRqBellBadge() {
   const badge = document.getElementById("rq-bell-badge");
   const btn = document.getElementById("btn-rq-bell");
   if (!badge || !btn) return;
-  const unread = usesAgentMessageBell() ? agentBellUnread : rqDiscoveryUnreadCount();
-  const title = usesAgentMessageBell() ? "Сообщения агентов" : "Открытия";
+  const unread = usesAgentMessageBell() ? activeChatCount : rqDiscoveryUnreadCount();
+  const title = usesAgentMessageBell() ? "Активные чаты" : "Открытия";
   if (unread > 0) {
-    badge.textContent = unread > 9 ? "+9" : `+${unread}`;
+    badge.textContent = usesAgentMessageBell() ? String(unread) : unread > 9 ? "+9" : `+${unread}`;
     badge.classList.remove("hidden");
     btn.classList.add("has-unread");
-    btn.title = `${title}: ${unread} новых`;
+    btn.title = usesAgentMessageBell() ? `${title}: ${unread}` : `${title}: ${unread} новых`;
   } else {
     badge.classList.add("hidden");
     btn.classList.remove("has-unread");
@@ -10365,6 +10359,9 @@ function filterAgentBellMessages() {
   for (const li of document.querySelectorAll("#rq-bell-list > li")) {
     li.hidden = !li.textContent.toLocaleLowerCase().includes(query);
   }
+  const empty = document.getElementById("rq-bell-empty");
+  empty.textContent = activeChatCount ? "Чаты не найдены" : "Нет активных чатов";
+  empty.classList.toggle("hidden", Boolean(document.querySelector("#rq-bell-list > li:not([hidden])")));
 }
 
 function setRqBellPanelOpen(open) {
@@ -10583,19 +10580,19 @@ function initRqBell() {
 
   if (usesAgentMessageBell()) {
     const panel = document.getElementById("rq-bell-panel");
-    panel.setAttribute("aria-label", "Сообщения агентов");
-    panel.querySelector(".rq-bell-panel__title").textContent = "Сообщения агентов";
+    panel.setAttribute("aria-label", "Активные чаты");
+    panel.querySelector(".rq-bell-panel__title").textContent = "Активные чаты";
     panel.querySelector(".rq-bell-panel__hint").hidden = true;
     panel.querySelector(".rq-bell-panel__head").insertAdjacentHTML("afterend",
-      '<div class="note-controls"><form class="note-search"><input type="search" id="agent-bell-search" placeholder="Поиск…" aria-label="Поиск сообщений"></form></div>');
+      '<div class="note-controls"><form class="note-search"><input type="search" id="agent-bell-search" placeholder="Поиск…" aria-label="Поиск чатов"></form></div>');
     const search = panel.querySelector(".note-search");
     search.addEventListener("submit", (event) => { event.preventDefault(); filterAgentBellMessages(); });
     search.addEventListener("input", filterAgentBellMessages);
-    document.getElementById("rq-bell-empty").textContent = "Загружаем сообщения…";
+    document.getElementById("rq-bell-empty").textContent = "Загружаем чаты…";
     void refreshAgentMessageBell();
     setInterval(() => {
-      if (!document.hidden && !rqBellPanelOpen) void refreshAgentMessageBell();
-    }, 30000);
+      if (!document.hidden) void refreshAgentMessageBell();
+    }, 5000);
   } else {
     void loadRqDiscoveryFeed();
   }
@@ -11255,21 +11252,62 @@ function mountResearchWorkspace(workspace, dock, treeLink) {
     literature.dataset.reviewId = event.data.review || "";
     if (!literature.hidden) void syncWorkspaceChatContext();
   });
-  function openLiterature() {
+  function openLiterature(row) {
     const url = new URL(related.href);
+    const review = row?.review_id || row?.literature_run_id;
+    if (row) url.searchParams.set("project", row.project_id);
+    if (review) url.searchParams.set("review", review);
     url.searchParams.set("embedded", "1");
     if (window.researchOSDesktop || new URLSearchParams(location.search).get("desktop") === "1") {
       url.searchParams.set("desktop", "1");
     }
     literature.dataset.projectId = url.searchParams.get("project") || primaryMemberProjectId();
-    if (literature.src !== url.href) {
-      literature.dataset.reviewId = "";
+    if (literature.src !== url.href || (row && literature.dataset.reviewId !== (review || ""))) {
+      literature.dataset.reviewId = review || "";
       literature.src = url.href;
     }
     literature.hidden = false;
     updateSelection();
     void syncWorkspaceChatContext();
   }
+  openActiveChat = async row => {
+    if (await researchChatNavigation.leaveContext() === false) return;
+    const project = row.project_id;
+    if (row.card_id) {
+      await openChatCard(new URLSearchParams({project, board: row.board_id, card: row.card_id}));
+      if (state.reportCardId !== row.card_id || reportWriteProjectId() !== project) return;
+    } else if (project) {
+      const grouped = state.lab.grouped;
+      const target = resolveRequestedBranchId(project, grouped)
+        ? resolvePreferredProjectId(project, grouped, state.lab.projectsById) : project;
+      await focusLabProject(target, {reload: true, fitTree: true});
+      if (isCompositeView() && target !== project) setLiteratureBranchId(project);
+      if (row.board_id) {
+        const board = getBoard(state.project, row.board_id);
+        const node = state.project.nodes.find(n => n.id === board?.owner_node_id);
+        if (!node || boardWriteProjectId(board) !== project) throw new Error("Доска не найдена");
+        openKanbanModal(node);
+      } else if (row.kind === "knowledge") {
+        const path = row.document_path || row.knowledge_paths?.[0];
+        if (path) await openKnowledgeDocumentPage(project, path);
+        else await openKnowledgeModal();
+      } else if (row.kind === "paper") {
+        paperState.activeKey = row.paper_slug ? `${project}:${row.paper_slug}` : null;
+        await openPaperModal();
+      } else if (["literature", "literature_chat"].includes(row.kind)) openLiterature(row);
+      else if (row.kind === "canvas") await openActiveProjectCanvas();
+      else if (row.kind === "experiments") experiments.open(project);
+    }
+    updateSelection();
+    await syncWorkspaceChatContext();
+    if (!project) await researchChatNavigation.focusConversation(row);
+    await mainConversations.openNotification(row, row.active_id);
+    const decision = mainConversations.controls.querySelector(".wf-requests, .permission-card");
+    if (decision) decision.scrollIntoView({block: "nearest"});
+    else if (row.waiting && row.cycle) mainConversations.flowButton?.click();
+    else mainConversations.log.scrollTop = mainConversations.log.scrollHeight;
+  };
+
   for (const section of document.querySelectorAll(".conversation-rail")) {
     section.addEventListener("click", event => {
       const control = event.target.closest("button, a");
@@ -11381,7 +11419,7 @@ function initUnifiedNavigation() {
       const canvas = workspace.querySelector(".project-canvas[open]");
       if (canvas && !await canvas.leaveCanvas()) return false;
       const literature = document.getElementById("literature-workspace");
-      if (literature && !literature.hidden) treeLink.click();
+      if ((literature && !literature.hidden) || document.querySelector("#experiments-workspace:not([hidden])")) treeLink.click();
       if (!document.getElementById("paper-modal").classList.contains("hidden")) {
         document.querySelector("#paper-modal .modal-close")?.click();
         if (!document.getElementById("paper-modal").classList.contains("hidden")) return false;
@@ -11391,7 +11429,7 @@ function initUnifiedNavigation() {
         if (!document.getElementById("card-report-modal").classList.contains("hidden")) return false;
       }
       if (activeKnowledgeEditor && !await activeKnowledgeEditor.flush()) return false;
-      if (knowledgeChatContext || activeKnowledgeEditor) hideModal("knowledge-modal");
+      if (!document.getElementById("knowledge-modal").classList.contains("hidden")) hideModal("knowledge-modal");
       hideModal("kanban-modal");
       await syncWorkspaceChatContext();
     }, openList, collapse: toggleWorkspaceSidebar

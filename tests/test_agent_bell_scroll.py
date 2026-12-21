@@ -1,4 +1,4 @@
-"""Run directly to check that the oldest agent message is reachable by scrolling."""
+"""Run directly to check that the last active chat is reachable by scrolling."""
 from playwright.async_api import async_playwright
 import test_chat_conversations_e2e as fixture
 
@@ -10,10 +10,9 @@ async def smoke(url):
     archived = conversations.create("comparison", title="Архивный чат")
     old = enqueue_question("comparison", "Старый вопрос", conversation_id=archived["id"])
     submit_answer(old["id"], "Ответ из архива")
-    chat = conversations.create(None, title="Проверка прокрутки")
     for index in range(12):
-        item = enqueue_question(None, f"Вопрос {index}", conversation_id=chat["id"])
-        submit_answer(item["id"], f"Ответ {index}. " + "Длинное сообщение. " * 24)
+        chat = conversations.create(None, title=f"Проверка прокрутки {index}")
+        enqueue_question(None, "Длинное сообщение. " * 24, conversation_id=chat["id"], owned_by_current_worker=True)
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
@@ -26,7 +25,7 @@ async def smoke(url):
         feed = page.locator("#rq-bell-list")
         await page.wait_for_function("document.querySelector('#rq-bell-list').children.length === 12")
         assert not await feed.get_by_text("Ответ из архива").count()
-        assert await page.locator("#btn-rq-bell").get_attribute("aria-label") == "Сообщения агентов: 12 новых"
+        assert await page.locator("#rq-bell-badge").inner_text() == "12"
         for width, height in [(1440, 900), (866, 600)]:
             await page.set_viewport_size({"width": width, "height": height})
             search = page.locator("#agent-bell-search")
