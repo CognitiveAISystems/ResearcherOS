@@ -1491,6 +1491,7 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .lab-project-fram
 .canvas-subgraph .subgraph-select:active { cursor: grabbing; }
 .subgraph-select[aria-pressed="true"] .card { outline: 2px dotted var(--shell-accent, var(--pink)); }
 .method-kanban-enter,
+.canvas-subgraph .subgraph-kanban,
 .canvas-subgraph .subgraph-enter {
   position: absolute; top: 29px; right: 8px; display: grid; place-items: center;
   width: 32px; height: 32px; border: 0; border-radius: 6px; cursor: pointer;
@@ -1501,7 +1502,8 @@ body:is([data-view-mode="chief"], [data-view-mode="teamlead"]) .lab-project-fram
 }
 .node-wrap:not(.is-group-selected) > .method-kanban-enter { display: none; }
 .mindmap .has-kanban-wrap.is-group-selected > .map-node { padding-inline-end: 48px; }
-.canvas-subgraph .node-title { display: block; margin-right: 30px; overflow-wrap: anywhere; }
+.canvas-subgraph .subgraph-kanban { right: 44px; }
+.canvas-subgraph .node-title { display: block; margin-right: 68px; overflow-wrap: anywhere; }
 .canvas-subgraph b { display: block; font-size: 15px; margin-bottom: 4px; }
 .canvas-subgraph .card {
   display: block;

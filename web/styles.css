@@ -16045,3 +16045,19 @@ button.kb-doc {
   padding: 0;
   color: var(--text);
 }
+
+#kanban-board-filters label[hidden] { display: none; }
+#kanban-board .kb-method-link {
+  flex: 0 0 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--shell-accent, var(--pink));
+  font: inherit;
+  font-size: 0.875em;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#kanban-board .kb-method-link:hover { text-decoration: underline; }

@@ -136,8 +136,53 @@ def test_research_tree_render(legacy):
             page.get_by_role("button", name="Метод Память ошибок", exact=True).click()
             page.locator('.is-group-selected .method-kanban-enter').click(timeout=4000)
             expect(page.locator('#kanban-modal')).to_be_visible()
+            if not legacy:
+                check_group_kanban(page, project, out)
             assert not errors, errors
             browser.close()
     finally:
         server.shutdown()
         server.server_close()
+
+
+def check_group_kanban(page, project, out):
+    project["nodes"][5].update(board_id="other", has_kanban=True)
+    for node, board, title in [("m", "b", "Запомнить ошибку"), ("e", "other", "Оценить повторы")]:
+        project["boards"][board] = {
+            "id": board, "owner_node_id": node,
+            "columns": [{"id": name, "title": name.title()} for name in ("backlog", "running", "done")],
+            "cards": [{"id": "same", "column_id": "backlog", "title": title, "description": "Описание"}],
+        }
+    page.evaluate("""localStorage.setItem('researchos.canvas-organizer.v1', JSON.stringify({
+        groups:[{id:'g', projectId:'new-tree', title:'Работа с ошибками', nodes:['m','e']}]
+    }))""")
+    page.reload()
+    group = page.locator('.canvas-subgraph[data-group-id="g"]')
+    group.screenshot(path=str(out / "group-buttons.png"), timeout=5000)
+    group.locator(".subgraph-kanban").click()
+    links = page.locator("#kanban-board .kb-method-link")
+    expect(links).to_have_count(2)
+    page.locator("#kanban-filters-toggle").click()
+    page.screenshot(path=str(out / "group-filters.png"), animations="disabled")
+    page.locator("#kb-method-sort").select_option("asc")
+    expect(links).to_have_text(["Измерение повторов", "Память ошибок"])
+    page.locator("#kb-method-sort").select_option("desc")
+    expect(links).to_have_text(["Память ошибок", "Измерение повторов"])
+    page.locator("#kb-method").select_option("e")
+    expect(links).to_have_text(["Измерение повторов"])
+    page.locator("#kanban-filters-clear").click()
+    expect(links).to_have_count(2)
+    page.keyboard.press("Escape")
+    page.locator("#kanban-board").screenshot(path=str(out / "group-board.png"), animations="disabled")
+    with page.expect_request("**/boards/other/cards/same/report", timeout=5000):
+        page.locator(".kanban-card").filter(has_text="Оценить повторы").locator(".card-expand-report").click()
+    page.locator('button[data-close="card-report-modal"]').first.click(timeout=5000)
+    links.first.click()
+    expect(page.locator("#kanban-board .kanban-card")).to_have_count(1)
+    page.locator("#kanban-filters-toggle").click()
+    expect(page.locator("#kb-method")).to_be_hidden()
+    page.keyboard.press("Escape")
+    page.locator('button[data-close="kanban-modal"]').click()
+    group.locator(".subgraph-enter").click()
+    expect(group).to_have_count(0)
+    expect(page.locator(".map-node.method")).to_have_count(2)

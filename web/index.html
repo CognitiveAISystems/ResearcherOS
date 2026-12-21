@@ -468,6 +468,12 @@
 
         <p class="modal-desc kanban-modal-hint hidden" id="kanban-modal-hint">⠿ — перетащить · булавка — закрепить сверху · + в колонке — новая карточка · двойной клик — правка · в Done под заголовком — краткий вывод · ↗ — отчёт</p>
           <div id="kanban-board-filters" class="kanban-board-filters kanban-header-popover" popover="auto" role="group" aria-label="Фильтры доски">
+            <label hidden>Метод<select id="kb-method"></select></label>
+            <label hidden>Сортировка карточек<select id="kb-method-sort">
+              <option value="">По умолчанию</option>
+              <option value="asc">По методу · А–Я</option>
+              <option value="desc">По методу · Я–А</option>
+            </select></label>
             <label>Столбец<select id="kb-column"></select></label>
             <label>Последнее изменение<select id="kanban-date-filter"></select></label>
             <label>Содержимое<input id="kb-query" type="search" placeholder="Поиск по карточкам"></label>
