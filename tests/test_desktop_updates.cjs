@@ -61,3 +61,29 @@ test('retry, verify before reveal, protect existing files and quit only on reque
   await update('quit');
   assert.deepEqual(events, [events[0], events[0], 'quit']);
 });
+
+test('beta-test stays on channel and picks the highest numeric build across pages', async () => {
+  const beta = version => ({
+    ...release, tag_name: 'v' + version, prerelease: true,
+    assets: release.assets.map(asset => ({ ...asset, name: asset.name.replace('0.10.0', version) })),
+  });
+  const latest = beta('0.10.0-beta-test.10');
+  let current = '0.10.0-beta-test.2';
+  for (const [platform, arch, name] of names) {
+    assert.equal(selectRelease(latest, current, platform, arch).name, name.replace('0.10.0', latest.tag_name.slice(1)));
+  }
+  const updater = createUpdater({
+    app: { getVersion: () => current },
+    request: async url => {
+      if (url.endsWith('page=1')) return Response.json([
+        release, { ...beta('1.0.0-beta-test.1'), draft: true }, beta('2.0.0-rc.1'),
+        beta('0.10.0-beta-test.3'),
+      ], { headers: { link: '<next>; rel="next"' } });
+      assert.ok(url.endsWith('page=2'));
+      return Response.json([latest, beta('0.9.9-beta-test.99')]);
+    },
+  });
+  assert.equal((await updater('check')).version, '0.10.0-beta-test.10');
+  current = '0.10.0-beta-test.10';
+  assert.deepEqual(await updater('check'), { current: true });
+});

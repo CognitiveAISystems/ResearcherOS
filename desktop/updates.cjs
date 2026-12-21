@@ -5,12 +5,20 @@ const { pipeline } = require('node:stream/promises');
 
 const repo = 'CognitiveAISystems/ResearcherOS';
 
+const betaVersion = /^\d+\.\d+\.\d+-beta-test\.[1-9]\d*$/;
+const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+
 function selectRelease(release, current, platform, arch) {
-  const match = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name);
-  if (!match || release.draft || release.prerelease) throw new Error('Invalid stable release');
-  const version = match[1];
-  const installed = current.split('-')[0];
-  const order = version.localeCompare(installed, 'en', { numeric: true });
+  const beta = betaVersion.test(current);
+  const version = release.tag_name.slice(1);
+  const valid = beta ? release.prerelease && betaVersion.test(version)
+    : !release.prerelease && /^\d+\.\d+\.\d+$/.test(version);
+  if (!release.tag_name.startsWith('v') || release.draft || !valid) {
+    if (beta) return null;
+    throw new Error('Invalid stable release');
+  }
+  const installed = beta ? current : current.split('-')[0];
+  const order = compare(version, installed);
   if (order < 0 || (order === 0 && current === installed)) return null;
 
   let name;
@@ -18,7 +26,7 @@ function selectRelease(release, current, platform, arch) {
   if (platform === 'win32' && arch === 'x64') name = `ResearcherOS.Setup.${version}.exe`;
   if (platform === 'linux' && arch === 'x64') name = `ResearcherOS-${version}.AppImage`;
   const asset = release.assets.find(item => item.name === name);
-  if (!name || !asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) return { unavailable: true };
+  if (!name || !asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest)) return { version, unavailable: true };
   return { version, notes: release.body || '', name, digest: asset.digest, size: asset.size };
 }
 
@@ -64,11 +72,24 @@ function createUpdater({ app, shell, request }) {
     try {
       if (action === 'check') {
         update = file = null;
-        const response = await request(`https://api.github.com/repos/${repo}/releases/latest`,
-          { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'ResearcherOS' } });
-        if (!response.ok) throw new Error('Release check failed');
+        const current = app.getVersion();
+        const beta = betaVersion.test(current);
         const arch = app.runningUnderARM64Translation && process.platform === 'darwin' ? 'arm64' : process.arch;
-        update = selectRelease(await response.json(), app.getVersion(), process.platform, arch);
+        const signal = AbortSignal.timeout(15000);
+        let latest;
+        for (let page = 1; ; page++) {
+          const endpoint = beta ? `?per_page=100&page=${page}` : '/latest';
+          const response = await request(`https://api.github.com/repos/${repo}/releases${endpoint}`,
+            { signal, headers: { 'User-Agent': 'ResearcherOS' } });
+          if (!response.ok) throw new Error('Release check failed');
+          const data = await response.json();
+          for (const release of beta ? data : [data]) {
+            const candidate = selectRelease(release, current, process.platform, arch);
+            if (candidate && (!latest || compare(candidate.version, latest.version) > 0)) latest = candidate;
+          }
+          if (!beta || !response.headers.get('link')?.includes('rel="next"')) break;
+        }
+        update = latest;
         if (!update) return { current: true };
         if (update.unavailable) return { error: 'unavailable' };
         return { version: update.version, notes: update.notes };
