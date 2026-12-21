@@ -1246,3 +1246,48 @@ def test_legacy_checks_reject_symlinks_and_other_locations(tree):
     assert "run.py" in changes._history_problem(repo, "koi-structure", base, "HEAD", incoming=True)
     assert not changes._legacy_report_check("koi-structure", "koi-structure/reports/run.py")
     assert not changes._legacy_report_check("koi-structure", "koi-structure/checks/run.sh")
+
+
+@pytest.mark.parametrize("via_save", [True, False])
+def test_deleted_node_triggers_named_notice_without_card_change(tree, monkeypatch, via_save):
+    from koi.core.md_io import parse_project_md
+    mount, _ = tree
+    path = mount.koi_root / "project.md"
+    after = card_document("running")
+    before = after + "\n## program: full-training-pipeline\n\nФреймворк полного цикла обучения\n"
+    path.write_text(before)
+    git(mount.repo_root, "commit", "-am", "add program")
+    git(mount.repo_root, "push", "origin", "koi/research")
+    now = datetime(2026, 10, 27, 10)
+    if not via_save:
+        assert not changes.scan_once(now=now, fetch=False)
+    path.write_text(after)
+    if via_save:
+        changes.on_project_saved(parse_project_md(before), parse_project_md(after))
+        assert "demo" in changes._load_schedule()["pending"]
+    expected = "Удалён узел «Фреймворк полного цикла обучения»"
+    response = "Изменения в дереве." if via_save else f"Из дерева {expected.lower()}."
+    monkeypatch.setattr(changes, "_suggest", lambda *_: response)
+    item, = changes.scan_once(now=now, fetch=False)
+    changes.process(item)
+    assert queue.find_item(item["id"])["answer"].casefold().count(expected.casefold()) == 1
+    assert expected in changes._chat(mount)["git_summary"]
+    assert not changes.scan_once(now=now, fetch=False)
+    assert git(mount.repo_root, "status", "--porcelain") == "M koi-structure/project.md"
+
+
+def test_upgrade_notices_recent_node_deletion_offline(tree, monkeypatch):
+    mount, _ = tree
+    path = mount.koi_root / "project.md"
+    path.write_text(card_document("running") + "\n## program: pipeline\n\nTraining pipeline\n")
+    git(mount.repo_root, "commit", "-am", "program")
+    git(mount.repo_root, "push", "origin", "koi/research")
+    path.write_text(card_document("running"))
+    changes._save_schedule({"columns": {"demo": {"b/c-memory": "running"}}, "outgoing_slot": 1})
+    monkeypatch.setattr(changes, "_refresh_branch", lambda _: False)
+    item, = changes.scan_once(now=datetime(2026, 10, 27, 10))
+    assert changes._chat(mount)["git_fetch_failed"]
+    monkeypatch.setattr(changes, "_suggest", lambda *_: None)
+    changes.process(item)
+    assert "Удалён узел «Training pipeline»" in queue.find_item(item["id"])["answer"]
+    assert not changes._chat(mount)["git_proposal"]

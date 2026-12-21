@@ -373,15 +373,14 @@ def _paper_fraction(cwd, base, head, names):
     return maximum
 
 
+def _nodes(project):
+    return {node.id: [node.title, node.parent_id, node.node_type.value] for node in project.nodes}
+
+
 def _structural_changes(before, after, project_id):
     from koi.core.md_io import parse_project_md
-
-    def structure(text):
-        project = parse_project_md(text, project_id=project_id)
-        return {node.id: (node.title, node.parent_id, node.node_type) for node in project.nodes}
-
     try:
-        old, new = structure(before), structure(after)
+        old, new = (_nodes(parse_project_md(text, project_id=project_id)) for text in (before, after))
     except (ValueError, KeyError):
         return ["Не удалось разобрать структуру дерева"]
     changes = []
@@ -390,7 +389,7 @@ def _structural_changes(before, after, project_id):
             changes.append(f"Добавлен узел «{title}»")
         elif old[key][0] != title:
             changes.append(f"Узел «{old[key][0]}» переименован в «{title}»")
-        elif old[key][1:] != (parent, kind):
+        elif old[key][1:] != [parent, kind]:
             changes.append(f"Изменено положение или тип узла «{title}»")
     changes.extend(f"Удалён узел «{old[key][0]}»" for key in sorted(old.keys() - new.keys()))
     return changes
@@ -404,13 +403,15 @@ def _section_facts(mount, cwd, base, names, *, target=None):
     text = _text_at(cwd, target, root + "/project.md") if target else path.read_text(encoding="utf-8")
     new = _cards(text, mount.project_id)
     done = [value["title"] for key, value in new.items() if value["column"] == "done" and old.get(key, {}).get("column") != "done"]
+    structure = []
     important = []
     if root + "/project.md" in names:
-        important = _structural_changes(before, text, mount.project_id)
+        structure = _structural_changes(before, text, mount.project_id)
+        important.extend(structure)
         for key in sorted(old.keys() & new.keys()):
             if old[key]["title"] != new[key]["title"]:
                 important.append(f"Карточка «{old[key]['title']}» переименована в «{new[key]['title']}»")
-    return {"done": done, "cards": new, "important": important,
+    return {"done": done, "cards": new, "important": important, "structure": structure,
             "knowledge": any(Path(p).name in {"research.json", "KNOWLEDGE.md", "KNOWLEDGE_LOG.md"} or "/knowledge/" in p for p in names),
             "paper": any(_paper_group(p) for p in names),
             "reports": any("/reports/" in p for p in names),
@@ -848,6 +849,7 @@ def process(item):
                 proposal = "merge"
             elif can_offer and not state["behind"] and len(state["panel"]["outgoing"]) <= 1:
                 proposal = "commit_push" if state["files"] else "push"
+        local_nodes = state["facts"]["outgoing"]["structure"]
         if action == "review" and item["question"].lower() in ("проверить изменения", "fetch", "/fetch", "git fetch"):
             answer = (f"Проверка завершена. Входящих коммитов: {state['behind']}."
                       if state["behind"] else "Проверка завершена. Входящих изменений нет.")
@@ -855,6 +857,9 @@ def process(item):
             prompt = POLICY + "\n" + NOTICE_POLICY + "\n\n" + json.dumps({
                 "draft": summary, "background": item["purpose"] == "git_notice", "can_offer_save": can_offer, "diff": details}, ensure_ascii=False)
             answer = _suggest(prompt, item.get("cli_agent"), item["id"])
+            if not answer and local_nodes:
+                answer = summary
+                proposal = None
             if not answer:
                 raise RuntimeError(REVIEW_FAILED)
             if proposal:
@@ -869,6 +874,11 @@ def process(item):
             answer = _suggest(prompt, item.get("cli_agent"), item["id"])
             if not answer:
                 answer = summary + "\n\nДоступные команды: «Сохранить коммит», «Получить изменения», «Отправить в Git», «Синхронизируй дерево»."
+        if item["purpose"] == "git_notice" or action == "review":
+            folded = answer.casefold().replace("ё", "е")
+            missing = [line for line in local_nodes if line.casefold().replace("ё", "е") not in folded]
+            if missing:
+                answer += "\n\n**Локальные изменения дерева**\n" + "\n".join("- " + line for line in missing)
         queue.submit_answer(item["id"], answer)
     except AgentCancelled:
         queue.submit_answer(item["id"], (live.text(item["id"]) + "\n\nОстановлено пользователем.").strip(), answer_kind="warning")
@@ -911,11 +921,12 @@ def on_project_saved(before, after, charts=None):
     old = {f"{b.id}/{c.id}": c.column_id for b in before.boards for c in b.cards}
     events = {f"{b.id}/{c.id}": c.title for b in after.boards for c in b.cards
               if c.column_id == "done" and old.get(f"{b.id}/{c.id}") != "done"}
-    if events:
+    if events or _nodes(before) != _nodes(after):
         request_check(after.id, events, charts)
 
 
 def _observe_done(mounts):
+    from koi.core.md_io import parse_project_md
     # Reuse project.md as a cheap event source for edits made outside the UI.
     # No Git commands, report scans or full diff checks run here.
     for mount in mounts:
@@ -927,18 +938,25 @@ def _observe_done(mounts):
             text = path.read_text(encoding="utf-8")
             if not text.strip():
                 continue
-            cards = _cards(text, mount.project_id)
-            columns = {key: value["column"] for key, value in cards.items()}
+            project = parse_project_md(text, project_id=mount.project_id)
+            nodes = _nodes(project)
+            cards = {f"{b.id}/{c.id}": c for b in project.boards for c in b.cards}
+            columns = {key: card.column_id for key, card in cards.items()}
             with SCHEDULE_LOCK:
                 state = _load_schedule()
                 previous = state.setdefault("columns", {}).get(mount.project_id)
+                previous_nodes = state.setdefault("nodes", {}).get(mount.project_id)
+                state["nodes"][mount.project_id] = nodes
                 state["columns"][mount.project_id] = columns
                 _save_schedule(state)
             _card_mtimes[mount.project_id] = mtime
             if previous is not None:
-                done = {key: value["title"] for key, value in cards.items()
-                        if value["column"] == "done" and previous.get(key) != "done"}
-                if done:
+                done = {key: card.title for key, card in cards.items()
+                        if card.column_id == "done" and previous.get(key) != "done"}
+                # Older schedules recorded only card columns. Recheck edits since the last hourly scan.
+                last_slot = state.get("outgoing_slot")
+                missed = previous_nodes is None and last_slot is not None and mtime > last_slot * 3600 * 10**9
+                if done or missed or (previous_nodes is not None and previous_nodes != nodes):
                     request_check(mount.project_id, done)
         except (OSError, ValueError):
             log.warning("Cannot observe card transitions for %s", mount.project_id)
@@ -1023,13 +1041,16 @@ def scan_once(*, now=None, fetch=True, check_incoming=False, planner=None):
                 chat = _chat(mount)
                 if chat and chat.get("pending"):
                     continue
-                if not fetch or _refresh_branch(mount):
+                refreshed = not fetch or _refresh_branch(mount)
+                if refreshed or (not request.get("incoming_only") and not request.get("charts")):
                     state = snapshot(mount)
                     if request.get("charts"):
                         from .git_selection import publish_charts
                         publish_charts(mount, state, request["charts"])
                         state = snapshot(mount)
                     item = _scheduled_update(mount, state, request)
+                    if not refreshed:
+                        conversations.update(_chat(mount)["id"], git_fetch_failed=True)
                     if item:
                         items.append(item)
                     if planner and state["panel"]["plans"] and (chat or {}).get("git_planned") != state["token"]:
