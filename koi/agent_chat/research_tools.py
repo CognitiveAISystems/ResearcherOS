@@ -52,7 +52,51 @@ def _host_probe(run_id, timeout=1.5):
             db.execute("UPDATE tool_requests SET status='failed',result='Host probe expired' WHERE id=? AND status='pending'", (probe_id,))
 
 
+def _experiment_record(run_id, args):
+    from koi import experiments
+    from koi.agent_chat.conversations import find
+    with research._db() as db:
+        run = db.execute("""SELECT r.project_id,r.conversation_id,p.allow_edits,
+            json_extract(r.metadata,'$.journal_card') AS journal_card FROM runs r JOIN participants p
+            ON p.run_id=r.id WHERE r.id=? AND p.parent_id IS NULL
+            AND p.status='running'""", (run_id,)).fetchone()
+    chat = (find(run["conversation_id"]) or {}) if run else {}
+    card, project = chat.get("card_id"), chat.get("project_id")
+    if (not card or chat.get("kind") not in ("card","report") or project != run["project_id"]
+            or not (run["allow_edits"] or run["journal_card"] == card)
+            or args.get("project") != project or args.get("card") not in (None, card)):
+        raise ValueError("Журнал доступен только для текущей карточки")
+    action = args["operation"]
+    if action == "attach":
+        from koi.adapters.paths import code_root
+        if (args.get("card") != card or not args.get("name") or args.get("host")
+                or not args.get("dir") or not args.get("attempt")):
+            raise ValueError("Для TensorBoard нужны карточка, имя, локальная папка и --attempt")
+        root = code_root(project).resolve()
+        folder = (root / Path(args["dir"]).expanduser()).resolve()
+        if not folder.is_relative_to(root) or not folder.is_dir():
+            raise ValueError("Выберите существующую папку TensorBoard текущего проекта")
+        return experiments.attach(project, card, args["name"], str(folder), attempt=args["attempt"])
+    if action == "begin":
+        if args.get("card") != card or not args.get("name") or args.get("dir") or args.get("host"):
+            raise ValueError("Для локального запуска нужны карточка и имя")
+        return experiments.attach(project, card, args["name"], None, attempt=args.get("attempt"))
+    ids = args.get("run")
+    if not isinstance(ids, list) or len(ids) != 1:
+        raise ValueError("Нужен один ID запуска")
+    if action == "journal" and args.get("note"):
+        return experiments.journal(project, ids[0], card=card, note=args["note"], actor=args.get("actor","Агент"))
+    if action == "state":
+        return experiments.set_state(project, ids[0], args.get("state"), card)
+    raise ValueError("Недопустимая операция журнала")
+
+
 def perform(run_id, operation, args):
+    if operation == 'experiment_record':
+        return _experiment_record(run_id, args)
+    if operation == 'attach_card_cycle':
+        from koi.agent_chat.card_cycle import attach
+        return attach(run_id, args)
     if args.get("title") is not None and len(str(args["title"]).split()) > 8:
         raise ValueError("Node and card titles must contain at most eight words")
     # The same cross-process lock serializes tree changes from all executors.

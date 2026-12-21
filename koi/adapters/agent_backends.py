@@ -836,6 +836,9 @@ def run_agent(
         from koi.agent_chat.research_mcp import configuration
         with configuration(name, delegation) as (mcp_args, mcp_env):
             if delegation and name != 'openrouter':
+                from koi.agent_chat.filesystem_scope import current_card
+                if allow_edits and current_card():
+                    mcp_env = {**mcp_env, 'KOI_EXPERIMENT_TURN': delegation[0]}
                 extra.update(mcp_args=mcp_args, mcp_env={**os.environ, **mcp_env} if mcp_env else None)
             if name == "claude" and claude_low_effort:
                 extra["mcp_env"] = {**(extra.get("mcp_env") or os.environ), "CLAUDE_CODE_EFFORT_LEVEL": "low"}

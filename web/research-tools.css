@@ -506,3 +506,31 @@ body.rw-body :is(.rw-project-column, .rw-library-column, .rw-insights-column),
   .exp-state [data-state=running]::after { animation:training-pulse 1.8s ease-in-out infinite; }
 }
 @keyframes training-pulse { 50% { opacity:.35; transform:scale(.8); } }
+
+.exp-runs > div { flex-wrap:wrap; }
+.exp-runs label { flex-basis:70%; }
+.exp-report {
+  display:flex; align-items:center; gap:5px; margin-inline-start:20px;
+  padding:4px; background:transparent; color:var(--shell-accent);
+  font:inherit; font-size:13px; font-weight:600; border:0; border-radius:6px; cursor:pointer;
+}
+.exp-report::before {
+  content:""; width:11px; height:14px; border:1.5px solid currentColor; border-radius:2px;
+  background:linear-gradient(currentColor,currentColor) center 38% / 60% 1px no-repeat,
+             linear-gradient(currentColor,currentColor) center 65% / 60% 1px no-repeat;
+}
+.exp-report:hover, .exp-journal button:hover { background:var(--shell-workspace); }
+.exp-journal {
+  box-sizing:border-box; margin:auto; width:min(660px,94vw); max-height:85dvh;
+  border:1px solid var(--shell-border); border-radius:18px; padding:22px;
+  color:var(--shell-text); background:var(--surface-input); overflow-wrap:anywhere;
+}
+.exp-journal[open] { display:flex; flex-direction:column; }
+.exp-journal::backdrop { background:rgb(0 0 0 / 35%); }
+#experiments-workspace .exp-journal header { flex-wrap:nowrap; align-items:flex-start; margin-bottom:6px; }
+.exp-journal button { background:transparent; border:0; color:inherit; font-size:24px; cursor:pointer; border-radius:8px; }
+.exp-journal :is(small,time,.exp-journal-context) { color:var(--shell-muted); font-size:13px; }
+.exp-journal section { margin-top:16px; overflow:auto; border-top:1px solid var(--shell-border); padding-top:14px; }
+.exp-journal article + article { border-top:1px solid var(--shell-border); padding-top:14px; margin-top:14px; }
+.exp-journal time { display:inline-block; margin-inline-start:10px; }
+#experiments-workspace .exp-journal article p { white-space:pre-wrap; margin-top:6px; line-height:1.5; }

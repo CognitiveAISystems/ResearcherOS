@@ -1,6 +1,6 @@
 const colors = ["#bd2866", "#3469ce", "#ad620c", "#138466", "#8755cb", "#1481a1"];
 const labels = {
-  connected: "Подключено", waiting: "Ждём метрики", ssh_error: "Нет связи по SSH",
+  archived: "Архив", connected: "Подключено", waiting: "Ждём метрики", ssh_error: "Нет связи по SSH",
   source_error: "Проверь папку и Python 3", invalid_data: "Ошибка чтения событий",
   event_too_large: "Событие больше 8 МиБ",
 };
@@ -13,6 +13,11 @@ function node(tag, parent, text) {
 }
 
 function trainingStatus(parent, run) {
+  if (run.status === "local" || run.status === "archived") {
+    const states = {queued:"В очереди", running:"Выполняется", finished:"Завершён", failed:"Ошибка", cancelled:"Отменён", paused:"На паузе"};
+    node("small", parent, states[run.training] || (run.status === "archived" ? "Статус неизвестен" : "Без TensorBoard"));
+    return;
+  }
   const available = ["connected", "waiting"].includes(run.status);
   const connection = available ? "connected" : ["source_error", "ssh_error"].includes(run.status) ? "disconnected" : "read error";
   const state = !available && run.training === "running" ? "unknown" : run.training || "unknown";
@@ -21,6 +26,12 @@ function trainingStatus(parent, run) {
   label.title = labels[run.status] + (state === "unknown" ? " · Статус обучения не подтверждён" : "");
   node("span", label, connection + " · ");
   node("b", label, state).dataset.state = state;
+  if (!available && run.updated && Object.values(run.metrics || {}).some(points => points?.length)) {
+    const en = document.documentElement.lang === "en";
+    const date = new Date(run.updated * 1000).toLocaleString(en ? "en" : "ru");
+    node("br", label);
+    node("span", label, (en ? "Cached data from " : "Данные сохранены ") + date);
+  }
 }
 
 function plot(parent, tag, runs, smoothing, pin, showStatus = false) {
@@ -220,6 +231,45 @@ export function experimentsPanel(api, recover) {
         Boolean(source.value && source.value !== row.dataset.host);
     }
   }
+  async function showJournal(run, trigger) {
+    const en = document.documentElement.lang === "en";
+    const dialog = node("dialog", panel);
+    dialog.className = "exp-journal";
+    dialog.setAttribute("aria-labelledby", "exp-journal-title");
+    const header = node("header", dialog);
+    const heading = node("div", header);
+    node("small", heading, en ? "Run report" : "Технический отчёт");
+    node("h2", heading, run.name).id = "exp-journal-title";
+    const close = node("button", header, "×");
+    close.type = "button";
+    close.setAttribute("aria-label", en ? "Close report" : "Закрыть отчёт");
+    close.onclick = () => dialog.close();
+    dialog.onclose = () => {
+      dialog.remove();
+      if (!panel.hidden) (trigger.isConnected ? trigger :
+        [...list.querySelectorAll(".exp-report")].find(el => el.dataset.id === run.id))?.focus();
+    };
+    node("p", dialog, [run.method, run.title, run.id].join(" · ")).className = "exp-journal-context";
+    const body = node("section", dialog, en ? "Loading…" : "Загружаем записи…");
+    body.tabIndex = 0;
+    body.setAttribute("aria-label", en ? "Run history" : "История запуска");
+    dialog.showModal();
+    try {
+      const entries = await api.experimentJournal(project, run.id);
+      if (!dialog.open) return;
+      body.textContent = entries.length ? "" : en ? "No entries for this run yet." : "Для этого запуска пока нет записей.";
+      for (const entry of entries.reverse()) {
+        const article = node("article", body);
+        article.translate = false;
+        node("b", article, entry.actor);
+        const date = new Date(entry.at);
+        node("time", article, date.toLocaleString(en ? "en" : "ru", {dateStyle:"medium", timeStyle:"long"})).dateTime = entry.at;
+        node("p", article, entry.text);
+      }
+    } catch {
+      body.textContent = en ? "Could not load entries. Reopen the report to retry." : "Не удалось загрузить записи. Закройте отчёт и откройте его снова.";
+    }
+  }
   function render() {
     const failed = runs.filter(r => r.host && ["ssh_error", "source_error"].includes(r.status));
     sync.hidden = !failed.length;
@@ -249,9 +299,16 @@ export function experimentsPanel(api, recover) {
       node("small", body, run.method + " / " + run.title).className = "exp-path";
       row.dataset.host = run.host || "Локально";
       if (![...source.options].some(o => o.value === row.dataset.host)) source.add(new Option(row.dataset.host, row.dataset.host));
-      const time = run.updated ? new Date(run.updated * 1000).toLocaleString("ru") : "";
+      const time = run.updated && ["connected", "waiting", "local", "archived"].includes(run.status) ? new Date(run.updated * 1000).toLocaleString("ru") : "";
       trainingStatus(body, run);
       node("small", body, [row.dataset.host, run.status === "connected" ? "" : labels[run.status], time].filter(Boolean).join(" · "));
+      const report = node("button", row, "Отчёт");
+      report.type = "button";
+      report.className = "exp-report";
+      report.dataset.id = run.id;
+      report.setAttribute("aria-label", (document.documentElement.lang === "en" ? "Report · " : "Отчёт · ") + run.name);
+      report.setAttribute("aria-haspopup", "dialog");
+      report.onclick = () => showJournal(run, report);
     }
     if ([...source.options].some(o => o.value === host)) source.value = host;
     filter();
@@ -302,6 +359,7 @@ export function experimentsPanel(api, recover) {
   plots.onpointerout = () => paint();
   const observer = new ResizeObserver(() => paint());
   panel.close = () => {
+    panel.querySelector(".exp-journal[open]")?.close();
     version++;
     clearTimeout(timer);
     observer.disconnect();

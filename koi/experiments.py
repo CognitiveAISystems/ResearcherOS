@@ -1,9 +1,13 @@
 """Card-scoped TensorBoard scalar reader. Only the local CLI registers sources."""
 import argparse
 from contextlib import contextmanager, closing
+from datetime import datetime, timezone
+from uuid import uuid4
 import hashlib
 import json
 import math
+import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -156,9 +160,12 @@ def parse(data, run, points):
 
 
 def refresh(row):
+    if row["folder"] is None or row["status"] == "archived":
+        return
     offsets = json.loads(row["offsets"])
     points = []
     state = None
+    transitions = []
     try:
         chunks, state = read_source(row["host"], row["folder"], offsets)
         for name, inode, pos, data in chunks:
@@ -177,19 +184,29 @@ def refresh(row):
             offsets, points = json.loads(row["offsets"]), []
         now = time.time()
         changed = db.execute("""UPDATE runs SET offsets=?, status=?, checked=?, updated=?
-            WHERE id=? AND offsets=? AND checked IS ?""",
+            WHERE id=? AND status!='archived' AND offsets=? AND checked IS ?""",
             (json.dumps(offsets), status, now, now if points else row["updated"],
              row["id"], row["offsets"], row["checked"]))
         if changed.rowcount:
+            if status != row["status"]:
+                transitions.append("Источник метрик · " + status)
             if state in STATES:
+                previous = db.execute("SELECT state FROM training_state WHERE run=?", (row["id"],)).fetchone()
+                if not previous or previous[0] != state:
+                    transitions.append("Статус запуска · " + state)
                 db.execute("INSERT OR REPLACE INTO training_state VALUES (?,?,?)", (row["id"], state, now))
             db.executemany("INSERT OR REPLACE INTO points VALUES(?,?,?,?)", points)
+    if transitions:
+        try:
+            journal(row["project"], row["id"], actor="ResearcherOS", note="\n".join(transitions))
+        except (OSError, KeyError, ValueError, sqlite3.Error):
+            logging.warning("Could not save status for experiment %s", row["id"])
 
 
 def collect():
     while not STOP.is_set():
         with database() as db:
-            rows = db.execute("SELECT * FROM runs ORDER BY checked").fetchall()
+            rows = db.execute("SELECT * FROM runs WHERE folder IS NOT NULL AND status!='archived' ORDER BY checked").fetchall()
         for row in rows:
             if STOP.is_set():
                 return
@@ -240,7 +257,37 @@ def snapshot(project, selected=None, metric=None, history=True, *, chart_runs=No
         return result
 
 
-def attach(project, card, name, folder, host=""):
+def journal(project, run, *, note=None, actor="Агент", card=None, connection=None):
+    """The database supplies the run identity. Never accept a path from the reader."""
+    from contextlib import nullcontext
+    from koi.adapters.paths import koi_root
+    with (database() if connection is None else nullcontext(connection)) as db:
+        if note is not None and connection is None:
+            db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT card,name FROM runs WHERE project=? AND id=?", (project, run)).fetchone()
+        if not row or not re.fullmatch("[0-9a-f]{16}", run) or (card is not None and row["card"] != card):
+            raise ValueError("Запуск не найден")
+        root = koi_root(project).resolve()
+        folder = root / "run-journals"
+        path = folder / (run + ".jsonl")
+        if folder.is_symlink() or path.is_symlink():
+            raise ValueError("Недопустимый путь журнала")
+        if note is not None:
+            if not isinstance(note, str) or not note.strip() or len(note) > 16000:
+                raise ValueError("Нужна запись длиной до 16 000 символов")
+            entry = dict(at=datetime.now(timezone.utc).isoformat(), actor=actor[:100],
+                         run=run, card=row["card"], name=row["name"], text=note.strip())
+            folder.mkdir(exist_ok=True)
+            with path.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            return entry
+        if not path.exists():
+            return []
+        with path.open(encoding="utf-8") as file:
+            return [json.loads(line) for line in file if line.strip()]
+
+
+def attach(project, card, name, folder, host="", *, attempt=None):
     from koi.adapters.repository import load_project
     from koi.adapters.paths import code_root
     tree = load_project(project, sync_reports=False)
@@ -249,20 +296,45 @@ def attach(project, card, name, folder, host=""):
         raise ValueError("Карточка не найдена в проекте")
     board, item = matches[0]
     method = next((n.title for n in tree.nodes if n.id == board.owner_node_id), board.id)
-    if host:
+    if folder is None:
+        if host:
+            raise ValueError("Для удалённого источника нужна папка")
+    elif host:
         ssh_args(host)
         if not folder.startswith(("/", "~/")):
             raise ValueError("Нужен абсолютный путь на сервере")
     else:
         folder = str((code_root(project) / Path(folder).expanduser()).resolve())
-    key = hashlib.sha256(json.dumps([project, card, host, folder]).encode()).hexdigest()[:16]
+    identity = [project, card, host, folder]
+    if attempt:
+        identity.append(attempt)
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
+    if folder is None and not attempt:
+        key = uuid4().hex[:16]
     with database() as db:
-        db.execute("""INSERT INTO runs(id,project,card,title,method,name,host,folder)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-            name=excluded.name,title=excluded.title,method=excluded.method""",
-            (key, project, card, item.title, method, name, host, folder))
+        db.execute("BEGIN IMMEDIATE")
+        previous = None
+        if folder is not None:
+            previous = db.execute("""SELECT id, offsets FROM runs WHERE project=? AND card=?
+                AND host=? AND folder=? AND status!='archived'""", (project,card,host,folder)).fetchone()
+            if previous and not attempt:
+                key = previous["id"]
+        created = not db.execute("SELECT 1 FROM runs WHERE id=?", (key,)).fetchone()
+        if created and previous:
+            db.execute("UPDATE runs SET status='archived' WHERE id=?", (previous["id"],))
+        db.execute("""INSERT INTO runs(id,project,card,title,method,name,host,folder,status,offsets)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            name=excluded.name,title=excluded.title,method=excluded.method WHERE status!='archived'""",
+            (key, project, card, item.title, method, name, host, folder, "local" if folder is None else "waiting",
+             previous["offsets"] if previous else "{}"))
         row = db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
-    refresh(row)
+        if created:
+            source = f"{host or 'Локально'} · {folder}" if folder else "Локальный запуск без TensorBoard"
+            if previous:
+                source += f". Предыдущий запуск {previous['id']}"
+            journal(project, key, actor="ResearcherOS", note=f"Зарегистрирован запуск «{name}». {source}", connection=db)
+    if folder is not None:
+        refresh(row)
     return snapshot(project, [key], history=False)
 
 
@@ -324,13 +396,32 @@ def append_charts(project, card, metrics, ids, smoothing):
     return config
 
 
+def set_state(project, run, state, card=None):
+    if state not in STATES:
+        raise ValueError("Неизвестный статус запуска")
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("SELECT state FROM training_state WHERE run=?", (run,)).fetchone()
+        changed = db.execute("""INSERT OR REPLACE INTO training_state
+            SELECT id,?,? FROM runs WHERE project=? AND id=? AND (? IS NULL OR card=?)""",
+            (state, time.time(), project, run, card, card))
+        if not changed.rowcount:
+            raise ValueError("Запуск не найден")
+        if not previous or previous[0] != state:
+            journal(project, run, actor="ResearcherOS", note="Статус запуска · " + state, connection=db)
+    return snapshot(project, [run], history=False)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["discover","attach","status","metrics","compare","detach","login","sync","panel","report","state"])
+    parser.add_argument("operation", choices=["begin","journal","discover","attach","status","metrics","compare","detach","login","sync","panel","report","state"])
     parser.add_argument("project")
     parser.add_argument("--state", choices=STATES)
     parser.add_argument("--card")
+    parser.add_argument("--note")
+    parser.add_argument("--actor", default="Агент")
     parser.add_argument("--name")
+    parser.add_argument("--attempt")
     parser.add_argument("--dir")
     parser.add_argument("--host", default="")
     parser.add_argument("--run", action="append")
@@ -342,15 +433,23 @@ def main(argv=None):
     try:
         if a.operation == "login":
             return subprocess.call(ssh_args(a.host) + ["-M", "-fN", "-o", "ControlPersist=30m", a.host])
-        if a.operation == "state":
+        if (os.getenv("KOI_EXPERIMENT_TURN")
+                and (a.operation in ("begin","journal","state") or (a.operation=="attach" and not a.host))
+                and not (a.operation=="journal" and a.note is None)):
+            from koi.agent_chat.research_tools import request
+            result = request(os.environ["KOI_EXPERIMENT_TURN"], "experiment_record", vars(a), require_host=True)
+        elif a.operation == "begin":
+            if not a.card or not a.name or a.host or a.dir:
+                parser.error("begin requires --card and --name only")
+            result = attach(a.project, a.card, a.name, None, attempt=a.attempt)
+        elif a.operation == "journal":
+            if not a.run or len(a.run) != 1:
+                parser.error("journal requires one --run")
+            result = journal(a.project, a.run[0], note=a.note, actor=a.actor, card=a.card)
+        elif a.operation == "state":
             if not a.state or not a.run or len(a.run) != 1:
                 parser.error("state requires one --run and --state")
-            with database() as db:
-                changed = db.execute("""INSERT OR REPLACE INTO training_state
-                    SELECT id,?,? FROM runs WHERE project=? AND id=?""", (a.state, time.time(), a.project, a.run[0]))
-                if not changed.rowcount:
-                    raise ValueError("Запуск не найден")
-            result = snapshot(a.project, a.run, history=False)
+            result = set_state(a.project, a.run[0], a.state, a.card)
         elif a.operation == "panel":
             result = panel(a.project, pin=a.pin, unpin=a.unpin, smoothing=a.smoothing)
         elif a.operation == "report":
@@ -366,7 +465,7 @@ def main(argv=None):
         elif a.operation == "attach":
             if not all([a.card, a.name, a.dir]):
                 parser.error("--card --name --dir required")
-            result = attach(a.project, a.card, a.name, a.dir, a.host)
+            result = attach(a.project, a.card, a.name, a.dir, a.host, attempt=a.attempt)
         elif a.operation == "sync":
             result = sync(a.project)
         elif a.operation == "detach":
@@ -380,7 +479,7 @@ def main(argv=None):
                 result = {"detached": bool(deleted.rowcount)}
         else:
             result = snapshot(a.project, a.run, a.metric[0] if a.metric else None, a.operation != "status")
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         parser.error(str(error) or "Проверь SSH и доступ к папке")
     print(json.dumps(result, ensure_ascii=False))
     return 0

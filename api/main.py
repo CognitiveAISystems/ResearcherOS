@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from koi import experiments
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -45,6 +45,14 @@ for router in (
     app.include_router(router)
 
 
+@app.get("/projects/{project_id}/experiments/{run_id}/journal")
+def experiment_journal(project_id: str, run_id: str):
+    try:
+        return experiments.journal(project_id, run_id)
+    except (ValueError, KeyError, OSError):
+        raise HTTPException(404, "Не удалось открыть журнал запуска") from None
+
+
 @app.get("/projects/{project_id}/experiments/panel")
 def experiment_panel(project_id: str):
     return experiments.panel(project_id)
@@ -80,10 +88,14 @@ def _startup() -> None:
 
     resume_pending()
     experiments.start()
+    from koi.agent_chat import workflows
+    workflows.start()
 
 
 @app.on_event("shutdown")
 def _shutdown() -> None:
+    from koi.agent_chat import workflows
+    workflows.STOP.set()
     experiments.STOP.set()
     from koi.agent_chat.interrupt import interrupt_open_turns
 

@@ -143,6 +143,14 @@ def experiments_context(project_id=None):
                                       else [sys.executable, "-m", "koi.experiments"]),
               "experiments_project": project_id,
               "experiments_help": (
+                  "For each authorized experiment run (including local CPU work and failed runs), keep a separate technical journal. "
+                  "Use attach for TensorBoard, otherwise begin PROJECT --card CARD --name NAME once. Use --attempt UNIQUE_ID for every new execution, including retries, even with the same folder. "
+                  "Use a fresh log directory if possible and a distinct display name. Register before execution. "
+                  "Reuse the attempt key and returned journal ID only within that execution. Monitoring is not a retry. "
+                  "Append with journal PROJECT --card CARD --run ID --actor ROLE --note TEXT at each milestone. "
+                  "Record setup, commands, environment, verified job IDs, status, resources, decisions, failures, fixes, verification and artifacts. "
+                  "Never store secrets or raw output. In read-only mode do not write. Keep the card report scientific: "
+                  "goal, metrics, design, checklist, results before conclusions. Never paste the operational timeline there. "
                   "For authorized training or TensorBoard monitoring use experiments_command in engine_root. "
                   "For every authorized training with logging automatically attach EACH run to its card "
                   "without waiting for a separate graph request. Use the existing writer or enable TensorBoard. "

@@ -193,6 +193,10 @@ def codex_launch(allow_edits, output, env, *, argv=None, cwd=None, sandbox=None)
             _codex_writes.reset(token)
 
 
+def current_card():
+    return (_chat.get() or {}).get("card_id")
+
+
 def writable_directories():
     scope = _active.get()
     if scope is None:

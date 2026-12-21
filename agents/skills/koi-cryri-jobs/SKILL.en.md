@@ -7,6 +7,9 @@ description: Manage Cryri and MLSpace jobs across projects. Required for submiss
 
 Follow workspace and project `AGENTS.md` and use `ponytail` for code.
 
+
+For every run follow [the journal procedure](../koi-execute-card/SKILL.en.md#card-report-and-run-journal). Keep technical history in the run journal, current status in Monitor and scientific results in the card report.
+
 ## Registry and ownership
 
 Before any operation read `tree/cryri-jobs.json` under `/Users/zoya/projects/research/ReseachOS`.
@@ -46,7 +49,7 @@ Backfill confirmed legacy runs only from real receipts and label missing monitor
    `CRYRI_GPU_SAMPLE {json}` to stdout for `cryri logs` and persistent shared JSONL.
    Never substitute queue length or KV cache occupancy. Record any monitoring gap and reason.
 6. Immediately record the exact ID, actual pending/running status, name, comment,
-   resources and paths in the registry and same card and report. If submission is
+   resources and paths in the registry and the run journal of that card. If submission is
    uncertain retain the receipt and check the service list before any retry.
 7. Use `automation_update` to maintain one 20-minute heartbeat for pending jobs and
    cancel_requested entries. Update the registry and cards each time. Announce transitions
@@ -104,7 +107,7 @@ Every **5 hours** for running jobs:
    Use `cryri kill` only on approved IDs. Follow project dependency rules and leave
    unrelated servers alone.
 5. Immediately record cancellation and receipt. Maintain the 20-minute heartbeat until
-   terminal status. Update registry, same card and report with outcome, reason and
+   terminal status. Update registry, card monitor and run journal with outcome, reason and
    artifacts. Retain history. Never mark done while another job on this card is active.
 
 ## Helpers

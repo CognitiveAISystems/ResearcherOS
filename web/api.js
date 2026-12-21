@@ -89,6 +89,7 @@ async function api(path, options = {}) {
 }
 
 export const KoiApi = {
+  experimentJournal: (projectId, runId) => api(`/projects/${encodeURIComponent(projectId)}/experiments/${encodeURIComponent(runId)}/journal`),
   experimentPanel: projectId => api(`/projects/${encodeURIComponent(projectId)}/experiments/panel`),
   getExperiments: (projectId, charts) => {
     const params = new URLSearchParams();

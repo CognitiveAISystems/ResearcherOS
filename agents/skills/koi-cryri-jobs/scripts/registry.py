@@ -77,7 +77,7 @@ def table(data):
     return '\n'.join(lines) + '\n'
 
 
-def update(path, patch=None):
+def update(path, patch=None, *, scope=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix('.lock').open('a') as lock:
@@ -86,6 +86,10 @@ def update(path, patch=None):
         if patch is not None:
             job_id = patch['job_id']
             current = next((j for j in data['jobs'] if j['job_id'] == job_id), None)
+            if scope is not None:
+                for record in (patch, current):
+                    if record is not None and (record.get('project'),record.get('card')) != scope:
+                        raise ValueError('Job outside current card')
             row = dict(current or {}, **patch)
             if row['status'] in {'completed', 'failed', 'cancelled'} and not row.get('stopped_at'):
                 previous_terminal = current and current['status'] in {'completed', 'failed', 'cancelled'}
