@@ -737,3 +737,29 @@ def test_checkout_uses_current_worktree_branch_and_handles_detached_head(state, 
     subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach"], check=True)
     assert code_checkout("demo")["code_branch"] is None
     assert "ветку" in code_checkout("demo")["code_action_required"]
+
+
+def test_active_chats_follow_turns_across_scopes(state, monkeypatch):
+    from koi.agent_chat import approvals, acp_client, research
+    monkeypatch.setattr(research, "PATH", state / "runs.db")
+    monkeypatch.setattr(acp_client, "snapshot", lambda cid: None)
+    decisions = {}
+    monkeypatch.setattr(approvals, "snapshot", decisions.get)
+    first, second = [chats.create("a", "board", "card") for _ in range(2)]
+    general = chats.create()
+    turns = [queue.enqueue_question(row["project_id"], "Запрос", conversation_id=row["id"])
+             for row in (first, second, general)]
+
+    def active():
+        return {r["id"]: r for r in chats.list_conversations(active_only=True)}
+
+    assert not active()
+    for turn in turns:
+        queue.mark_processing(turn["id"])
+    assert set(active()) == {first["id"], second["id"], general["id"]}
+    queue.submit_answer(turns[0]["id"], "Готово")
+    queue.clear_processing_pid(turns[1]["id"])
+    assert set(active()) == {general["id"]}
+    decisions[second["id"]] = {"item_id": turns[1]["id"], "permission": {"id": "p"}}
+    assert active()[second["id"]]["waiting"]
+    assert chats.messages(first["id"])[0]["answer"] == "Готово"

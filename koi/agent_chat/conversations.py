@@ -56,7 +56,20 @@ def ensure_git_chats(project_ids):
             _save(rows)
 
 
-def list_conversations(project_id=None, board_id=None, card_id=None):
+def _visible_messages():
+    # Keep prior Git reviews in the audit history, but expose a single live summary.
+    items = queue._load()
+    latest = {}
+    for item in items:
+        if item.get("purpose") == "git_notice":
+            cid = item_conversation(item)
+            if cid not in latest or item["enqueued_at"] > latest[cid]["enqueued_at"]:
+                latest[cid] = item
+    return [item for item in items if item.get("purpose") != "git_notice"
+            or latest[item_conversation(item)] is item]
+
+
+def list_conversations(project_id=None, board_id=None, card_id=None, *, active_only=False):
     with LOCK:
         stored = _load()
         rows = {r["id"]: {**r, "pending": False, "agent_active": False,
@@ -64,7 +77,8 @@ def list_conversations(project_id=None, board_id=None, card_id=None):
         explicit_paths = {r["id"] for r in stored if "knowledge_paths" in r}
         answer_times = {}
         preview_times = {}
-        for item in sorted(queue._load(), key=lambda i: i["enqueued_at"]):
+        messages = sorted(_visible_messages(), key=lambda i: i["enqueued_at"])
+        for item in messages:
             cid = item_conversation(item)
             if cid not in rows:
                 rows[cid] = {"id": cid, "project_id": item["project_id"],
@@ -113,11 +127,47 @@ def list_conversations(project_id=None, board_id=None, card_id=None):
             row["unread_count"] = sum(timestamp > row["read_through"] for timestamp in answer_times.get(row["id"], []))
         if migrated:
             _save(stored)
-        return sorted((r for r in rows.values()
+        result = sorted((r for r in rows.values()
             if (project_id is None or r["project_id"] == project_id)
             and (board_id is None or r.get("board_id") == board_id)
             and (card_id is None or r.get("card_id") == card_id)),
             key=lambda r: r.get("updated_at", r["created_at"]), reverse=True)
+    return _active_chats(result, messages) if active_only else result
+
+
+def _active_chats(rows, messages):
+    from koi.agent_chat import acp_client, approvals, workflows
+    from koi.agent_chat.interrupt import live_for
+
+    pending = {row["id"]: row for row in rows if row["pending"] and not row.get("archived")}
+    active = {}
+    for item in messages:
+        cid = item_conversation(item)
+        if cid not in pending or item["status"] == "answered":
+            continue
+        session = acp_client.snapshot(cid)
+        if session and session["item_id"] != item["id"]:
+            continue
+        consent = approvals.snapshot(cid)
+        waiting = bool((consent and consent["item_id"] == item["id"]) or (session or {}).get("permission"))
+        if not waiting and not session and item["status"] != "processing":
+            continue
+        progress = session or live_for(item)
+        if (not progress and not waiting) or (progress or {}).get("cancelled"):
+            continue
+        active[cid] = dict(pending[cid], active_id=item["id"], waiting=waiting,
+                           preview=((progress or {}).get("text") or item["question"])[:240])
+    cycles = workflows.active_by_chat()
+    for row in rows:
+        cid = row["id"]
+        flow = cycles.get(cid)
+        if not flow or row.get("archived"):
+            continue
+        chat = active.setdefault(cid, dict(row, active_id=flow["item"], preview=flow["plan"]["title"]))
+        chat["cycle"] = flow["state"]
+        chat["waiting"] = chat.get("waiting", False) or any(
+            node["state"] in ("approval", "question") for node in flow["nodes"].values())
+    return [active[row["id"]] for row in rows if row["id"] in active]
 
 
 def find(cid):
@@ -175,7 +225,7 @@ def update(cid, **fields):
 
 
 def messages(cid):
-    return sorted((i for i in queue._load() if item_conversation(i) == cid),
+    return sorted((i for i in _visible_messages() if item_conversation(i) == cid),
                   key=lambda i: i["enqueued_at"], reverse=True)
 
 

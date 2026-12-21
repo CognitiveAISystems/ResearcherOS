@@ -131,3 +131,28 @@ def test_process_check_preserves_live_child_and_detects_exit():
             child.wait(timeout=5)
         assert not pid_alive(child.pid)
         assert not research._process_start(child.pid)
+
+
+def test_chat_has_one_coordinator_across_turns(tmp_path, monkeypatch):
+    monkeypatch.setattr(research, "PATH", tmp_path / "runs.sqlite3")
+    monkeypatch.setattr(agent_chat_activity, "ACTIVITY_DIR", tmp_path / "activity")
+    for i in range(4):
+        run = research.create_run("chat", f"aq-{i}", "demo", "Question")
+        parent = research.register(run, "Координатор", str(i), "codex")
+        research.update(parent, "running" if i==2 else "completed", f"turn {i}")
+        row, = research.chat_participants("chat")
+        assert row["id"] == research.CHAT_COORDINATOR
+        if i==2:
+            active = parent
+    assert row["status"]=="running" and row["task"]=="2"
+    child = research.register(row["run_id"], "Координатор", "independent", "codex", parent_id=active)
+    research.update(child, "completed", "child")
+    research.update(active, "completed", "finished")
+    row, separate = research.chat_participants("chat")
+    assert separate["id"] == child
+    assert row["task"]=="3" and row["status"]=="completed"
+    assert len(research.participants("chat"))==5
+    assert [e["message"] for e in research.chat_events("chat", row["id"])] == [
+        "turn 0", "turn 1", "turn 2", "turn 3", "finished"]
+    assert not research.chat_events("other",row["id"])
+    assert research.chat_events("chat",child)[0]["message"]=="child"

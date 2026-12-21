@@ -135,7 +135,44 @@ def participants(conversation_id):
     reconcile(conversation_id)
     with _db() as db:
         return [dict(row) for row in db.execute(
-            "SELECT p.*,r.project_id FROM participants p JOIN runs r ON r.id=p.run_id WHERE r.conversation_id=? ORDER BY r.created_at,p.rowid", (conversation_id,))]
+            "SELECT p.*,r.project_id,json_extract(r.metadata, '$.workflow') AS workflow_id FROM participants p JOIN runs r ON r.id=p.run_id WHERE r.conversation_id=? AND (p.parent_id IS NOT NULL OR json_extract(r.metadata, '$.workflow') IS NULL) ORDER BY r.created_at,p.rowid", (conversation_id,))]
+
+
+CHAT_COORDINATOR = 'chat-coordinator'
+
+
+def chat_participants(conversation_id):
+    """Keep per-turn permissions and run identities separate from the chat roster."""
+    rows = participants(conversation_id)
+    roster = []
+    coordinator = None
+    priority = {'running': 3, 'waiting': 2, 'pending': 1}
+    for row in rows:
+        if row['role'] != 'Координатор' or row['parent_id'] or row['workflow_id']:
+            roster.append(row)
+            continue
+        if coordinator is None:
+            coordinator = {}
+            roster.append(coordinator)
+        if priority.get(row['status'], 0) >= priority.get(coordinator.get('status'), 0):
+            coordinator.update(row, id=CHAT_COORDINATOR)
+    return roster
+
+
+def chat_events(conversation_id, agent_id):
+    if agent_id != CHAT_COORDINATOR:
+        return events(conversation_id, agent_id)
+    if not PATH.exists():
+        raise KeyError(agent_id)
+    with _db() as db:
+        return [dict(row) for row in db.execute("""
+            SELECT id,at,message FROM (
+                SELECT e.id,e.at,e.message FROM events e
+                JOIN participants p ON p.id=e.agent_id JOIN runs r ON r.id=p.run_id
+                WHERE r.conversation_id=? AND p.parent_id IS NULL AND p.role='Координатор'
+                  AND json_extract(r.metadata,'$.workflow') IS NULL
+                ORDER BY e.id DESC LIMIT 200
+            ) ORDER BY id""", (conversation_id,))]
 
 
 def events(conversation_id, agent_id):
