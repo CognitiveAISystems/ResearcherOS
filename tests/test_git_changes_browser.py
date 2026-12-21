@@ -28,10 +28,16 @@ async def smoke(url, mount, remote):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.route("https://**/*", lambda route: route.abort())
+        await page.add_init_script('localStorage.setItem("koi-language", "ru")')
         await page.goto(url + "?desktop=1", wait_until="networkidle")
-        report = mount.koi_root / "reports" / "check.md"
+        unlinked = mount.koi_root / "reports" / "check.md"
+        unlinked.parent.mkdir(exist_ok=True)
+        unlinked.write_text("Unpublished")
+        report = mount.koi_root / "paper" / "check.md"
         report.parent.mkdir(exist_ok=True)
         report.write_text("# Проверка\n\nДобавлен результат проверки.\n")
+        project = mount.koi_root / "project.md"
+        project.write_text(project.read_text().replace("Проверка памяти", "Расход памяти"))
         response = await page.request.patch(url + 'api/projects/demo/boards/b/cards/c-memory',
                                             data={"column_id": "done"})
         assert response.ok, await response.text()
@@ -40,15 +46,31 @@ async def smoke(url, mount, remote):
             response = await page.request.get(url + 'api/agent-conversations?project_id=demo')
             data = await response.json()
             chat = next((r for r in data.get('items', []) if r.get('kind') == 'git_sync'
-                         and r.get('git_digest_version') == changes.NOTICE_VERSION and not r['pending']), None)
+                         and r.get('git_panel', {}).get('outgoing') and r.get('git_digest_version') == changes.NOTICE_VERSION and not r['pending']), None)
             if chat:
                 break
             await asyncio.sleep(.1)
         assert chat, 'Git notice was not delivered to the tree chat'
+        for scope in ({"kind": "experiments"}, {"kind": "knowledge", "document_path": "note.md"},
+                      {"kind": "canvas"}, {"kind": "paper", "paper_slug": "draft"},
+                      {"kind": "literature_chat", "review_id": "paper-review"}):
+            result = await page.request.get(url + "api/agent-conversations", params={
+                **scope, "include_git": "true", "project_id": "demo"})
+            matches = [row for row in (await result.json())["items"] if row["kind"] == "git_sync"]
+            assert [row["id"] for row in matches] == [chat["id"]]
+            assert await page.evaluate("""async ([scope, chat]) => {
+                const {ChatConversations} = await import('/chat-conversations.js');
+                const controller = {main: true, contextScope: {...scope, project_id: 'demo'}};
+                const accepts = row => ChatConversations.prototype.acceptsScope.call(controller, row);
+                return accepts(chat) && !accepts({...chat, project_id:'another'});
+            }""", [scope, chat])
         button = page.locator(f'button.conversation-entry[data-conversation="{chat["id"]}"]')
         await button.wait_for(state='attached')
         if not await button.is_visible():
             await page.locator('.research-chat-section-toggle').filter(has_text="Проверка Git").click()
+        assert await button.locator('strong').count() == 2
+        assert 'Входящие' in await button.inner_text() and 'Изменено' in await button.inner_text()
+        assert 'Старая подробная сводка' not in await button.inner_text()
         await button.click()
         controls = page.locator('#agent-chat-panel .conversation-controls')
         await page.locator('#agent-chat-log').get_by_text('В отчёте добавлен результат проверки.').wait_for()
@@ -63,31 +85,43 @@ async def smoke(url, mount, remote):
         changes.stop()
         out = ROOT / '.run/ui-screenshots/git-changes'
         out.mkdir(parents=True, exist_ok=True)
+        bar = page.locator('#git-chat-status')
+        await bar.wait_for()
+        local = {f["path"] for files in chat["git_panel"]["areas"].values() for f in files if f["direction"] == "local"}
+        assert local
+        assert await bar.locator("strong").all_text_contents() == ["0", "0", str(len(local))]
+        top = (await bar.bounding_box())["y"]
+        await page.locator("#agent-chat-log").evaluate("el => el.scrollTop = 0")
+        assert (await bar.bounding_box())["y"] == top
         for theme in ('light', 'dark'):
             await page.evaluate('(theme) => document.documentElement.dataset.theme = theme', theme)
             await page.wait_for_timeout(300)
             await page.screenshot(path=str(out / f'{theme}.png'))
+        panel = page.locator("#git-dock")
+        assert "reports/check.md" not in local and "paper/check.md" in local
+        assert "paper/check.md" not in await panel.inner_text()
+        assert await panel.locator("details[open] summary").first.inner_text()
+        assert await panel.locator("details:not([open]).git-new").count()
+        await panel.get_by_text("Статья", exact=True).click()
+        line = panel.locator('details').filter(has_text="Статья").locator('li').first
+        await line.scroll_into_view_if_needed()
+        await page.wait_for_timeout(1600)
+        assert "git-new" not in (await line.get_attribute("class") or "")
+        await panel.get_by_text("Статья", exact=True).click()
         report.write_text("# Проверка\n\nРезультат уточнён после предложения.\n")
-        panel = page.locator(".git-request").filter(has_text="Отправить в Git").last
         push = panel.locator('[data-git-action="push"]')
         assert await push.is_disabled()
-        assert "Проверить сокращение памяти" in await panel.locator("li strong").first.inner_text()
-        await panel.get_by_role("checkbox", name="Выбрать все").check()
-        assert await panel.locator("input:checked").count() == await panel.locator("input").count()
-        await panel.get_by_role("checkbox", name="Выбрать все").uncheck()
-        assert await panel.locator("input:checked").count() == 0
-        assert await push.is_disabled()
-        await panel.locator('[data-git-unit]').first.check()
+        card = panel.locator('[data-git-unit="b%2Fc-memory"]')
+        await card.check()
         await push.click()
         await page.wait_for_function("document.querySelector('#agent-chat-log').textContent.includes('Появились новые правки')")
         assert git(mount.repo_root, 'rev-parse', 'HEAD') == before
-        for checkbox in await panel.locator('[data-git-unit]').all():
-            await checkbox.check()
+        await card.check()
         await push.click()
         await page.get_by_role("status").filter(has_text="Идёт синхронизация с Git").wait_for()
         await page.get_by_role('status').filter(has_text='Изменения отправлены в Git').wait_for()
         await page.locator(".git-sync-progress").wait_for(state="detached")
-        assert await page.locator("[data-git-unit]").count() == 0
+        assert await card.count() == 0
         assert await page.locator("#agent-chat-log .agent-chat-empty").count() == 0
         assert await page.locator(".git-operation-result").last.evaluate("""el => {
             const r = el.getBoundingClientRect(), log = el.closest('#agent-chat-log').getBoundingClientRect();
@@ -97,7 +131,8 @@ async def smoke(url, mount, remote):
         assert committed != before
         assert git(remote, 'rev-parse', 'koi/research') == committed
         assert "reports/check.md" not in git(remote, "ls-tree", "-r", "koi/research")
-        assert report.exists()
+        assert "paper/check.md" not in git(remote, "ls-tree", "-r", "koi/research")
+        assert report.exists() and unlinked.exists()
         # Remove the local fixture before testing a full pull into a clean tree.
         report.unlink()
         git(mount.repo_root, "restore", "koi-structure")
@@ -114,15 +149,31 @@ async def smoke(url, mount, remote):
         incoming = changes.notify(mount, changes.snapshot(mount))
         changes.process(incoming)
         await page.reload(wait_until="networkidle")
-        await page.locator(f'button.conversation-entry[data-conversation="{chat["id"]}"]').click()
+        await page.locator(".canvas-git-alert").wait_for(state="attached")
+        alert = page.locator(".canvas-git-alert")
+        await page.mouse.move(0, 0)
+        await page.emulate_media(reduced_motion="no-preference")
+        assert await alert.evaluate("el => getComputedStyle(el).animationName") == "git-incoming-pulse"
+        await page.emulate_media(reduced_motion="reduce")
+        assert await alert.evaluate("el => getComputedStyle(el).animationName") == "none"
+        await page.emulate_media(reduced_motion="no-preference")
+        await alert.click()
+        await bar.get_by_text("1", exact=True).wait_for()
+        await page.mouse.move(0, 0)
+        await page.wait_for_timeout(550)
+        await page.screenshot(path=str(out / "incoming.png"))
         await page.get_by_role("button", name="Проверить изменения").click()
         await page.locator("#agent-chat-log").get_by_text("Проверка завершена. Входящих коммитов: 1.").wait_for()
-        pull = page.locator(".git-request").filter(has_text="Получить из Git").last
+        pull = panel
         assert await pull.get_by_text("Анна").is_visible()
         assert await pull.locator("input").count() == 0
         await pull.get_by_role("button", name="Получить все · 1").click()
         await page.get_by_role("status").filter(has_text="Идёт синхронизация с Git").wait_for()
         await page.locator("#agent-chat-log").get_by_text("Изменения получены из Git").wait_for()
+        await page.locator(".canvas-git-alert").wait_for(state="detached")
+        remaining = changes.snapshot(mount)["panel"]["areas"]
+        paths = {f["path"] for files in remaining.values() for f in files if f["direction"] == "local"}
+        assert await bar.locator("strong").all_text_contents() == ["0", "0", str(len(paths))]
         assert "Входящий результат" in (mount.koi_root / "research.json").read_text()
         assert not errors, errors
         await browser.close()

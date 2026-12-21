@@ -3225,7 +3225,9 @@ function renderLabMindmap(options = {}) {
       hide.setAttribute("aria-label", `${hide.title}: ${region.title}`);
       hide.innerHTML = '<span class="liquid-icon liquid-icon--Hide" aria-hidden="true"></span>';
       hide.onclick = () => void setTreeArchived(placement.project.id, true);
+      actions.dataset.gitProject = placement.project.id;
       actions.append(tool, hide);
+      updateTreeGitAlert(actions);
       layer.append(actions);
     }
 
@@ -9141,82 +9143,163 @@ const gitPublishLabel = "Создать ветку и отправить";
 const gitSelection = new Set();
 const gitSubmitting = new Map();
 
-function gitPanelHtml(row, hasResult) {
+let gitView = {};
+const gitScopeArea = {experiments: "Эксперименты", paper: "Статья", canvas: "Холст",
+  literature_chat: "Литература", knowledge: "База знаний"};
+
+function gitPanelHtml(row) {
   const panel = row.git_panel;
-  if (!panel) return `<p class="agent-chat-empty">${escapeHtml(row.git_error || "Проверяем состояние Git…")}</p>`;
-  const selectionKey = JSON.stringify([row.id, row.git_snapshot]);
+  if (!panel) return escapeHtml(row.git_error || "Проверяем состояние Git…");
+  const scope = mainConversations.contextScope || {};
+  const area = gitScopeArea[scope.kind] || "Дерево";
+  const key = JSON.stringify([row.id, scope]);
+  const selectionKey = JSON.stringify([row.id, row.git_snapshot, panel.plans?.map(p => p.id)]);
   if (gitSelectionToken !== selectionKey) {
     gitSelection.clear();
     gitSelectionToken = selectionKey;
   }
-  const pending = agentChatItems.find(item => item.conversation_id === row.id &&
-    item.status !== "answered" && (Array.isArray(item.git_selection) ||
-      (item.purpose === "git_chat" && ["Объединить изменения", "Проверить изменения"].includes(item.question))));
-  if (gitSubmitting.has(row.id) || pending) {
-    return '<section class="git-request git-sync-progress" role="status"><progress aria-label="Синхронизация с Git"></progress><strong>Идёт синхронизация с Git…</strong></section>';
-  }
+  if (gitView.key !== key) gitView = {key, direction: panel.behind ? "incoming" : "outgoing",
+    filter: scope.card_id ? "card" : scope.board_id ? "method" : "tree", open: new Set([area])};
+  const incoming = gitView.direction === "incoming";
   const busy = gitSubmitting.has(row.id) || row.pending;
-  function entry(item, selectable) {
-    function link(key, title) {
-      if (!key) return escapeHtml(title);
-      const [board, card] = key.split("/");
-      const href = "?" + new URLSearchParams({project: row.project_id, board, card});
-      return `<a class="agent-chat-card-link" data-chat-card-link href="${escapeHtml(href)}">${escapeHtml(title)}</a>`;
-    }
-    const detail = (item.detail || "").trim();
-    const result = detail.match(/^(.{12,95}?[.!?])(?:\s|$)/u)?.[1];
-    const headline = item.questions?.length && item.label !== "Удалён вывод" && result
-      ? result.charAt(0).toLocaleUpperCase("ru") + result.slice(1) : item.title;
-    const body = headline !== item.title ? detail.slice(detail.indexOf(result) + result.length).trim() : detail;
-    const source = headline !== item.title ? link(item.card, item.title) : "";
+  const action = (id, label, disabled) => `<button type="button" class="btn btn-primary" data-git-action="${id}" ${busy || disabled ? "disabled" : ""}>${escapeHtml(label)}</button>`;
+  if (row.git_conflicts && row.git_conflicts === row.git_snapshot)
+    return `<p>Какие версии сохранить при конфликте?</p>${action("merge-local","Локальные")}${action("merge-remote","Входящие")}`;
+  if (gitSubmitting.has(row.id) || agentChatItems.some(i => i.status !== "answered" && i.purpose === "git_chat"))
+    return '<div class="git-sync-progress" role="status"><progress aria-label="Синхронизация с Git"></progress>Идёт синхронизация с Git…</div>';
+  const all = [...(panel.plans || []), ...panel.outgoing.map(item => ({...item, area:"Дерево"}))];
+  const selected = all.filter(item => gitSelection.has(item.id));
+  const history = panel.history?.[gitView.direction] || [];
+  const visible = item => gitView.filter === "tree" || (gitView.filter === "card" ?
+    item.card === scope.board_id + "/" + scope.card_id : item.card?.startsWith(scope.board_id + "/"));
+  const names = [...new Set([area, ...Object.keys(panel.areas || {}), ...all.map(i => i.area)])];
+  const tabs = [["incoming","Входящие"],["outgoing","Исходящие"]].map(([id,label]) =>
+    `<button type="button" data-git-tab="${id}" aria-pressed="${gitView.direction === id}">${label}</button>`).join("");
+  const filter = scope.board_id ? `<select aria-label="Область изменений" data-git-filter>${[["tree","Всё дерево"],["method","Метод"],["card","Карточка"]].filter(([id]) => id !== "card" || scope.card_id).map(([id,label]) =>
+    `<option value="${id}" ${gitView.filter === id ? "selected" : ""}>${label}</option>`).join("")}</select>` : "";
+  let sections = "";
+  for (const name of names) {
+    const index = gitAreaIndex(panel.areas?.[name] || [], incoming);
+    const saved = history.filter(h => h.area === name && visible(h));
+    const drafts = (incoming ? panel.incoming.map(i => ({...i,area:"Дерево"})) : all).filter(i => i.area === name && visible(i));
+    // A single incoming commit owns all card summaries for this area.
+    const items = incoming && saved.length === 1 && drafts.length
+      ? [{...saved[0], label: [saved[0].label || saved[0].detail,
+          ...drafts.map(d => [d.title, d.label || d.detail].filter(Boolean).join(" — "))].filter(Boolean).join(" · ")}]
+      : [...drafts, ...saved];
+    const count = gitView.filter === "tree" ? index.count :
+      new Set(items.flatMap(i => i.paths)).size;
+    const alert = panel.alerts?.[gitView.direction]?.includes(name);
+    if (!count && !items.length && name !== area && !alert) continue;
+    const code = encodeURIComponent(name);
+    const open = gitView.open.has(name);
+    const fileKey = i => row.id + "-" + gitView.direction + "-" + code + "-" + encodeURIComponent(i.id);
+    const revisionOf = i => encodeURIComponent(JSON.stringify([i.title, i.detail, index.revision(i)]));
+    const unread = !open && items.some(i => {
+      try {
+        const seen = localStorage.getItem("git-read:" + fileKey(i));
+        return !seen || seen !== revisionOf(i);
+      } catch { return true; }
+    });
+    const entries = !open ? "" : items.map((i, position) => {
+      const proposed = !incoming && position < drafts.length;
+      const id = encodeURIComponent(i.id);
+      const revision = revisionOf(i);
+      const description = i.label || i.detail || (incoming ? "Входящий коммит" : "Коммит готов к отправке");
+      return `<li data-git-file="${fileKey(i)}" data-revision="${revision}"><label>
+        ${proposed ? `<input type="checkbox" data-git-unit="${id}" ${gitSelection.has(i.id) ? "checked" : ""} ${busy ? "disabled" : ""}>` : ""}
+        <span><strong>${escapeHtml(i.title)}</strong><small>${escapeHtml(description)}</small></span></label></li>`;
+    }).join("");
+    const generate = !incoming && drafts.some(i => i.file_group && !i.card) ?
+      `<button type="button" class="git-generate" title="Сгенерировать разбиение на коммиты" aria-label="Сгенерировать коммиты · ${name}" data-git-action="generate" data-area="${code}" ${busy ? "disabled" : ""}>↻</button>` : "";
+    const badge = drafts.length && !incoming ? `<span class="git-draft-count">${drafts.length} предл.</span>` : "";
+    sections += `<div class="git-zone"><details class="git-area${unread ? " git-new" : ""}${alert && !items.length ? " git-attention" : ""}" data-zone="${code}" ${gitView.open.has(name) ? "open" : ""}>
+      <summary><span>${escapeHtml(name)}</span><b>${count}</b><b>${saved.length || !badge ? saved.length : ""}${badge}</b></summary>
+      ${!open ? "" : entries ? `<ul>${entries}</ul>` : `<p>${alert && gitView.filter !== "tree" ? "Изменения за пределами фильтра" : "Нет изменений"}</p>`}
+      </details>${generate}</div>`;
+  }
+  const problem = panel.wrong_branch ? "Открыта другая ветка." : panel.merging ? "Слияние не завершено." :
+    (incoming ? panel.incoming_problem : panel.history_problem || (panel.behind ? "Сначала получите входящие изменения." : ""));
+  const label = panel.publish_branch ? gitPublishLabel : panel.ahead ? "Отправить все коммиты" : "Отправить";
+  const footer = incoming ? action("pull", "Получить все · " + panel.behind, problem || !panel.behind) :
+    action("push", label, problem || !(selected.length || panel.ahead));
+  const info = incoming ? panel.authors.join(", ") : `Зон ${new Set(selected.map(i => i.area)).size} · Выбрано ${selected.length}`;
+  return `<div class="git-tabs">${tabs}${filter}</div>
+    <div class="git-columns"><span>Область</span><span>Файлы</span><span title="Сохранённые + предложенные">Коммиты</span></div>
+    <div class="git-zones">${sections}</div>
+    ${problem ? `<small class="git-problem">${escapeHtml(problem)}</small>` : ""}
+    <div class="git-footer">${footer}<small>${escapeHtml(info)}</small></div>`;
+}
 
-    return `<li>${selectable ? `<input type="checkbox" data-git-unit="${escapeHtml(item.id)}" aria-label="Отправить: ${escapeHtml(item.title)}" ${gitSelection.has(item.id) ? "checked" : ""} ${busy ? "disabled" : ""}>` : ""}<div><strong>${link(item.card, headline)}</strong><small>${escapeHtml(item.label)}</small>${body && body !== headline ? `<details data-git-detail="${escapeHtml(JSON.stringify([selectable, item.id, item.title]))}"><summary>Подробнее</summary><p>${escapeHtml(body)}</p></details>` : ""}${source}</div></li>`;
+let gitFileObserver;
+const gitReadTimers = new Map();
+const gitVisibleSince = new Map();
+
+function watchGitFiles(log) {
+  gitFileObserver?.disconnect();
+  for (const timer of gitReadTimers.values()) clearTimeout(timer);
+  gitReadTimers.clear();
+  const files = log.querySelectorAll("[data-git-file]");
+  const active = new Set([...files].map(file => file.dataset.gitFile));
+  for (const id of gitVisibleSince.keys()) if (!active.has(id)) gitVisibleSince.delete(id);
+  if (!files.length) return;
+  gitFileObserver = new IntersectionObserver(entries => {
+    for (const {target, intersectionRatio} of entries) {
+      if (!target.isConnected) continue;
+      const {gitFile, revision} = target.dataset;
+      clearTimeout(gitReadTimers.get(target));
+      if (document.hidden || intersectionRatio < 0.6 || !target.classList.contains("git-new")) {
+        gitVisibleSince.delete(gitFile);
+        continue;
+      }
+      if (gitVisibleSince.get(gitFile)?.revision !== revision)
+        gitVisibleSince.set(gitFile, {revision, start: performance.now()});
+      const elapsed = performance.now() - gitVisibleSince.get(gitFile).start;
+      gitReadTimers.set(target, setTimeout(() => {
+        if (document.hidden || !target.isConnected || !target.checkVisibility()) return;
+        try { localStorage.setItem("git-read:" + target.dataset.gitFile, target.dataset.revision); } catch {}
+        gitVisibleSince.delete(gitFile);
+        target.classList.remove("git-new");
+        const area = target.closest("details");
+        area.classList.toggle("git-new", Boolean(area.querySelector("li.git-new")));
+      }, Math.max(0, 1200 - elapsed)));
+    }
+  }, {root: log, threshold: 0.6});
+  for (const file of files) {
+    try { if (localStorage.getItem("git-read:" + file.dataset.gitFile) === file.dataset.revision) continue; } catch {}
+    file.classList.add("git-new");
+    file.closest("details").classList.add("git-new");
+    gitFileObserver.observe(file);
   }
-  const button = (action, label, disabled) => `<button type="button" class="btn btn-primary" data-git-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
-  const blocked = panel.wrong_branch ? "Открыта другая ветка." : panel.merging ? "Завершите слияние перед синхронизацией." : "";
-  if (row.git_conflicts && row.git_conflicts === row.git_snapshot) {
-    return `<section class="git-request"><h3>Какие версии сохранить для конфликтующих файлов?</h3>${button("merge-local", "Локальные версии", busy)} ${button("merge-remote", "Входящие версии", busy)}</section>`;
-  }
-  const check = `<div class="git-selection-tools"><button type="button" class="btn" data-git-action="review" ${busy ? "disabled" : ""}>Проверить изменения</button></div>`;
-  let html = "";
-  if (panel.outgoing.length || panel.commits.length || panel.history_problem) {
-    const reason = blocked || (panel.history_blocked ? escapeHtml(panel.history_problem || "Проверьте историю дерева.") : "") || (panel.behind ? "Сначала объедините входящие изменения." : "");
-    const first = panel.publish_branch;
-    html += `<section class="git-request"><h3>${first ? "Первая отправка в Git" : "Отправить в Git"}</h3>${panel.outgoing.length ? `<div class="git-selection-tools"><label><input type="checkbox" data-git-select ${gitSelection.size === panel.outgoing.length ? "checked" : ""} ${busy ? "disabled" : ""}>Выбрать все</label><small aria-live="polite">Выбрано ${gitSelection.size} из ${panel.outgoing.length}</small></div>` : ""}
-      <ul>${panel.outgoing.map(item => entry(item, true)).join("")}</ul>
-      ${first ? `<p>В новую ветку <strong>origin/${escapeHtml(first)}</strong> войдут все коммиты ниже${gitSelection.size ? " и выбранные изменения" : ""}.</p>` : ""}
-      ${panel.commits.length ? `${first ? "" : "<p>В отправку входят сохранённые коммиты</p>"}<ul>${panel.commits.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
-      ${reason ? `<p>${reason}</p>` : ""}${button("push", first ? gitPublishLabel : row.git_retry ? "Повторить отправку" : gitSelection.size ? "Отправить выбранное · " + gitSelection.size : panel.commits.length ? "Отправить коммиты" : "Отправить выбранное", busy || reason || !(gitSelection.size || panel.commits.length))}</section>`;
-  }
-  if (panel.behind) {
-    const reason = blocked || escapeHtml(panel.incoming_problem || panel.history_problem || "");
-    html += `<section class="git-request"><h3>Получить из Git</h3><p>${escapeHtml(panel.authors.join(", "))}</p><ul>${panel.incoming.map(item => entry(item, false)).join("")}</ul>${reason ? `<p role="status">${reason}</p>` : ""}${button("pull", "Получить все · " + (panel.incoming.length || panel.behind), busy || reason)}</section>`;
-  }
-  if (!html && hasResult && !blocked) return check;
-  return check + (html || `<p class="git-panel-note">${blocked || (panel.dirty ? "Нет изменений карточек для отправки." : "Дерево синхронизировано")}</p>`);
 }
 
 function bindGitPanel(log, row) {
-  const master = log.querySelector("[data-git-select]");
-  if (master) {
-    master.indeterminate = gitSelection.size > 0 && gitSelection.size < row.git_panel.outgoing.length;
-    master.onchange = () => {
-      gitSelection.clear();
-      if (master.checked) for (const item of row.git_panel.outgoing) gitSelection.add(item.id);
-      renderAgentChatLog();
-      log.querySelector("[data-git-select]")?.focus({preventScroll: true});
-    };
-  }
-  for (const checkbox of log.querySelectorAll("[data-git-unit]")) {
-    checkbox.onchange = () => {
-      const id = checkbox.dataset.gitUnit;
-      if (checkbox.checked) gitSelection.add(id);
-      else gitSelection.delete(id);
-      renderAgentChatLog();
-      log.querySelector(`[data-git-unit="${CSS.escape(id)}"]`)?.focus({preventScroll: true});
-    };
-  }
-  for (const button of log.querySelectorAll("[data-git-action]")) {
+  for (const tab of log.querySelectorAll("[data-git-tab]")) tab.onclick = () => {
+    gitView.direction = tab.dataset.gitTab;
+    renderAgentChatLog();
+  };
+  const filter = log.querySelector("[data-git-filter]");
+  if (filter) filter.onchange = () => {
+    gitView.filter = filter.value;
+    gitSelection.clear();
+    renderAgentChatLog();
+  };
+  for (const zone of log.querySelectorAll("[data-zone]")) zone.ontoggle = () => {
+    if (!zone.isConnected) return;
+    const name = decodeURIComponent(zone.dataset.zone);
+    if (gitView.open.has(name) === zone.open) return;
+    gitView.open[zone.open ? "add" : "delete"](name);
+    renderAgentChatLog();
+    log.querySelector(`[data-zone="${zone.dataset.zone}"] summary`)?.focus({preventScroll: true});
+  };
+  for (const checkbox of log.querySelectorAll("[data-git-unit]")) checkbox.onchange = () => {
+    const id = decodeURIComponent(checkbox.dataset.gitUnit);
+    gitSelection[checkbox.checked ? "add" : "delete"](id);
+    renderAgentChatLog();
+  };
+  const review = document.querySelector("#git-chat-status button");
+  review.disabled = Boolean(row.pending || gitSubmitting.has(row.id));
+  for (const button of [review, ...log.querySelectorAll("[data-git-action]")]) {
     button.onclick = async () => {
       if (gitSubmitting.has(row.id) || row.pending) return;
       gitSubmitting.set(row.id, button.dataset.gitAction);
@@ -9224,7 +9307,7 @@ function bindGitPanel(log, row) {
       renderAgentChatLog({scrollToBottom: true});
       try {
         const res = await KoiApi.sendAgentQuestion({project_id: row.project_id, conversation_id: row.id,
-          question: push ? (row.git_panel.publish_branch ? gitPublishLabel : "Отправить выбранные изменения") : button.dataset.gitAction === "review"
+          question: button.dataset.gitAction === "generate" ? "Сгенерируй коммиты · " + decodeURIComponent(button.dataset.area) : push ? (row.git_panel.publish_branch ? gitPublishLabel : "Отправить выбранные изменения") : button.dataset.gitAction === "review"
             ? "Проверить изменения" : button.dataset.gitAction === "merge-local"
               ? "Объединить с локальными вариантами" : button.dataset.gitAction === "merge-remote"
                 ? "Объединить с входящими вариантами" : "Объединить изменения",
@@ -9268,8 +9351,11 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
   clearInlineLoaderHints(log);
   const stickToBottom = scrollToBottom || agentChatLogNearBottom(log);
   const prevScrollTop = log.scrollTop;
-  const canvas = activeChatCanvas();
   const gitChat = mainConversations?.row?.kind === "git_sync";
+  const gitDock = document.getElementById("git-dock");
+  gitDock.hidden = !gitChat;
+  if (!gitChat) { gitDock.source = null; gitView = {}; }
+  const canvas = activeChatCanvas();
   const items = [...agentChatItems].reverse().filter(item =>
     !gitChat || item.purpose !== "git_notice" || item.git_notice_version >= 5);
   if (!items.length && !gitChat) {
@@ -9278,8 +9364,6 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
     log.innerHTML = `<div class="agent-chat-empty"><p>${hint}</p></div>`;
     return;
   }
-  const expandedGitDetails = gitChat && gitSelectionToken === JSON.stringify([mainConversations.row.id, mainConversations.row.git_snapshot])
-    ? new Set([...log.querySelectorAll("details[data-git-detail][open]")].map(el => el.dataset.gitDetail)) : new Set();
   const previousPending = new Set([...log.querySelectorAll(".is-pending")].map(el => el.dataset.id));
   let completedId;
   let hasResult = false;
@@ -9315,15 +9399,15 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
         answerHtml =
           `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(pendingLabel)}</div>`;
       } else {
-        const answer = gitChat ? (item.answer || "").replace(/(?:^|\n)Изменённые файлы:[\s\S]*/, "").trim() : reply;
-        answerHtml = `<div class="agent-chat-reply${isWarning ? " agent-chat-reply--warning" : ""}">${formatAgentChatReply(answer || "")}</div>`;
+        const answer = gitChat ? (item.answer || "").replace(/```diff[\s\S]*?```/g, "").replace(/(?:^|\n)Изменённые файлы:[\s\S]*/, "").trim() : reply;
+        answerHtml = `<div class="agent-chat-reply${isWarning ? " agent-chat-reply--warning" : ""}">${formatAgentChatReply(answer || "", item.purpose)}</div>`;
         const push = Array.isArray(item.git_selection);
         if (gitChat && item.purpose === "git_chat" && (push || item.question.startsWith("Объединить "))) {
           hasResult = true;
           const success = !isWarning && (push ? answer.startsWith("Отправлено в Git") : answer.startsWith("Изменения объединены."));
           const heading = success ? (push ? "Изменения отправлены в Git" : "Изменения получены из Git")
             : (push ? "Отправка не выполнена" : "Получение не выполнено");
-          const count = push && item.git_selection.length ? `<p>Отправлено карточек: ${item.git_selection.length}</p>` : "";
+          const count = push && item.git_selection.length ? `<p>Отправлено групп изменений: ${item.git_selection.length}</p>` : "";
           const body = success ? count : formatAgentChatReply(answer || "Проверьте состояние Git.");
           answerHtml = `<div role="status" class="agent-chat-reply git-operation-result${success ? "" : " agent-chat-reply--warning"}"><strong>${heading}</strong>${body}</div>`;
           if (previousPending.has(item.id)) completedId = item.id;
@@ -9347,29 +9431,23 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
     })
     .join("");
   if (gitChat) {
-    log.insertAdjacentHTML("beforeend", gitPanelHtml(mainConversations.row, hasResult));
-    for (const detail of log.querySelectorAll("[data-git-detail]")) detail.open = expandedGitDetails.has(detail.dataset.gitDetail);
-    bindGitPanel(log, mainConversations.row);
-  }
-  const notice = mainConversations?.notification;
-  if (notice) {
-    const source = notificationSource(mainConversations.row);
-    const line = document.createElement("p");
-    line.textContent = source.title + " ";
-    if (source.href) {
-      const link = document.createElement("a");
-      link.href = source.href; link.textContent = source.action; line.append(link);
+    const previous = gitDock.querySelector(".git-zones")?.scrollTop || 0;
+    const html = gitPanelHtml(mainConversations.row);
+    const viewKey = JSON.stringify([gitView.key, gitView.direction, gitView.filter]);
+    if (gitDock.source !== html || gitDock.token !== gitSelectionToken) {
+      gitDock.source = html;
+      gitDock.token = gitSelectionToken;
+      gitDock.innerHTML = html;
+      const zones = gitDock.querySelector(".git-zones");
+      if (zones) zones.scrollTop = gitDock.viewKey === viewKey ? previous : 0;
+      gitDock.viewKey = viewKey;
+      watchGitFiles(gitDock);
     }
-    log.prepend(line);
+    bindGitPanel(gitDock, mainConversations.row);
   }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });
   refreshInlineLoaderHints(log);
-  const target = notice?.focusPending && log.querySelector(`[data-id="${CSS.escape(notice.answerId)}"] .agent-chat-reply`);
-  if (target) {
-    log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top;
-    notice.focusPending = false;
-    mainConversations.scheduleRead();
-  } else if (completedId) {
+  if (completedId) {
     log.querySelector(`[data-id="${CSS.escape(completedId)}"] .git-operation-result`)?.scrollIntoView({block: "nearest"});
   } else if (stickToBottom) {
     log.scrollTop = log.scrollHeight;
@@ -9378,10 +9456,30 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
   }
 }
 
+function updateTreeGitAlert(actions) {
+  const chat = mainConversations?.rows.find(row => row.kind === "git_sync" && row.project_id === actions.dataset.gitProject);
+  let button = actions.querySelector(".canvas-git-alert");
+  if (!chat?.git_panel?.behind) {
+    button?.remove();
+    return;
+  }
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.className = "canvas-git-alert";
+    button.textContent = "!";
+    actions.lastElementChild.before(button);
+  }
+  button.title = "Открыть Git-чат · входящих коммитов: " + chat.git_panel.behind;
+  button.setAttribute("aria-label", button.title);
+  button.onclick = () => mainConversations.select(chat);
+}
+
 async function refreshAgentChat({ scrollToBottom = false } = {}) {
   try {
     const data = await mainConversations.refresh();
     if (!data) return;
+    document.querySelectorAll(".canvas-tree-actions[data-git-project]").forEach(updateTreeGitAlert);
     agentChatItems = withLiveAnswer(data);
     void refreshKnowledgeAfterChat(data);
     syncConversationAgent(mainConversations, "agent-chat");

@@ -16003,3 +16003,45 @@ button.kb-doc {
   .kanban-modal-headline { flex-wrap: wrap; }
   .kanban-modal-headline .kanban-modal-actions { margin-left: auto; }
 }
+
+#git-chat-status:not([hidden]) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 9px 16px;
+  border-block: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#git-chat-status span { display: flex; align-items: center; gap: 6px; }
+#git-chat-status .git-local-files { order: 1; flex-basis: 100%; }
+#git-chat-status strong { color: var(--text); }
+#git-chat-status .has-commits strong { color: var(--purple); }
+#git-chat-status small { order: 2; flex-basis: 100%; }
+.research-chat-section h3:has(.git-tree-alert) { position: relative; }
+.research-chat-section h3:has(.git-tree-alert) .research-chat-section-title { margin-inline-end: 30px; }
+.git-tree-alert {
+  position: absolute;
+  inset-inline-end: 32px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  color: white;
+  background: var(--purple);
+  font: 700 15px/1 system-ui;
+  cursor: pointer;
+}
+#git-chat-status button {
+  margin-inline-start: auto;
+  font-size: 20px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--text);
+}

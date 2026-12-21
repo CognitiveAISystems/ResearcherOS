@@ -215,9 +215,17 @@
       </div>
       <p id="agent-chat-scope" class="agent-chat-scope" hidden></p>
 
+      <div id="git-chat-status" role="status" hidden>
+        <span>↓ Входящие <strong>—</strong></span>
+        <span>↑ Исходящие <strong>—</strong></span>
+        <span class="git-local-files">Изменено <strong>—</strong> <span data-file-unit>файлов</span></span>
+        <button type="button" class="btn" data-git-action="review" aria-label="Проверить изменения" title="Проверить изменения">↻</button>
+        <small hidden>Нет связи с Git. Показаны последние данные.</small>
+      </div>
       <div id="agent-chat-log" aria-label="Переписка" class="agent-chat-log chatm" role="log" aria-live="polite"></div>
       <div id="agent-chat-activity" aria-label="Журнал работы агента" class="agent-chat-activity hidden" role="region" aria-live="polite"></div>
       <div id="agent-chat-controls" class="conversation-controls" role="status"></div>
+      <section id="git-dock" aria-label="Изменения Git" hidden></section>
       <form id="agent-chat-form" class="agent-chat-form">
         <div class="agent-chat-composer">
           <label class="sr-only" for="agent-chat-input">Вопрос или поручение</label>

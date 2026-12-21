@@ -148,7 +148,7 @@ export class ResearchChatNavigation {
   }
 
   visibleRows(rows) {
-    if (this.emptyPaper) return [];
+    if (this.emptyPaper) return rows.filter(row => row.kind === "git_sync" && this.controller.acceptsScope(row));
     rows = rows.filter(row => this.controller.acceptsScope(row));
     if (this.controller.contextScope) return rows;
     const group = this.groups().find(g => g.id === this.groupId);
@@ -322,7 +322,10 @@ export class ResearchChatNavigation {
     const group = this.groups().find(g => g.id === this.groupId);
     if (this.addButton) this.addButton.hidden = !group || Boolean(this.query.trim());
     const terms = this.query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-    const rows = this.visibleRows(controller.rows).filter(r => {
+    const visible = this.visibleRows(controller.rows);
+    const singleGit = visible.filter(row => row.kind === 'git_sync').length === 1;
+    const rows = visible.filter(r => {
+      if (singleGit && r.kind === 'git_sync') return true;
       const text = [conversationDisplayTitle(r.title), r.last_message_preview].join(' ').toLocaleLowerCase();
       return terms.every(term => text.includes(term));
     });
@@ -396,6 +399,20 @@ export class ResearchChatNavigation {
       const button = section.querySelector('.research-chat-section-toggle');
       section.classList.toggle('research-chat-unassigned', !data.tree);
       if (button) {
+        const incoming = data.tree && data.rows.find(row => row.kind === 'git_sync' && row.git_panel?.behind > 0);
+        let alert = section.querySelector('.git-tree-alert');
+        if (incoming && !data.disabled) {
+          if (!alert) {
+            alert = document.createElement('button');
+            alert.type = 'button';
+            alert.className = 'git-tree-alert';
+            alert.textContent = '!';
+            button.after(alert);
+          }
+          alert.title = data.title + ' · Входящих коммитов: ' + incoming.git_panel.behind + '. Открыть Git-чат';
+          alert.setAttribute('aria-label', alert.title);
+          alert.onclick = () => controller.select(incoming);
+        } else alert?.remove();
         button.disabled = Boolean(data.disabled);
         section.classList.toggle('is-context-disabled', button.disabled);
         button.querySelector('.research-chat-section-title').textContent = data.title;
@@ -446,11 +463,18 @@ export class ResearchChatNavigation {
   renderChats(container, rows) {
     const today = new Date();
     const focusKey = container.contains(document.activeElement) ? document.activeElement.closest('[data-focus-key]')?.dataset.focusKey : null;
+    const multipleGit = rows.filter(r => r.kind === 'git_sync').length > 1;
     container.replaceChildren(...rows.map(row => {
       const entry = this.controller.entry(row);
       if (row.project_id || this.quick) entry.addEventListener('click', event => {
         if (event.target.closest('[data-conversation]')) void this.focusConversation(row);
       });
+      if (row.kind === 'git_sync') {
+        if (multipleGit) {
+          entry.querySelector('.git-summary-name').textContent = 'Git · ' + (this.controller.projectName(row.project_id) || row.project_id);
+        } else entry.classList.add('is-pinned');
+        return entry;
+      }
       const meta = document.createElement('small'); meta.className = 'research-chat-meta';
       const kind = row.card_id ? 'Карточка' : row.board_id ? 'Метод' : row.program_id && !row.project_id ? 'Общий чат программы' : 'Разговор';
       const date = new Date(row.updated_at || row.created_at);
