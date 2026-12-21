@@ -175,3 +175,31 @@ def test_sync_never_deletes_report_missing_from_parser(tmp_path, monkeypatch):
     card_reports.sync_reports_for_project(parse_project_md(DOC))
     assert card_reports.load_index('demo')['orphan'] == 'orphan.md'
     assert (tmp_path / 'orphan.md').read_text() == 'Preserve this'
+
+
+def test_rebuild_project_from_independent_node_fields(tmp_path):
+    base = DOC.replace('title: Demo', 'title: Demo\ngit_sync_branch: koi/research')
+    local = base.replace('HomeGrid', 'New title')
+    incoming = base.replace('HomeGrid', 'HomeGrid\n\nNew description')
+    result, _, _ = merge_project([base, local, incoming], [{}, {}, {}], [{}, {}, {}], tmp_path)
+    node = parse_project_md(result).nodes[-1]
+    assert (node.title, node.description) == ('New title', 'New description')
+    assert 'git_sync_branch: koi/research' in result
+    assert 'Keep this paragraph.' in result
+    assert set(board(result)) == set(board(base))
+
+
+def test_merge_independent_tag_additions():
+    from koi.adapters.card_merge import merge_fields
+    assert merge_fields(["a"], ["a", "rl"], ["a", "rl", "ppo"], "project.md/meta/card_tags") == ["a", "rl", "ppo"]
+    with pytest.raises(ValueError):
+        merge_fields(["a"], ["rl"], ["a", "ppo"], "project.md/meta/card_tags")
+
+
+def test_new_tag_keeps_local_color_but_existing_color_conflicts():
+    from koi.adapters.card_merge import merge_fields
+    local, remote = {'rl': '#abcdef'}, {'rl': '#123456'}
+    key = 'project.md/meta/card_tag_colors'
+    assert merge_fields({}, local, remote, key) == local
+    with pytest.raises(ValueError):
+        merge_fields({'rl': '#ffffff'}, local, remote, key)

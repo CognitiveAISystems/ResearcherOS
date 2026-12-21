@@ -6,15 +6,18 @@ import json
 import os
 import subprocess
 import tempfile
-import re
+import yaml
 from pathlib import Path
 
 from koi.adapters.git_message import with_koi_coauthor
 from koi.adapters.card_storage import encode
 from koi.adapters.project_sync import GIT_COMMAND_TIMEOUT_SEC
 from koi.core import card_integrity as integrity
-from koi.core.md_io import parse_project_md
-from koi.core.models import ExperimentCard
+from koi.core.md_io import (
+    HEADING_RE, KANBAN_START_RE, METHOD_QUESTIONS_START_RE, _split_frontmatter,
+    parse_project_md, serialize_project_md,
+)
+from koi.core.models import ExperimentCard, Project
 
 MISSING = object()
 
@@ -24,6 +27,13 @@ def merge_fields(base, local, incoming, label, choice=None):
         return local
     if local == base:
         return incoming
+    if (label.startswith('project.md/meta/card_tag_colors/') and base is MISSING
+            and isinstance(local, str) and isinstance(incoming, str)):
+        return local
+    if label == 'project.md/meta/card_tags' and all(isinstance(v, list) for v in (base, local, incoming)):
+        # Concurrent additions are independent. Deletion or renaming still needs a decision.
+        if set(base) <= set(local) and set(base) <= set(incoming):
+            return list(dict.fromkeys(local + incoming))
     if all(isinstance(v, dict) for v in (base, local, incoming)):
         result = {}
         for key in dict.fromkeys([*base, *local, *incoming]):
@@ -53,43 +63,63 @@ def merge_questions(documents, choice):
     return result
 
 
-def _outline(text):
-    return integrity.TABLE.sub(lambda m: m[1] + '\n| backlog | running | done |\n| --- | --- | --- |\n', text)
+def _outline(text, project):
+    meta, body = _split_frontmatter(text)
+    nodes = {n.id: n.model_dump(exclude={'research_questions'}) for n in project.nodes}
+    if len(nodes) != len(project.nodes):
+        raise ValueError('Повторяется ID узла project.md')
+    # Preserve method questions and free prose after tables, which the serializer omits.
+    extras = {}
+    owner = None
+    for line in integrity.TABLE.sub(lambda m: m[1] + '\n', body).splitlines():
+        if heading := HEADING_RE.match(line):
+            owner = heading[3]
+        elif owner is None or owner in extras or KANBAN_START_RE.match(line) or METHOD_QUESTIONS_START_RE.match(line):
+            extras.setdefault(owner, []).append(line)
+    return dict(meta=meta, nodes=nodes, extras={k: '\n'.join(v).strip() for k, v in extras.items()
+                                                 if any(line.strip() for line in v)})
 
 
-def _merge_outline(texts, temp, choice):
-    outlines = list(map(_outline, texts))
-    # Saving even one card updates this generated frontmatter line.
-    stamp = re.compile(r"^updated:[ \t]*(.*)$", re.M)
-    headers = [text.split('\n---\n', 1) for text in outlines]
-    if all(len(parts) == 2 and parts[0].startswith('---\n') for parts in headers):
-        dates = [stamp.search(parts[0]) for parts in headers]
-        if all(dates):
-            latest = max(match[1] for match in dates)
-            outlines = [stamp.sub(lambda _: 'updated: ' + latest, meta) + '\n---\n' + body
-                        for meta, body in headers]
-    base, local, remote = outlines
-    if base in (local, remote) or local == remote:
-        return merge_fields(base, local, remote, 'project.md')
-    paths = [temp / name for name in ('local', 'base', 'incoming')]
-    for path, text in zip(paths, (local, base, remote)):
-        path.write_text(text, encoding='utf-8')
-    args = ['git', 'merge-file', '-p']
-    if choice:
-        args.append('--' + choice)
-    merged = subprocess.run([*args, *paths], capture_output=True, timeout=GIT_COMMAND_TIMEOUT_SEC)
-    if merged.returncode:
-        raise ValueError('Конфликт в описании узлов project.md')
-    return merged.stdout.decode()
+def _merge_outline(outlines, templates, choice):
+    stamps = [o['meta'].pop('updated', None) for o in outlines]
+    data = merge_fields(*outlines, 'project.md', choice)
+    meta = dict(data['meta'])
+    if any(stamps):
+        meta['updated'] = max(filter(None, stamps), key=str)
+    # Reuse equivalent formatting to avoid an outgoing commit just for whitespace.
+    # Always rebuild table contents from cards below.
+    for outline, template, stamp in reversed(list(zip(outlines, templates, stamps))):
+        if outline == data and stamp == meta.get('updated'):
+            return integrity.TABLE.sub(lambda m: m[1] + '\n| backlog | running | done |\n| --- | --- | --- |\n', template)
+    project = Project(id=str(meta.get('id', 'merge')), title=str(meta.get('title', '')),
+                      nodes=list(data['nodes'].values()))
+    _, body = _split_frontmatter(serialize_project_md(project))
+    extras = dict(data['extras'])
+    lines = ['---', yaml.safe_dump(meta, allow_unicode=True, sort_keys=False).strip(), '---', '']
+    owner = None
+    for line in body.splitlines() + ['']:
+        if heading := HEADING_RE.match(line):
+            if owner in extras:
+                lines.extend([extras.pop(owner), ''])
+            owner = heading[3]
+        lines.append(line)
+    if owner in extras:
+        lines.append(extras.pop(owner))
+    text = '\n'.join(lines).rstrip() + '\n'
+    if extras or _outline(text, parse_project_md(text, project_id='merge'))['nodes'] != data['nodes']:
+        raise ValueError('Проверьте родителей и связи узлов project.md')
+    return text
 
 
 def merge_project(texts, indexes, sidecars, temp, choice=None):
     versions = []
     repaired = []
+    outlines = []
     for text, index, records in zip(texts, indexes, sidecars):
         project = parse_project_md(text, project_id='merge')
         integrity.reconcile(project, index, records)
         repaired.append(integrity.render_tables(text, project))
+        outlines.append(_outline(repaired[-1], project))
         versions.append({cid: card.model_dump() for cid, card in integrity.cards(project).items()})
     merged = merge_fields(*versions, 'карточка', choice)
     index = merge_fields(*indexes, 'reports/index.json', choice)
@@ -104,7 +134,7 @@ def merge_project(texts, indexes, sidecars, temp, choice=None):
                     break
     for cid in versions[0].keys() - merged.keys():
         index.pop(cid, None)
-    outline = _merge_outline(repaired, temp, choice)
+    outline = _merge_outline(outlines, repaired, choice)
     project = parse_project_md(outline, project_id='merge')
     boards = {b.id: b for b in project.boards}
     for cid, data in merged.items():
@@ -181,7 +211,7 @@ def verify_commit(cwd, root, tree):
 
 
 def plan_merge(cwd, root, head, remote, choice=None):
-    """Return a fast-forward target, or None for projects without a kanban."""
+    """Return a fast-forward target, or None for unstructured documents."""
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         env = {**os.environ, 'GIT_INDEX_FILE': str(temp / 'index'), 'GIT_TERMINAL_PROMPT': '0'}
@@ -203,7 +233,8 @@ def plan_merge(cwd, root, head, remote, choice=None):
         research_path = root + '/research.json'
         snapshots = [snapshot_files(cwd, root, ref) for ref in refs]
         texts = [snap.get('project.md', '') for snap in snapshots]
-        if not any('koi:kanban' in text for text in texts) and not any(
+        if not any(HEADING_RE.match(line) or KANBAN_START_RE.match(line)
+                   for text in texts for line in text.splitlines()) and not any(
             p.endswith('.card.json') for snap in snapshots for p in snap
         ):
             return None
@@ -249,3 +280,58 @@ def plan_merge(cwd, root, head, remote, choice=None):
             return remote
         parents = ['-p', remote] if head == base else ['-p', head, '-p', remote]
         return git('commit-tree', tree, *parents, '-m', with_koi_coauthor('Объединить карточки исследования по ID')).strip()
+
+
+def merge_with_local_cards(cwd, root, head, target, paths, choice, unchanged):
+    """Replay uncommitted card data over target, keeping it out of branch history."""
+    structural = {f'{root}/{p}' for p in ('project.md', 'research.json', 'reports/index.json')}
+    local = [p for p in paths if p in structural or (
+        p.startswith(f'{root}/reports/') and p.endswith('.card.json') and '/assets/' not in p)]
+    if not local:
+        return False
+
+    def git(*args, index=None):
+        env = dict(os.environ, GIT_INDEX_FILE=str(index)) if index else None
+        proc = subprocess.run(['git', '--literal-pathspecs', *args], cwd=cwd, env=env,
+                              capture_output=True, timeout=GIT_COMMAND_TIMEOUT_SEC)
+        if proc.returncode:
+            raise RuntimeError(f'Git не выполнил {args[0]}. Проверьте индекс и локальные файлы.')
+        return proc.stdout.decode().strip()
+
+    touched = set(git('diff', '--no-renames', '--name-only', '-z', head, target).split('\0'))
+    if touched.isdisjoint(local):
+        return False
+    if any((cwd / p).is_symlink() or (cwd / p).is_dir() or not (cwd / p).resolve().is_relative_to(cwd.resolve())
+           for p in local):
+        raise RuntimeError('Проверьте символические ссылки в данных карточек.')
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory) / 'index'
+        git('read-tree', head, index=scratch)
+        git('add', '-A', '--', *local, index=scratch)
+        # read-tree populated blob IDs without stat data. Verify untouched tracked files
+        # against disk so checkout can distinguish clean files from concurrent edits.
+        git('update-index', '-q', '--refresh', index=scratch)
+        # Both temporary commits are unreachable from the branch. Only target becomes HEAD.
+        saved = git('commit-tree', git('write-tree', index=scratch), '-p', head,
+                    '-m', 'Локальные правки перед получением')
+        merged = plan_merge(cwd, root, saved, target, choice)
+        if not merged or not unchanged():
+            raise RuntimeError('Появились новые правки. Обновите сводку и повторите получение.')
+        index = Path(git('rev-parse', '--path-format=absolute', '--git-path', 'index'))
+        lock = index.with_name(index.name + '.lock')
+        lock.touch(exist_ok=False)
+        try:
+            if git('diff', '--cached', '--name-only', head) or git('rev-parse', 'HEAD') != head:
+                raise RuntimeError('Индекс или ветка изменились. Обновите сводку.')
+            git('read-tree', target, index=lock)
+            # Two-tree checkout refuses to overwrite edits made after the snapshot.
+            git('read-tree', '-m', '-u', saved, merged, index=scratch)
+            try:
+                git('update-ref', '-m', 'Получить изменения исследования', 'HEAD', target, head)
+            except Exception:
+                git('read-tree', '-m', '-u', merged, saved, index=scratch)
+                raise
+            lock.replace(index)
+        finally:
+            lock.unlink(missing_ok=True)
+    return True

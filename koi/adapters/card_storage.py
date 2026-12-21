@@ -117,7 +117,7 @@ def prepare(root, project, before, deleted=()):
     return files
 
 
-def inspect(root, *, apply=False):
+def inspect(root, *, apply=False, preview=None):
     path = root / 'project.md'
     raw = path.read_bytes()
     text = raw.decode()
@@ -142,6 +142,8 @@ def inspect(root, *, apply=False):
     files = prepare(root, project, project)
     files[path] = rebuilt.encode()
     changed = [p for p, data in files.items() if not p.exists() or p.read_bytes() != data]
+    if preview is not None:
+        preview({p: files[p] for p in changed})
     if apply and changed:
         with writing(root):
             if path.read_bytes() != raw or read_metadata(root) != (original_index, records):
