@@ -196,7 +196,11 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_p
     from .git_changes import _git, snapshot
     cwd, root = sync._koi_git_cwd(mount), sync._koi_rel(mount)
     panel = state["panel"]
-    rows = [r for r in panel["outgoing"] if r["id"] in selected]
+    candidates = panel["outgoing"] + panel.get("plans", [])
+    rows = [r for r in candidates if r["id"] in selected]
+    if any((cwd / path).is_symlink() or not (cwd / path).resolve().is_relative_to(mount.koi_root.resolve())
+           for row in rows for path in row["paths"]):
+        raise RuntimeError("В выбранных изменениях есть ссылка за пределы дерева.")
     if panel["history_blocked"] and not commit_only:
         return panel["history_problem"]
     if not commit_only and publish != bool(panel.get("publish_branch")):
@@ -217,58 +221,64 @@ def send(mount, state, selected, *, commit_only=False, whole_tree=False, chart_p
                 if res.returncode:
                     raise RuntimeError("Не удалось подготовить выбранные карточки.")
                 return res.stdout.decode().strip()
-            run("read-tree", head)
-            if whole_tree:
-                run("add", "-A", "--", *paths)
-            for path in ([] if whole_tree else paths):
-                if path in chart_paths:
-                    run("add", "--", path)
-                    continue
-                name = path.removeprefix(root + "/")
-                base, local = [_load(mount, ref, name) for ref in (head, None)]
-                if name == "project.md":
-                    text = _project_text(base, local, [r["id"] for r in rows if path in r["paths"]])
-                    validated(parse_project_md(text, project_id=mount.project_id))
-                elif name == "reports/index.json":
-                    doc, src = _json(base), _json(local)
-                    for row in rows:
-                        if path in row["paths"]:
-                            cid = row["id"].split("/", 1)[1]
-                            if cid in src:
-                                doc[cid] = src[cid]
-                            else:
-                                doc.pop(cid, None)
-                    text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-                elif name.endswith(".card.json"):
-                    run("add", "-A", "--", path)
-                    continue
-                elif name == "research.json":
-                    doc, src = _json(base), _json(local)
-                    if not base and "version" in src:
-                        doc["version"] = src["version"]
-                    ids = {q for r in rows for q in r["questions"]}
-                    new = _questions(src)
-                    questions = []
-                    for entry in doc.get("questions", []):
-                        key = entry.get("id") if isinstance(entry, dict) else None
-                        if key not in ids:
-                            questions.append(entry)
-                        elif key in new:
-                            questions.append(new.pop(key))
-                    questions.extend(v for k,v in new.items() if k in ids)
-                    doc["questions"] = questions
-                    text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-                else:
-                    raise RuntimeError("Изменение вне карточки.")
-                blob = run("hash-object", "-w", "--stdin", data=text.encode())
-                run("update-index", "--add", "--cacheinfo", "100644", blob, path)
-            tree = run("write-tree")
-            from koi.adapters.card_merge import verify_commit
-            verify_commit(cwd, root, tree)
+            parent = head
+            batches = [rows] if whole_tree or chart_paths else [[row] for row in rows]
+            for batch in batches:
+                run("read-tree", parent)
+                batch_paths = paths if whole_tree or chart_paths else batch[0]["paths"]
+                if whole_tree:
+                    run("add", "-A", "--", *batch_paths)
+                for path in ([] if whole_tree else batch_paths):
+                    if path in chart_paths or batch[0].get("file_group"):
+                        run("add", "-A", "--", path)
+                        continue
+                    name = path.removeprefix(root + "/")
+                    base, local = [_load(mount, ref, name) for ref in (parent, None)]
+                    if name == "project.md":
+                        text = _project_text(base, local, [r["id"] for r in batch if path in r["paths"]])
+                        validated(parse_project_md(text, project_id=mount.project_id))
+                    elif name == "reports/index.json":
+                        doc, src = _json(base), _json(local)
+                        for row in batch:
+                            if path in row["paths"]:
+                                cid = row["id"].split("/", 1)[1]
+                                if cid in src:
+                                    doc[cid] = src[cid]
+                                else:
+                                    doc.pop(cid, None)
+                        text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+                    elif name.endswith(".card.json"):
+                        run("add", "-A", "--", path)
+                        continue
+                    elif name == "research.json":
+                        doc, src = _json(base), _json(local)
+                        if not base and "version" in src:
+                            doc["version"] = src["version"]
+                        ids = {q for r in batch for q in r["questions"]}
+                        new = _questions(src)
+                        questions = []
+                        for entry in doc.get("questions", []):
+                            key = entry.get("id") if isinstance(entry, dict) else None
+                            if key not in ids:
+                                questions.append(entry)
+                            elif key in new:
+                                questions.append(new.pop(key))
+                        questions.extend(v for k,v in new.items() if k in ids)
+                        doc["questions"] = questions
+                        text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+                    else:
+                        raise RuntimeError("Изменение вне карточки.")
+                    blob = run("hash-object", "-w", "--stdin", data=text.encode())
+                    run("update-index", "--add", "--cacheinfo", "100644", blob, path)
+                tree = run("write-tree")
+                from koi.adapters.card_merge import verify_commit
+                verify_commit(cwd, root, tree)
+                message = "Обновление исследования " + mount.project_id if whole_tree else (
+                    batch[0]["title"] if batch[0].get("file_group") else "Карточки: " + ", ".join(r["title"] for r in batch))
+                parent = run("commit-tree", tree, "-p", parent, "-m", with_koi_coauthor(message))
+            created = parent
             if snapshot(mount)["token"] != state["token"]:
                 raise RuntimeError("Появились новые правки. Обновите список.")
-            message = "Обновление исследования " + mount.project_id if whole_tree else "Карточки: " + ", ".join(r["title"] for r in rows)
-            created = run("commit-tree", tree, "-p", head, "-m", with_koi_coauthor(message))
             _git(cwd, "update-ref", "HEAD", created, head)
             _git(cwd, "reset", "-q", created, "--", *paths)
             head = created

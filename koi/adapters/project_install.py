@@ -304,7 +304,43 @@ def link_directory(link: Path, target: Path, *, relative: bool = False) -> None:
         link.symlink_to(os.path.relpath(target, link.parent) if relative else target, target_is_directory=True)
 
 
+def ensure_research_excludes(worktree: Path) -> None:
+    """Local Git excludes shared by worktrees, scoped to generated research data."""
+    result = _run_git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+    if result.returncode:
+        raise RuntimeError(_git_err(result))
+    target = Path(result.stdout.strip())
+    if target.is_symlink():
+        raise ValueError("Refusing to append to a symlinked Git exclude file")
+    rules = [
+        "/koi-structure/**/episodes/",
+        "/koi-structure/**/episode_[0-9]*/",
+        "/koi-structure/**/expert-trajectories/",
+        "/koi-structure/**/expert_trajectories/",
+        "/koi-structure/**/expert-demos/",
+        "/koi-structure/**/expert_demos/",
+        "/koi-structure/**/expert-data/",
+        "/koi-structure/**/expert_data/",
+        "/koi-structure/**/trajectories/",
+        "/koi-structure/**/trajectories.html",
+        "/koi-structure/reports/**/assets/_hf_batch_stage/",
+        "/koi-structure/reports/**/assets/_hf_batch_pack/",
+        "/koi-structure/**/.chart-cache/",
+        "/koi-structure/**/checkpoints/",
+    ]
+    existing = target.read_bytes() if target.exists() else b""
+    lines = set(existing.splitlines())
+    missing = [rule for rule in rules if rule.encode() not in lines]
+    if missing:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("ab") as stream:
+            if existing and not existing.endswith(b"\n"):
+                stream.write(b"\n")
+            stream.write(("\n".join(missing) + "\n").encode())
+
+
 def _ensure_research_link(code_root: Path, worktree: Path, branch: str) -> None:
+    ensure_research_excludes(worktree)
     # The single code-side shortcut belongs to the primary tree.
     if branch.startswith("koi/research-") and branch.removeprefix("koi/research-").isdigit():
         return

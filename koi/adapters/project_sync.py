@@ -664,6 +664,8 @@ def push_mount(
         }
 
     _copy_koi_tree(mount, wt)
+    from .report_excludes import refresh
+    refresh(wt, koi_rel)
     added = _run_git(wt, "add", "-A", koi_rel)
     if added.returncode != 0:
         return {

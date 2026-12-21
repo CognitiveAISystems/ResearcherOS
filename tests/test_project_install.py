@@ -167,3 +167,29 @@ def test_layout_status(workspace: Path):
     alpha = next(p for p in status["projects"] if p["name"] == "alpha")
     assert alpha["tree_koi"] is True
     assert alpha["case"] == "already_ok"
+
+
+def test_generated_research_excludes(tmp_path):
+    from koi.adapters.project_install import ensure_research_excludes
+
+    _git(tmp_path, "init")
+    exclude = tmp_path / ".git/info/exclude"
+    exclude.write_text("custom.tmp")
+    base = tmp_path / "koi-structure/reports/run/assets"
+    frames = base / "demo/episodes/episode_00001/frames"
+    frames.mkdir(parents=True)
+    tracked = frames / "old.png"
+    tracked.write_text("before")
+    _git(tmp_path, "add", ".")
+    tracked.write_text("after")
+    for path in [frames / "new.png", frames.parent / "preview.gif", frames.parent / "transitions.jsonl",
+                 base / "expert_data/demo.json", base / "trajectories.html", base / "_hf_batch_stage/a.json", base / "_hf_batch_pack/b.tar.gz",
+                 base / ".chart-cache/data.json", base / "checkpoints/m.bin", base / "custom.tmp", base / "plot.png"]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    ensure_research_excludes(tmp_path)
+    before = exclude.read_bytes()
+    ensure_research_excludes(tmp_path)
+    assert before == exclude.read_bytes()
+    status = subprocess.check_output(["git", "status", "--porcelain", "-uall"], cwd=tmp_path, text=True)
+    assert sorted(Path(line).name for line in status.splitlines()) == ["old.png", "plot.png"]

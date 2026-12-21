@@ -19,6 +19,7 @@ whisper_assets="$("$build_venv/bin/python" -c 'import faster_whisper, pathlib; p
   --workpath build/pyinstaller \
   --specpath build \
   --paths . \
+  --hidden-import agents.skills.koi-cryri-jobs.scripts.registry \
   --hidden-import api.main \
   --hidden-import api.web_proxy \
   --collect-submodules api \

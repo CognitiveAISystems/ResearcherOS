@@ -71,14 +71,14 @@ def command(chat, text, token=None):
 
 def test_notice_is_readonly_deduplicated_and_survives_restart(tree):
     mount, _ = tree
-    (mount.koi_root / "project.md").write_text("Updated setup\n")
+    (mount.koi_root / "project.md").write_text(card_document("running"))
     before = git(mount.repo_root, "rev-parse", "HEAD")
     assert changes.scan_once(now=datetime(2026, 10, 27, 17, 59), fetch=False) == []
     items = changes.scan_once(now=datetime(2026, 10, 27, 18), fetch=False)
     assert len(items) == 1
     changes.process(items[0])
     assert git(mount.repo_root, "rev-parse", "HEAD") == before
-    assert (mount.koi_root / "project.md").read_text() == "Updated setup\n"
+    assert (mount.koi_root / "project.md").read_text() == card_document("running")
     assert changes.scan_once(now=datetime(2026, 10, 27, 18, 1), fetch=False) == []
     changes._card_mtimes.clear()
     assert changes.scan_once(now=datetime(2026, 10, 27, 19), fetch=False) == []
@@ -151,13 +151,10 @@ def test_external_card_done_triggers_check_without_waiting_for_evening(tree):
     assert changes.scan_once(now=now, fetch=False) == []
     (mount.koi_root / "project.md").write_text(card_document("done"))
     items = changes.scan_once(now=now, fetch=False)
-    assert len(items) == 1
-    changes.process(items[0])
-    chat = conversations.find(items[0]["conversation_id"])
-    assert chat["git_proposal"] == "commit_push"
-    text = queue.find_item(items[0]["id"])["answer"]
-    assert "Проверить сокращение памяти" in text
-    assert "koi-structure" not in text and len(text) < 400
+    assert items == []
+    chat = changes._chat(mount)
+    assert chat["git_panel"]["outgoing"][0]["label"] == "Завершена карточка"
+    assert not conversations.messages(chat["id"])
     assert changes.scan_once(now=now, fetch=False) == []
 
 
@@ -177,7 +174,8 @@ def test_save_hook_triggers_done_check_even_when_research_answer_exists(tree, mo
     monkeypatch.setattr("koi.knowledge.write_project_knowledge", lambda _project: None)
     repository.save_project(after)
     assert changes._load_schedule()["pending"]["demo"]["done"] == {"b/c-memory": "Проверить сокращение памяти"}
-    assert len(changes.scan_once(now=datetime(2026, 10, 27, 10), fetch=False)) == 1
+    assert changes.scan_once(now=datetime(2026, 10, 27, 10), fetch=False) == []
+    assert changes._chat(mount)["git_panel"]["outgoing"]
 
 
 @pytest.mark.parametrize("changed,offer", [(19, False), (20, False), (21, True)])
@@ -642,14 +640,14 @@ def test_selected_card_round_trips_utf8_under_cp1251(tree, monkeypatch):
     assert title in message
 
 
-def test_hourly_check_notifies_for_incoming_commits(tree):
+def test_incoming_rename_notifies_once(tree):
     mount, remote = tree
     seed_card(mount)
     peer = remote.parent / "peer"
     git(remote.parent, "clone", "-b", "koi/research", str(remote), str(peer))
     git(peer, "config", "user.email", "peer@example.invalid")
     git(peer, "config", "user.name", "Peer")
-    (peer / "koi-structure/project.md").write_text(card_document("done"))
+    (peer / "koi-structure/project.md").write_text(card_document("done").replace("Memory check", "New method"))
     git(peer, "commit", "-am", "finish card")
     git(peer, "push")
     now = datetime(2026, 10, 27, 10, 0)
@@ -902,3 +900,349 @@ def test_first_publish_unreachable_origin_is_not_missing_branch(unpublished):
     chat = notice(mount)
     assert "Не удалось получить" in publish(chat, [])
     assert not git(remote, "branch")
+
+
+def test_invalid_remote_kanban_keeps_chat_usable(tree):
+    mount, remote = tree
+    seed_card(mount)
+    original = git(mount.repo_root, "rev-parse", "HEAD")
+    colleague_commit(mount, remote, card_document("done").rstrip() + " Лишняя <!-- id:c-extra --> |\n")
+    chat = notice(mount)
+    for question in ("а почему?", "Проверить изменения", "Объединить изменения"):
+        answer = command(chat, question)["answer"]
+        assert "входящих изменений" in answer and "лишние ячейки" in answer
+    assert git(mount.repo_root, "rev-parse", "HEAD") == original
+
+
+def test_quiet_area_updates_and_independent_schedule(tree):
+    mount, remote = tree
+    seed_card(mount)
+    now = datetime(2026, 10, 27, 10)
+
+    def scan(minutes):
+        return changes.scan_once(now=now + timedelta(minutes=minutes), check_incoming=True)
+
+    assert not scan(0)
+    peer = remote.parent / "peer"
+    git(remote.parent, "clone", "-b", "koi/research", str(remote), str(peer))
+    git(peer, "config", "user.email", "peer@example.invalid")
+    git(peer, "config", "user.name", "Peer")
+    report = peer / "koi-structure/reports/result.md"
+    report.parent.mkdir()
+    report.write_text("New report")
+    git(peer, "add", ".")
+    git(peer, "commit", "-m", "report")
+    git(peer, "push")
+    assert not scan(9)
+    assert changes._chat(mount)["git_panel"]["behind"] == 0
+    assert not scan(10)
+    panel = changes._chat(mount)["git_panel"]
+    assert panel["behind"] == 1
+    assert panel["areas"]["Эксперименты"][0]["path"] == "reports/result.md"
+    (mount.koi_root / "sketch.excalidraw").write_text("{}")
+    git(mount.repo_root, "add", ".")
+    git(mount.repo_root, "commit", "-m", "canvas")
+    assert not scan(20)
+    assert changes._chat(mount)["git_panel"]["ahead"] == 1  # File preview updates on every scan, outgoing alerts remain hourly.
+    assert not scan(60)
+    chat = changes._chat(mount)
+    assert chat["git_panel"]["ahead"] == 1
+    assert chat["git_panel"]["areas"]["Холст"][0]["direction"] == "outgoing"
+    assert not conversations.messages(chat["id"])
+    for hour in (2, 3):
+        (mount.koi_root / "project.md").write_text(card_document("running").replace("Memory check", f"Name {hour}"))
+        item, = scan(hour * 60)
+        changes.process(item)
+    assert len(conversations.messages(chat["id"])) == 1
+    assert changes._chat(mount)["unread_count"] == 1
+
+
+def test_repair_requires_review_of_unchanged_tree(tree):
+    mount, _ = tree
+    seed_card(mount)
+    conversations.ensure_git_chats(["demo"])
+    chat = changes._chat(mount)
+    assert "предпросмотра" in command(chat, "Примени исправление", changes.snapshot(mount)["token"])["answer"]
+    preview = command(chat, "Подготовь исправление", changes.snapshot(mount)["token"])
+    assert "Примени исправление" in preview["answer"]
+    assert not (mount.koi_root / "reports/index.json").exists()
+    (mount.koi_root / "project.md").write_text(card_document("done"))
+    assert "изменилось" in command(changes._chat(mount), "Примени исправление")["answer"]
+    command(changes._chat(mount), "Подготовь исправление")
+    assert "применено локально" in command(changes._chat(mount), "Примени исправление")["answer"]
+    assert (mount.koi_root / "reports/index.json").exists()
+
+
+@pytest.mark.parametrize("incoming", [True, False])
+def test_ten_research_files_notify_once_in_either_direction(tree, incoming):
+    mount, remote = tree
+    seed_card(mount)
+    repo = mount.repo_root
+    if incoming:
+        repo = remote.parent / "other"
+        git(remote.parent, "clone", "-b", "koi/research", str(remote), str(repo))
+        git(repo, "config", "user.email", "other@example.invalid")
+        git(repo, "config", "user.name", "Other")
+    folder = repo / "koi-structure/paper"
+    folder.mkdir()
+    for hour, count in enumerate([9, 10, 10]):
+        for n in range(count):
+            (folder / f"{n}.md").write_text("Notes")
+        if incoming and hour < 2:
+            git(repo, "add", ".")
+            git(repo, "commit", "-m", f"Notes {count}")
+            git(repo, "push")
+        items = changes.scan_once(now=datetime(2026, 10, 27, 10 + hour), check_incoming=True)
+        assert len(items) == int(hour == 1)
+        if items:
+            changes.process(items[0])
+            chat = changes._chat(mount)
+            direction = "incoming" if incoming else "outgoing"
+            assert chat["git_panel"]["alerts"][direction] == ["Статья"]
+            assert "файлов: 10" in chat["git_summary"]
+            if incoming:
+                assert len(chat["git_panel"]["history"][direction]) == 2
+
+
+def test_separate_proposed_commits_and_unselected_file(tree):
+    from koi.agent_chat.git_selection import send
+    mount, remote = tree
+    seed_card(mount)
+    for folder in ["paper", "literature", "knowledge"]:
+        (mount.koi_root / folder).mkdir()
+        (mount.koi_root / folder / "test.md").write_text(folder)
+    state = changes.snapshot(mount)
+    chosen = [p["id"] for p in state["panel"]["plans"] if p["area"] != "Статья"]
+    assert len(chosen) == 2
+    assert send(mount, state, chosen).startswith("Отправлено")
+    assert git(remote, "rev-list", "--count", state["head"] + "..koi/research") == "2"
+    assert git(mount.repo_root, "status", "--porcelain") == "?? koi-structure/paper/"
+
+
+def test_overlap_is_important_even_for_one_report(tree):
+    mount, remote = tree
+    seed_card(mount)
+    other = remote.parent / "other"
+    git(remote.parent, "clone", "-b", "koi/research", str(remote), str(other))
+    for repo in [mount.repo_root, other]:
+        (repo / "koi-structure/reports").mkdir()
+        (repo / "koi-structure/reports/r.md").write_text(repo.name)
+    git(other, "add", ".")
+    git(other, "-c", "user.email=test@example.invalid", "-c", "user.name=Other", "commit", "-m", "report")
+    git(other, "push")
+    git(mount.repo_root, "fetch")
+    state = changes.snapshot(mount)
+    assert "Возможен конфликт" in changes._summary(state)
+    assert state["panel"]["alerts"]["incoming"] == ["Эксперименты"]
+
+
+def test_agent_commit_groups_are_bounded_by_reviewed_files(tree, monkeypatch):
+    from koi.agent_chat.git_overview import regenerate
+    mount, _ = tree
+    seed_card(mount)
+    folder = mount.koi_root / "paper"
+    folder.mkdir()
+    for doc in ("introduction", "methods"):
+        (folder / f"{doc}.md").write_text("Draft")
+    state = changes.snapshot(mount)
+    with pytest.raises(RuntimeError):
+        regenerate(state, "Статья", lambda _: '[{"title":"extra","detail":"bad","files":[0,2]}]')
+    groups = '[{"title":"Introduction","detail":"First","files":[0]},{"title":"Methods","detail":"Second","files":[1]}]'
+    monkeypatch.setattr(changes, "_suggest", lambda *_: groups)
+    changes.scan_once(now=datetime(2026, 10, 27, 10), check_incoming=True)
+    cid = changes._chat(mount)["id"]
+    changes._prepare_plans(cid, state, None)
+    assert len(changes._chat(mount)["git_panel"]["plans"]) == 2
+    assert not conversations.messages(cid)
+    assert git(mount.repo_root, "rev-parse", "HEAD") == state["head"]
+
+
+def test_git_panel_refreshes_after_local_excludes_change(tree, monkeypatch):
+    from api.routers import agents
+    from koi.adapters.project_install import ensure_research_excludes
+
+    mount, _ = tree
+    frames = mount.koi_root / "reports/demo/assets/run/episodes/episode_01/frames"
+    frames.mkdir(parents=True)
+    (frames / "001.png").touch()
+    (mount.koi_root / "reports/demo/plot.png").touch()
+    conversations.ensure_git_chats(["demo"])
+    cid = changes._chat(mount)["id"]
+    monkeypatch.setattr(agents, "_check_scope", lambda *args: None)
+
+    def files():
+        row = agents.get_conversation(cid)["conversation"]
+        return {f["path"] for f in row["git_panel"]["areas"]["Эксперименты"]}
+
+    assert len(files()) == 2
+    ensure_research_excludes(mount.repo_root)
+    assert files() == {"reports/demo/plot.png"}
+    monkeypatch.setattr(changes, "snapshot", lambda *_: pytest.fail("unnecessary rescan"))
+    assert files() == {"reports/demo/plot.png"}
+
+
+def test_pull_replays_uncommitted_cards_without_publishing(tree):
+    mount, remote = tree
+    knowledge = mount.koi_root / "KNOWLEDGE.md"
+    knowledge.write_text("before")
+    seed_card(mount)
+    def added(cid):
+        return card_document("running").replace("|  | Проверить", f"| {cid} <!-- id:{cid} --> | Проверить")
+    colleague_commit(mount, remote, added("remote"))
+    project = mount.koi_root / "project.md"
+    project.write_text(added("local"))
+    peer = remote.parent / "colleague"
+    (peer / "koi-structure/KNOWLEDGE.md").write_text("incoming")
+    git(peer, "commit", "-am", "knowledge")
+    git(peer, "push", "origin", "koi/research")
+    git(mount.repo_root, "fetch", "origin")
+    state = changes.snapshot(mount)
+    assert "объединены" in changes._execute(mount, state, "merge")
+    assert knowledge.read_text() == "incoming"
+    assert set(changes._cards(project.read_text(), "demo")) == {"b/c-memory", "b/local", "b/remote"}
+    assert git(mount.repo_root, "rev-parse", "HEAD") == state["remote"]
+    assert git(mount.repo_root, "status", "--porcelain") == "M koi-structure/project.md"
+    assert not git(mount.repo_root, "diff", "--cached", "--name-only")
+
+
+def test_pull_asks_before_overwriting_uncommitted_card(tree):
+    mount, remote = tree
+    seed_card(mount)
+    colleague_commit(mount, remote, card_document("done"))
+    project = mount.koi_root / "project.md"
+    project.write_text(card_document("backlog"))
+    state = changes.snapshot(mount)
+    with pytest.raises(changes.MergeConflict, match="c-memory"):
+        changes._execute(mount, state, "merge")
+    assert changes.snapshot(mount)["token"] == state["token"]
+    assert project.read_text() == card_document("backlog")
+    assert not git(mount.repo_root, "ls-files", "-u")
+    changes._execute(mount, state, "merge_ours")
+    assert changes._cards(project.read_text(), "demo")["b/c-memory"]["column"] == "backlog"
+    assert git(mount.repo_root, "rev-parse", "HEAD") == state["remote"]
+
+
+def test_pull_combines_node_fields_without_a_board(tree):
+    mount, remote = tree
+    project = mount.koi_root / "project.md"
+    base = card_document("running").split("<!-- koi:kanban")[0]
+    project.write_text(base)
+    git(mount.repo_root, "commit", "-am", "nodes")
+    git(mount.repo_root, "push", "origin", "koi/research")
+    colleague_commit(mount, remote, base + "Incoming description\n")
+    project.write_text(base.replace("Memory check", "Local title"))
+    state = changes.snapshot(mount)
+    changes._execute(mount, state, "merge")
+    assert "Local title\n\nIncoming description" in project.read_text()
+    assert git(mount.repo_root, "rev-parse", "HEAD") == state["remote"]
+
+
+def test_unpublished_files_follow_report_links(tree):
+    mount, _ = tree
+    seed_card(mount)
+    root = mount.koi_root / "reports"
+    assets = root / "method/assets"
+    assets.mkdir(parents=True)
+    (root / "index.json").write_text('{"c-memory":"method/check.md"}')
+    report = assets.parent / "check.md"
+    report.write_text("Results\n")
+    files = ["a [1].gif", "data.csv", "view.html", "temp.png", "hidden.png"]
+    for name in files:
+        (assets / name).write_bytes(b"sample")
+    exclude = changes._exclude_path(mount.repo_root)
+    with exclude.open("a") as out:
+        out.write("hidden.png\n")
+    original = exclude.read_bytes()
+    state = changes.snapshot(mount)
+    assert not any("/assets/" in p for p in state["files"])
+    assert git(mount.repo_root, "check-ignore", str(assets / files[0]))
+    assert exclude.read_bytes().startswith(original)
+    report.write_text('![figure](assets/a%20%5B1%5D.gif)\n\n<a href="assets/data.csv">data</a>\n\n'
+                      '[viewer](assets/view.html#plot)\n\n![private](assets/hidden.png)\n\n'
+                      '```md\n![example](assets/temp.png)\n```\n')
+    updated = changes.snapshot(mount)
+    assert updated["token"] != state["token"]
+    assert {Path(p).name for p in updated["files"] if "/assets/" in p} == set(files[:3])
+    plan = next(p for p in updated["panel"]["plans"] if p["card"] == "b/c-memory")
+    assert plan["area"] == "Дерево"
+    assert {Path(p).name for p in plan["paths"]} == {"check.md", *files[:3]}
+    report.write_text("Results\n")
+    assert not any("/assets/" in p for p in changes.snapshot(mount)["files"])
+    assert all((assets / name).exists() for name in files)
+
+
+def test_tracked_and_shared_report_images(tree):
+    mount, _ = tree
+    seed_card(mount)
+    root = mount.koi_root / "reports"
+    root.mkdir(exist_ok=True)
+    (root / "index.json").write_text('{"a":"a.md","b":"b.md"}')
+    image = root / "plot.png"
+    image.write_bytes(b"one")
+    for name in ["a.md", "b.md"]:
+        (root / name).write_text("![chart](plot.png)")
+    (root / "a.md").write_text("No image")
+    assert "koi-structure/reports/plot.png" in changes.snapshot(mount)["files"]
+    git(mount.repo_root, "add", "koi-structure/reports/plot.png")
+    git(mount.repo_root, "commit", "-m", "published plot")
+    (root / "b.md").write_text("No image")
+    image.write_bytes(b"two")
+    assert "koi-structure/reports/plot.png" in changes.snapshot(mount)["files"]
+
+
+def test_selected_report_sends_only_referenced_assets(tree):
+    from koi.agent_chat.git_selection import send
+    mount, remote = tree
+    seed_card(mount)
+    root = mount.koi_root / "reports"
+    root.mkdir(exist_ok=True)
+    (root / "index.json").write_text('{"c-memory":"check.md"}')
+    (root / "check.md").write_text("Before")
+    git(mount.repo_root, "add", ".")
+    git(mount.repo_root, "commit", "-m", "report")
+    git(mount.repo_root, "push", "origin", "koi/research")
+    (root / "local.csv").write_text("raw")
+    (root / "plot.png").write_bytes(b"chart")
+    changes.snapshot(mount)
+    (root / "check.md").write_text("![Plot](plot.png)")
+    state = changes.snapshot(mount)
+    plan, = state["panel"]["plans"]
+    assert send(mount, state, [plan["id"]]).startswith("Отправлено в Git")
+    names = git(remote, "ls-tree", "-r", "--name-only", "koi/research")
+    assert "plot.png" in names and "local.csv" not in names
+    assert (root / "local.csv").read_text() == "raw"
+
+
+def test_legacy_checks_allowed_only_on_receipt(tree):
+    mount, remote = tree
+    repo = mount.repo_root
+    folder = mount.koi_root / "reports/method/checks"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("Checks")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "report")
+    git(repo, "push", "origin", "koi/research")
+    colleague_commit(mount, remote, "touch SHOULD_NOT_RUN\n", "reports/method/checks/check.sh")
+    state = changes.snapshot(mount)
+    assert not state["panel"]["incoming_problem"]
+    assert "объединены" in changes._execute(mount, state, "merge")
+    assert (folder / "check.sh").exists() and not (repo / "SHOULD_NOT_RUN").exists()
+    (folder / "local.py").write_text("pass")
+    assert not changes.snapshot(mount)["files"]
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "local script")
+    assert "local.py" in changes.snapshot(mount)["panel"]["history_problem"]
+
+
+def test_legacy_checks_reject_symlinks_and_other_locations(tree):
+    mount, _ = tree
+    repo = mount.repo_root
+    base = git(repo, "rev-parse", "HEAD")
+    script = mount.koi_root / "reports/method/checks/run.py"
+    script.parent.mkdir(parents=True)
+    script.symlink_to("../../../project.md")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "link")
+    assert "run.py" in changes._history_problem(repo, "koi-structure", base, "HEAD", incoming=True)
+    assert not changes._legacy_report_check("koi-structure", "koi-structure/reports/run.py")
+    assert not changes._legacy_report_check("koi-structure", "koi-structure/checks/run.sh")

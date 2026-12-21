@@ -20,21 +20,13 @@ It allows you to check for changes and suggest actions. It doesn't allow
 committee, pull, merge, push Or make a branch. Don't run the automatic
 start-up/at the end of the session or after the conclusion.
 
-Launched ResearcherOS Notices changes and adds them to the permanent chat
-«GIT timing» The agent checks the short draft of the tree diff And he writes his own
-commentary: 3–5 Short paragraphs on the content of tasks and changes in knowledge
-or article, before 900 It's in read mode. Repeated checks of the same state don't create notifications.
+Use one Git chat per tree across all workspaces. Check incoming commits every 10 minutes and outgoing commits hourly. Manual checks refresh both. Group changes by workspace and show uncommitted edits separately.
 
-Incoming commissions are checked every hour, and the button «Check for changes» It starts the check immediately. Full checks are done daily in the 18:00 by the time of the notebook and after each
-card-transition done, even if there is a conclusion on it already
-Closed application daily check is performed at the next launch.
-Regular file editing does not trigger additional verification Git.
+Notify separately in each direction for structural changes, conflict risks or changes to at least 10 distinct files. Include the incoming author. A single new report without other risks updates the summary silently. Highlight new entries until viewed.
 
-Notification – a few short points: what tasks are completed, updated
-If you have knowledge, reports and the text of the article, for incoming commissions, identify the author from Git.
-Do not insert a list of paths, hashes and complete diff manless.
+Preview local card repairs before applying them. Require an explicit instruction to apply the reviewed repair, and review again if the state changes. Sending requires a separate instruction.
 
-In the sending block, only include cards and records of conclusions associated with them through card_id. For each card, show the content of the change and the link. The commit is built from selected cards on top of the stored version of the tree. Report files, run artifacts and extraneous changes to the tree remain local. The same restriction applies to text assignments in chat Git.
+Group changes by area and propose separate commits by purpose. Show titles, descriptions and file counts without raw diffs. Include related conclusions by card_id for cards. Only commit selected changes. Explain that pushing also sends existing outgoing commits.
 
 ## Working arrangements
 
