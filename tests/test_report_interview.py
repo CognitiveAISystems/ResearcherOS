@@ -153,7 +153,13 @@ def test_api_interview_skips_auto_answer_and_blocks_parallel_turns(isolated_queu
 def test_report_starts_with_empty_human_sections():
     from koi.adapters.card_reports import report_scaffold
     text = report_scaffold(None, "b", "c", "Title")
-    assert text.splitlines() == ["## Цель", "", "## Постановка эксперимента", "", "## Задачи", "", "## Эксперименты", "", "## Результаты"]
+    assert text == "## 1. Описание эксперимента и зачем\n\n## 2. Основная метрика (финальный тест)\n\n## 3. Постановки и подготовка\n\n## 4. Эксперимент 1\n\n### 4.1 Результаты\n\n### 4.2 Выводы\n"
+    from koi.agent_chat.setup_pipeline import _replace_sections
+    revised = _replace_sections(text + "Сравнение", dict(goal="Цель", metric="SR", setup="Метод", tasks="- [ ] Проверка"))
+    assert "## 2. Основная метрика (финальный тест)\n\nSR" in revised
+    assert "### Подзадачи\n\n- [ ] Проверка" in revised
+    assert revised.endswith("Сравнение")
+
 
 
 @pytest.mark.parametrize("language", ["ru", "en"])

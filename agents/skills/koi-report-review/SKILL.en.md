@@ -23,6 +23,9 @@ for reports/<node>/<card>.md and [the working template](experiment-report.en.md)
 for .run.md. Review new reports, edits to setup or results, pre-ingest reports
 and explicit review requests. Use koi-prose-style for card and UI text alone.
 
+
+For every run follow [the journal procedure](../koi-execute-card/SKILL.en.md#card-report-and-run-journal). Keep technical history in the run journal, current status in Monitor and scientific results in the card report.
+
 ## Live setup drafts
 
 When asked to prepare or edit a card setup, including ordinary requests outside
@@ -83,7 +86,7 @@ Report phase, reviewers passed and iteration count.
 ## Final checks
 
 Verify a measurable goal, motivation and limits, one primary metric and clear
-protocol. Each setup includes data, model, script, differences, status,
+protocol. Each setup includes data, model, parameters, differences, status,
 subtasks and collection. Use public names in prose. Check that table A
 implements §2, interpretations are confined to §N.2, conclusions explain
 each table and the overall result, and the §3.3 completion check is filled.

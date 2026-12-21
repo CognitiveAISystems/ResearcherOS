@@ -421,7 +421,7 @@ def _board_chain(project: Project, board_id: str):
 
 def report_scaffold(project: Project, board_id: str, card_id: str, card_title: str) -> str:
     """Human-facing empty research document; agent instructions stay in skills."""
-    return "## Цель\n\n## Постановка эксперимента\n\n## Задачи\n\n## Эксперименты\n\n## Результаты\n"
+    return "## 1. Описание эксперимента и зачем\n\n## 2. Основная метрика (финальный тест)\n\n## 3. Постановки и подготовка\n\n## 4. Эксперимент 1\n\n### 4.1 Результаты\n\n### 4.2 Выводы\n"
 
 
 def read_report_indexed(project_id: str, card_id: str) -> dict[str, str] | None:
@@ -489,6 +489,8 @@ def write_report(
         index = load_index(project_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+    from .report_excludes import report_saved
+    report_saved(project_id, path)
     rel = index.get(card_id, path.relative_to(reports_dir(project_id)).as_posix())
     return _report_meta(project_id, card_id, rel, path)
 

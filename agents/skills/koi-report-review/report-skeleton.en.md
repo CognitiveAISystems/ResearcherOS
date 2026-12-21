@@ -14,7 +14,7 @@ Dependencies: `kb-…` (…) → this card → `kb-…`
 
 > HOW-TODO: State a measurable goal, the method and why the hypothesis matters
 > in one or two sentences. List two to four limits. Use public names in prose.
-> Keep local paths in the technical sections and metrics in §2.
+> Keep local paths in the run journal and metrics in §2.
 
 Goal: …
 
@@ -33,7 +33,6 @@ What this experiment cannot establish: …
 | Aggregation | … |
 | Protocol | Public dataset names, N, temperature, seeds |
 | Baseline | Base model or previous checkpoint |
-| Scripts and artifacts | Logs, JSONL, summary paths |
 
 Decision rule: …
 
@@ -47,9 +46,9 @@ Decision rule: …
 
 Overview: …
 
-- Dataset: <public name and description>, local path, sample size and filters
+- Dataset: <public name and description>, sample size and filters
 - Model: checkpoint, LoRA rank, epochs
-- Training: script and run ID
+- Training: parameters
 - Change from the previous run: …
 - Status: planned → §4
 
@@ -62,14 +61,13 @@ Subtasks:
 
 #### Data collection
 
-> HOW-TODO: Record counts, collection and augmentation, file paths and reproducible
-> commands, or state why no collection was needed. Keep evaluation scores in §4.1.
+> HOW-TODO: Record counts, collection and augmentation, selection criteria, or state why no collection was needed. Keep evaluation scores in §4.1.
 
 …
 
 ### 3.2 <Variant B> → §5 (optional)
 
-Overview, dataset, model, training command, run ID, change, status: …
+Overview, dataset, model, training parameters, change, status: …
 
 Subtasks:
 
@@ -130,8 +128,8 @@ Run status: … Next checkpoint: `global_step_…`
 ## Appendix (optional)
 
 <details>
-<summary>Detailed results and raw tables</summary>
+<summary>Additional results</summary>
 
-Raw tables, per-prompt JSONL and full paths: …
+Additional scientific examples: …
 
 </details>

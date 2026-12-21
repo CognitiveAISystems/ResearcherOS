@@ -16,10 +16,10 @@ test('applying setup replaces only setup sections and preserves results and unkn
   assert.ok(!applied.includes('Old'));
   assert.equal(applySetup(applied, proposal), applied);
 });
-test('empty document gets the five sections and setup does not invent results', () => {
+test('empty document gets numbered sections and setup does not invent results', () => {
   const result = applySetup(EMPTY_REPORT, {goal:'Claim',setup:'Control',tasks:'- [ ] Test'});
-  assert.equal((result.match(/^## /gm)||[]).length, 5);
-  assert.ok(result.endsWith('## Эксперименты\n\n## Результаты\n'));
+  assert.equal((result.match(/^## /gm)||[]).length, 4);
+  assert.ok(result.endsWith('### 4.1 Результаты\n\n### 4.2 Выводы\n'));
 });
 test('warns when a detailed setup would be replaced by a short summary', () => {
   const detail = 'Control and protocol details. '.repeat(12);

@@ -3895,7 +3895,7 @@ function renderReportInterview() {
     const stuck = reportInterviewStuck(item);
     const answerBody = item.purpose === "grill_me" || item.purpose === "report_grill"
       ? formatReportGrillAnswer(item.answer || "")
-      : formatAgentChatReply(item.answer || "");
+      : formatAgentChatReply(item.answer || "", item.purpose);
     const answering = item.streaming || item.acp_active || item.live;
     const answerHtml = item.status === "answered" || item.streaming
       ? `<div class="agent-chat-reply${item.answer_kind === "warning" ? " agent-chat-reply--warning" : ""}">${answerBody}</div>`
@@ -3903,11 +3903,12 @@ function renderReportInterview() {
         ? `<div class="agent-chat-reply agent-chat-reply--warning">Агент не ответил. Консоль закрыта или агент остановился. Напишите сообщение ещё раз.</div>`
         : (isProcessing && answering ? agentChatTypingHtml(item) : `<div class="agent-chat-reply agent-chat-reply--pending" role="status">${escapeHtml(agentChatPendingLabel(item))}</div>`);
     article.innerHTML =
+      (item.purpose === "workflow_notice" ? `<strong>${escapeHtml(item.question)}</strong>` :
       `<div class="agent-chat-q-row">` +
       `<div class="agent-chat-q">${formatAgentChatReply(item.question)}</div>` +
       agentChatDeliveryHtml(item) +
-      `</div>` +
-      answerHtml +
+      `</div>`) +
+      answerHtml + workflowAttachment(cardConversations, item.id) +
       (pending && item.streaming ? agentChatTypingHtml(item) : "") +
       outsideChanges(item) + agentChatCardLinkHtml(item, cardConversations?.row) +
       `<time>${escapeHtml(formatAgentChatTime(item.enqueued_at))}</time>`;
@@ -3944,17 +3945,6 @@ function renderReportInterview() {
       details.append(apply); article.append(details);
     }
     log.append(article);
-  }
-  const notice = mainConversations?.notification;
-  if (notice) {
-    const source = notificationSource(mainConversations.row);
-    const line = document.createElement("p");
-    line.textContent = source.title + " ";
-    if (source.href) {
-      const link = document.createElement("a");
-      link.href = source.href; link.textContent = source.action; line.append(link);
-    }
-    log.prepend(line);
   }
   if (focusedCardLink) log.querySelector(`[data-id="${CSS.escape(focusedCardLink.id)}"] [data-chat-card-link][href="${CSS.escape(focusedCardLink.href)}"]`)?.focus({ preventScroll: true });
   if (nearBottom) log.scrollTop = log.scrollHeight;

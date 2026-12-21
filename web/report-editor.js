@@ -1,10 +1,10 @@
 import { chooseCharts, reportCharts } from "./experiments.js";
 import { marked } from "./vendor-marked.mjs";
 
-export const EMPTY_REPORT = "## Цель\n\n## Постановка эксперимента\n\n## Задачи\n\n## Эксперименты\n\n## Результаты\n";
+export const EMPTY_REPORT = "## 1. Описание эксперимента и зачем\n\n## 2. Основная метрика (финальный тест)\n\n## 3. Постановки и подготовка\n\n## 4. Эксперимент 1\n\n### 4.1 Результаты\n\n### 4.2 Выводы\n";
 
 export function emptyReport(language) {
-  return language === "en" ? "## Goal\n\n## Experiment setup\n\n## Tasks\n\n## Experiments\n\n## Results\n" : EMPTY_REPORT;
+  return language === "en" ? "## 1. Experiment and motivation\n\n## 2. Primary metric (final test)\n\n## 3. Experimental design and preparation\n\n## 4. Experiment 1\n\n### 4.1 Results\n\n### 4.2 Conclusions\n" : EMPTY_REPORT;
 }
 
 // Preserve raw Markdown, including code fences, tables and unknown legacy blocks.
@@ -25,7 +25,7 @@ export function reportBlocks(source) {
 }
 
 export function applySetup(source, proposal) {
-  const names = /^## (Goal|Experiment setup|Tasks)$/m.test(source)
+  let names = /^## (Goal|Experiment setup|Tasks)$/m.test(source)
     ? { Goal: proposal.goal, "Experiment setup": proposal.setup, Tasks: proposal.tasks }
     : { "Цель": proposal.goal, "Постановка эксперимента": proposal.setup, "Задачи": proposal.tasks };
   const blocks = reportBlocks(source);
@@ -37,6 +37,17 @@ export function applySetup(source, proposal) {
     else section.raw += block.raw;
   }
   sections.push(section);
+  if (sections.some(s => s.title?.startsWith("1. "))) {
+    const tasks = /^## 1[.] Experiment/m.test(source) ? "Subtasks" : "Подзадачи";
+    const values = {1:proposal.goal, 2:proposal.metric, 3:proposal.setup.trim() + "\n\n### " + tasks + "\n\n" + proposal.tasks.trim()};
+    names = {};
+    for (const {title} of sections) {
+      if (/^[123][.] /.test(title) && values[title[0]]) names[title] = values[title[0]];
+    }
+  } else if (proposal.metric) {
+    const setup = Object.keys(names)[1];
+    names[setup] = proposal.metric + "\n\n" + proposal.setup;
+  }
   for (const [title, text] of Object.entries(names)) {
     const found = sections.find(s => s.title === title);
     const raw = `## ${title}\n\n${text.trim()}\n\n`;
@@ -52,7 +63,7 @@ export function setupWouldShrink(source, proposal) {
   for (const block of reportBlocks(source)) {
     const heading = block.type === "heading" && block.raw.match(/^##\s+(.+?)\s*\n/);
     if (heading) {
-      inSetup = ["Постановка эксперимента", "Experiment setup"].includes(heading[1]);
+      inSetup = heading[1].startsWith("3. ") || ["Постановка эксперимента", "Experiment setup"].includes(heading[1]);
     } else if (inSetup) {
       existing += block.raw;
     }
@@ -172,6 +183,10 @@ export class ReportEditor {
     this.toc.hidden = !nav.childElementCount;
   }
   renderBlock(raw) {
+    // Keep monitoring metadata in the source and out of the card preview.
+    if (this.host.id === "card-report-preview" && !/^\s*(```|~~~)/.test(raw)) {
+      raw = raw.replace(/^(?:live_log|metrics_dir|live_note|live_sysmon|compute_cost):[^\n]*$/gim, "");
+    }
     const links = marked.lexer(this.getValue()).links || {};
     const definitions = Object.entries(links).map(([name, link]) => `[${name}]: <${link.href}>${link.title ? ` ${JSON.stringify(link.title)}` : ""}`).join("\n");
     return this.render(raw + (definitions ? "\n\n" + definitions : ""));

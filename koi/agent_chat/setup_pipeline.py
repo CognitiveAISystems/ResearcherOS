@@ -115,7 +115,7 @@ def _writer_prompt(context: dict, feedback: str = "") -> str:
                 "A pending_question recommendation is unconfirmed. Prefer user answers to the draft, "
                 "retain agreed details, mark uncertainties open and never fabricate facts. Omit internal "
                 "IDs, paths, status and chat history. Return only one fenced report-setup block with JSON "
-                "string fields goal, setup and tasks. Use a single Markdown string of - [ ] lines for tasks. "
+                "string fields goal, metric (criteria and baseline), setup and tasks. Use a single Markdown string of - [ ] lines for tasks. "
                 f"\nRules:\n{skill}\nFeedback:\n{feedback}\nContext:\n{json.dumps(context, ensure_ascii=False)}")
     return (
         context.get("glossary", {}).get("instructions", "") + "\n"
@@ -133,8 +133,8 @@ def _writer_prompt(context: dict, feedback: str = "") -> str:
         "Каждый ответ пользователя относится к ПРЕДЫДУЩЕМУ вопросу интервьюера. "
         "pending_question — новый вопрос без ответа: его рекомендацию НЕ считай принятой. "
         "Верни только один fenced "
-        "блок report-setup с JSON и ровно полями goal, setup, tasks. "
-        "Все три значения — СТРОКИ, tasks — одна строка Markdown с несколькими строками '- [ ]', "
+        "блок report-setup с JSON и полями goal, metric (метрика, критерий и базовая линия), setup, tasks. "
+        "Все значения — СТРОКИ, tasks — одна строка Markdown с несколькими строками '- [ ]', "
         "переносы внутри JSON экранируй как \\n. Не возвращай массив tasks.\n\n"
         f"Правила:\n{skill}\n\nЗамечания предыдущей проверки:\n{feedback or 'нет'}\n\n"
         f"Контекст:\n{json.dumps(context, ensure_ascii=False, indent=2)}"
@@ -146,7 +146,17 @@ def _replace_sections(source: str, proposal: dict[str, str]) -> str:
     headings = ("Goal", "Experiment setup", "Tasks") if re.search(
         r"(?m)^## (Goal|Experiment setup|Tasks)$", source
     ) else ("Цель", "Постановка эксперимента", "Задачи")
-    for heading, key in zip(headings, ("goal", "setup", "tasks")):
+    fields = dict(zip(headings, ("goal", "setup", "tasks")))
+    numbered = re.search(r"(?m)^## (1[.] .+)$", source)
+    if numbered:
+        english = numbered[1].startswith("1. Experiment")
+        tasks = "Subtasks" if english else "Подзадачи"
+        proposal = dict(proposal, setup=f"{proposal['setup'].strip()}\n\n### {tasks}\n\n{proposal['tasks'].strip()}")
+        fields = {title: key for title in re.findall(r"(?m)^## ([123][.] .+)$", source)
+                  if (key := {"1":"goal","2":"metric","3":"setup"}[title[0]]) in proposal}
+    elif proposal.get("metric"):
+        proposal = dict(proposal, setup=proposal["metric"] + "\n\n" + proposal["setup"])
+    for heading, key in fields.items():
         pattern = rf"(?ms)^## {re.escape(heading)}\s*\n.*?(?=^## |\Z)"
         replacement = f"## {heading}\n\n{proposal[key].strip()}\n\n"
         if re.search(pattern, result):
@@ -157,7 +167,7 @@ def _replace_sections(source: str, proposal: dict[str, str]) -> str:
 
 
 def _setup_would_shrink(source: str, proposal: dict[str, str]) -> bool:
-    match = re.search(r"(?ms)^## (?:Постановка эксперимента|Experiment setup)\s*\n(.*?)(?=^## |\Z)", source)
+    match = re.search(r"(?ms)^## (?:Постановка эксперимента|Experiment setup|3[.] [^\n]+)\s*\n(.*?)(?=^## |\Z)", source)
     old = re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
     new = re.sub(r"\s+", " ", proposal["setup"]).strip()
     return len(old) > 200 and len(new) < len(old) * 0.75
@@ -184,7 +194,7 @@ def _process(key: str, item_id: str) -> None:
     document = read_report(project, board.id, card.id, card.title)
     current = document["content"]
     if item.get("language") == "en" and document.get("source") == "template":
-        current = "## Goal\n\n## Experiment setup\n\n## Tasks\n\n## Experiments\n\n## Results\n"
+        current = "## 1. Experiment and motivation\n\n## 2. Primary metric (final test)\n\n## 3. Experimental design and preparation\n\n## 4. Experiment 1\n\n### 4.1 Results\n\n### 4.2 Conclusions\n"
     context = build_context(item_id)
     context["current_document"] = current
     context["history"] = [*context.get("history", []), {"user": item["question"], "assistant": None}]
@@ -196,7 +206,7 @@ def _process(key: str, item_id: str) -> None:
         text = _run_private_agent(_writer_prompt(context, feedback), item_id)
         _, proposal = parse_reply(text)
         if not proposal:
-            feedback = "Верни один корректный report-setup блок с тремя непустыми полями."
+            feedback = "Верни один корректный report-setup блок с непустыми полями."
             continue
         if _setup_would_shrink(current, proposal):
             feedback = "Сохрани подробности уже записанной постановки; новый setup заметно короче."

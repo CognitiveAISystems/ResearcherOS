@@ -14,7 +14,7 @@ def parse_reply(text: str) -> tuple[str, dict | None]:
         proposal = json.loads(match[1])
     except (ValueError, TypeError):
         return text, None
-    if not isinstance(proposal, dict) or set(proposal) != {"goal", "setup", "tasks"}:
+    if not isinstance(proposal, dict) or set(proposal) - {"metric"} != {"goal", "setup", "tasks"}:
         return text, None
     if any(not isinstance(v, str) or not v.strip() for v in proposal.values()):
         return text, None

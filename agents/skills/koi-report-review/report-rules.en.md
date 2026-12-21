@@ -9,17 +9,17 @@ to the board.
 
 - §1 states why the experiment matters. Keep results out of this section.
 - §2 defines the primary metric and final protocol. Use public names.
-- §3 covers each run, preparation, tasks, collection, commands and completion.
-  Record training quantities and local implementation details here.
+- §3 covers each run, preparation, tasks, collection and completion.
+  Record training quantities and scientific parameters here.
 - §4 onward contains only §N.1 Results and §N.2 Conclusions per experiment.
   Refer back to §3.x instead of repeating setup or collection.
-- Keep raw tables, dumps and full paths in the appendix.
+- Keep technical details in the run journal.
 
 ## Subtasks
 
 In every §3.x give a one- or two-line checklist entry per task. Begin with
 a concrete action, named data or model, the scale, acceptance criterion and
-output. Put optional scripts, flags and files in parentheses at the end.
+output. Record commands and paths in the run journal.
 Specify ordering and relevance to §1 or §2 where unclear. Complete a box
 only when the stated measurable output exists. Avoid broad promises to
 improve a model or run a sweep. Keep conclusions out of the checklist.
