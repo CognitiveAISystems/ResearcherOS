@@ -172,7 +172,7 @@ def test_stdio_mcp_discovery_survives_bad_request(chat):
                           capture_output=True, text=True, timeout=5)
     assert proc.returncode == 0, proc.stderr
     responses = [json.loads(line)['result'] for line in proc.stdout.splitlines()]
-    assert {tool['name'] for tool in responses[1]['tools']} == {'spawn_agents', 'list_agents', 'request_approval'}
+    assert {tool['name'] for tool in responses[1]['tools']} == {'spawn_agents', 'list_agents', 'request_approval', 'get_approval'}
     assert responses[2]['isError']
     assert json.loads(responses[3]['content'][0]['text'])[0]['id'] == context[1]
 

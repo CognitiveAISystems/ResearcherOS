@@ -18,7 +18,50 @@ from koi.agent_chat import live, research
 SKILLS = Path(__file__).resolve().parents[2] / 'agents' / 'skills'
 
 
+def action_label(event):
+    """Only public action types, never command arguments, output or reasoning."""
+    kind = event.get('type')
+    item = event.get('item') or {}
+    if kind in ('item.started', 'item.completed'):
+        tool = item.get('type')
+        done = kind == 'item.completed'
+        if tool == 'command_execution':
+            if done and item.get('exit_code') not in (0, None):
+                return 'Команда завершилась с ошибкой'
+            command = str(item.get('command','')).lower()
+            for marker, activity in (('cryri jobs','Проверка очереди'),('cryri status','Проверка состояния запуска'),
+                                     ('cryri logs','Поиск причины сбоя в журнале'),('cryri submit','Отправка задания'),
+                                     ('registry.py','Сверка реестра запусков'),('pytest','Проверка кода'),
+                                     ('skill.md','Проверка правил проекта'),('koi-structure','Сверка материалов карточки'),
+                                     ('ssh ','Работа с сервером'),('git status','Проверка изменений в коде')):
+                if marker in command:
+                    return activity + (' · команда выполнена' if done else '…')
+            return 'Команда завершена' if done else 'Выполняю команду…'
+        if tool == 'file_change':
+            paths = [str(c.get('path', '')).lower() for c in item.get('changes') or []]
+            what = 'текст' if paths and all(p.endswith(('.md','.txt','.rst','.tex')) for p in paths) else (
+                'код' if paths and all(p.endswith(('.py','.js','.ts','.tsx','.css','.go','.rs','.cpp','.java')) for p in paths) else 'файлы')
+            if done and item.get('status') == 'failed':
+                return 'Не удалось изменить файлы'
+            return 'Изменения внесены · ' + what if done else 'Редактирую ' + what + '…'
+        if tool == 'mcp_tool_call':
+            return 'Вызов инструмента завершён' if done else 'Обращаюсь к инструменту…'
+        if tool == 'web_search':
+            return 'Поиск завершён' if done else 'Ищу информацию…'
+        if tool == 'agent_message' and not done:
+            return 'Пишу ответ…'
+    if kind == 'assistant':
+        for part in (event.get('message') or {}).get('content') or []:
+            if isinstance(part, dict) and part.get('type') == 'tool_use':
+                return {'Read':'Читаю файл…','Edit':'Редактирую файл…','Write':'Записываю файл…',
+                        'Bash':'Выполняю команду…','Grep':'Ищу в файлах…'}.get(part.get('name'), 'Обращаюсь к инструменту…')
+    return ''
+
+
 def _message(event):
+    label = action_label(event)
+    if label:
+        return label
     kind = event.get('type')
     if kind == 'text' and isinstance(event.get('part'), dict):
         return event['part'].get('text', '')
@@ -26,8 +69,6 @@ def _message(event):
         item = event.get('item', {})
         if item.get('type') == 'agent_message':
             return item.get('text', '')
-        if item.get('type') == 'command_execution':
-            return 'Команда завершена: ' + str(item.get('exit_code', ''))
     if kind == 'assistant':
         return ''.join(p.get('text', '') for p in event.get('message', {}).get('content', []) if p.get('type') == 'text')
     return ''
@@ -86,7 +127,7 @@ def execute(run_id, task, *, timeout=1800):
     scope = task
     if not any(task.get(key) for key in ('method_id', 'board_id', 'card_id')):
         if metadata.get('delegation'):
-            scope = item
+            scope = item or metadata.get('research_scope', {})
         else:
             scope = metadata.get('research_scope', {})
     project_skills = skill_context(run['project_id'], method_id=scope.get('method_id'),
@@ -97,7 +138,8 @@ def execute(run_id, task, *, timeout=1800):
     if metadata.get('skill_execution_scope'):
         project_skills['skill_execution_scope'] = metadata['skill_execution_scope']
         project_skills['selected_project_skill'] = metadata.get('selected_project_skill')
-    prompt = (
+    from koi.agent_chat.workflows import SCHEDULING_POLICY
+    prompt = SCHEDULING_POLICY + (
         (localized(SKILLS / 'koi-arbor-autoresearch' / 'SKILL.md', item).read_text(encoding='utf-8')
         + '\n\nРоль: ИСПОЛНИТЕЛЬ. Не меняй общее дерево. '
         'Веди свою карточку через research_tools: после КАЖДОЙ выполненной подзадачи '

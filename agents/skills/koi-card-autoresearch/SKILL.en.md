@@ -19,6 +19,9 @@ only diagnoses malfunctions.
 A short local experiment «do it and shut it down» → **koi-execute-card**.
 Many hours / remote / I need a schedule debugger → **koi-card-autoresearch**.
 
+
+For every run follow [the journal procedure](../koi-execute-card/SKILL.en.md#card-report-and-run-journal). Keep technical history in the run journal, current status in Monitor and scientific results in the card report.
+
 ## How different is it? koi-execute-card
 
 | | koi-execute-card | koi-card-autoresearch |

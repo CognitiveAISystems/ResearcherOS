@@ -8,6 +8,9 @@ description: >-
 
 # Research with monitoring
 
+
+For every run follow [the journal procedure](../koi-execute-card/SKILL.en.md#card-report-and-run-journal). Keep technical history in the run journal, current status in Monitor and scientific results in the card report.
+
 ## Scope
 
 Work only on the open card, its report, code and artifacts. Never create cards
@@ -91,7 +94,7 @@ Automatic approval is forbidden without a working delivery and decision path.
 
 The debugger validates the acceptance test on real evidence. A claim of success
 is insufficient. Diagnose again if unresolved. After rejection continue within
-scope or state the blocker, keeping the alarm active.
+scope or state the blocker, recording progress in the graph.
 
 ## Execution and cadence
 
@@ -106,7 +109,7 @@ Check immediately and at +10, +20, +30, +40, +50, +60, +90, +120, +150, +180,
 check now and use the next future mark. If submission time is unknown record
 that and use first observation. Never reset on running. Mark missed checks as
 gaps. Handle known errors and completions immediately. Between phases or while
-approvals are pending, wake the coordinator every minute for task management.
+approvals are pending, wait for the next workflow step.
 Repeat full diagnosis only on scheduled checks or new events.
 
 For each actual check post a short update in the originating chat with state,
@@ -115,55 +118,20 @@ deviation or action, time and next check. Pending means waiting for resources
 without training or GPU measurements. Identify preparation stages and stale
 evidence on access errors. Update live_log and live_note. Log delivery errors.
 
-## Alarm and persistent state
+## Visible ResearcherOS workflow
 
-Use [scripts/alarm.py](scripts/alarm.py), a separate Python 3.9+ process posting
-to local POST /agent-chat in the original chat. Do not use automation_update for
-this alarm. Confirm project_id/board_id/card_id via GET /agent-conversations/{conversation_id}.
-Verify port, backend and local/api mode. Verify cursor_inbox delivery separately.
-HTTP 200 alone does not prove execution.
+Only the platform schedules recurring actions. Propose a graph in the original conversation showing roles, branches, cadence and termination. Wait for confirmation before starting. If workflows are unavailable, explain this and leave the task unscheduled. Never use alarm.py, cron, launchd, systemd, external automations, polling loops or repeated chat requests.
 
-Use one alarm per card study at code_root/runs/{card_id}/{research_id}/alarm.json.
-Resume the same state between jobs. Migrate old per-job processes only within
-their card. Never leave two loops active. Editing a skill does not migrate a process.
+Run each step once and return the result. The workflow engine schedules subsequent steps and checks. Pause prevents new steps until resumed. Never duplicate a schedule. Return submitted_at for the current job when it changes.
 
-1. From this skill run `python3 scripts/alarm.py init --state ABS_STATE --api-url http://127.0.0.1:PORT/api --project-id PROJECT --board-id BOARD --card-id CARD --conversation-id CHAT`.
-   Add --job-id JOB and --origin ISO_TIME for an already submitted job.
-2. The single writer maintains alarm.research.json beside it. Write atomically
-   via a temporary file and os.replace. Never include secrets. Record project_id,
-   board_id, card_id, research_id, phase, checked_at, active_job (null or job_id,
-   submitted_at, last_confirmed_status, last_check_at, telemetry_path), next_action
-   (owner, task, acceptance, deadline, status), pending_approvals (permission_id,
-   proposal, applied_at), debugger_result and attempt history.
-3. Use planning, implementing, monitoring, awaiting_approval, evaluating,
-   completed or paused. Each response records observations, decision and next
-   accountable action with verification. Require checked_at and completion_evidence
-   for the entire study including report and artifacts, or checked_at and explicit
-   user_pause_evidence to pause. Errors, refusal and outages are not pauses.
-4. Run `python3 scripts/alarm.py start --state ABS_STATE`. Verify receipt, process,
-   .alarm.log and status. Only the script edits alarm.json. The agent edits
-   alarm.research.json. A new active_job gets its own submission-based schedule.
-   Legacy alarm.result.json is a job observation only.
-5. Poll readiness every 15 seconds. Send first when the chat is free and then on
-   schedule. Mark before POST, reconcile ambiguous responses with history and
-   avoid overlapping turns. Retry failed GETs. Retry POST only on confirmed 409.
-   Without server idempotency, recover uncertain delivery through history.
-   Check blocked_reason, blocked_since and the 30-minute warning in status/logs.
-   A heartbeat alone proves neither GPU checks nor execution.
-
-Keep an owned task with a deadline or scheduled wake for every incomplete study.
-Diagnose or reassign overdue work. Verify acceptance and respect approvals.
-The process outlives the reply but cannot survive shutdown without a configured
-launchd/systemd service using the same state. On port change stop only this
-alarm, verify API, update api_url without competing writers and resume.
-Preserve other heartbeats.
+Keep project, board, card and study IDs, phase, check time, active_job, the next task with owner, acceptance criteria and deadline, approvals with permission_id and applied_at, debugger results and attempt history. Completion requires evidence for the entire card, report and artifacts. Never store secrets.
 
 ## Monitor and artifacts
 
 Set live_log, metrics_dir and live_note in the report header. Use code_root
 relative paths, separate artifacts per job and summarize completed work, current
 action, blockers and check time. Log UTC, ID, status, changes, progress, resources,
-errors, diagnosis, approvals and next check. Keep chronology in Monitor and
+errors, diagnosis, approvals and next check. Keep chronology in the run journal and
 scientific results in the report.
 
 Collect telemetry about every 60 seconds in the compute container using the
@@ -178,13 +146,13 @@ files were checked. External links cannot replace images.
 ## Completion
 
 Record terminal status, outcome or reason, logs and plots immediately in the
-registry and card. Keep the alarm running while the orchestrator checks data,
+registry and card. Continue the approved workflow while the orchestrator checks data,
 evaluation and remaining work. Assign the next action. Negative results count
 when conclusive. Never change criteria to force success.
 
 Only mark done after meeting the entire card's requirements, checking the report
-and archiving key plots and artifacts. Set phase=completed with evidence to stop
-the alarm. Explicit user pause stops only this alarm, leaving GPU jobs and
+and archiving key plots and artifacts. Set phase=completed with evidence to finish
+the workflow. Explicit user pause affects only this workflow, leaving GPU jobs and
 mandatory resource monitoring intact.
 
 Test on fake APIs without submitting or cancelling GPU jobs. Cover queue,

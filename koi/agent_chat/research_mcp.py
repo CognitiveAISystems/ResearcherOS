@@ -120,6 +120,27 @@ def configuration(backend, context):
         yield [], {}
 
 
+ATTACH_CYCLE = {
+    'name': 'attach_card_cycle',
+    'description': 'Attach a proposed cycle to this card reply. Returns draft_id and description. Never starts work. Use short Russian titles, ordered work, submit, monitor, report. Pair submit with monitor. Only report ready after receiving draft_id.',
+    'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['goal','processes'],
+        'properties': {
+            'goal': {'type':'string','minLength':1,'maxLength':80},
+            'minutes': {'type':'integer','minimum':1,'maximum':1440},
+            'processes': {'type':'array','minItems':1,'maxItems':5,'items':{
+                'type':'object','required':['kind','title','until'],'additionalProperties':False,
+                'properties':{'kind':{'type':'string','enum':['work','submit','monitor','report']},
+                              'title':{'type':'string'},'until':{'type':'string'}}}},
+        }},
+}
+
+
+def _can_attach(run_id, parent_id):
+    with research._db() as db:
+        return bool(db.execute("""SELECT 1 FROM participants WHERE run_id=? AND id=?
+            AND parent_id IS NULL AND role='Координатор' AND allow_edits=1""", (run_id,parent_id)).fetchone())
+
+
 CREATE_CARD = {
     'name': 'create_card',
     'description': 'Create one backlog card through the ResearcherOS host. Use the board_id from the current project. Returns the saved card ID. Never edit project.md directly.',
@@ -147,9 +168,13 @@ def _can_create(run_id, parent_id, board_id=None):
 
 
 TOOLS = [
-    {'name': 'request_approval', 'description': 'Ask for explicit user consent in the chat permission UI. Blocks until the user approves, rejects, or cancels. Use whenever a skill requires confirmation; do not ask only in prose. Continue the proposed action only if approved is true.',
+    {'name': 'get_approval', 'description': 'Read a known permission in this conversation. No permission ID means no approval to query.',
+     'inputSchema': {'type': 'object', 'properties': {'permission_id': {'type': 'string', 'minLength': 1}},
+                     'required': ['permission_id'], 'additionalProperties': False}},
+    {'name': 'request_approval', 'description': 'Ask for explicit user consent in the chat permission UI. Default blocking. training_change requires explicit consent. error_fix only for a specific training failure, auto-approved 30 minutes after delivery, never for stopping jobs. Use whenever a skill requires confirmation; do not ask only in prose. Continue the proposed action only if approved is true.',
      'inputSchema': {'type': 'object', 'properties': {
-         'title': {'type': 'string', 'minLength': 1}, 'details': {'type': 'string'}},
+         'title': {'type': 'string', 'minLength': 1}, 'details': {'type': 'string'},
+         'mode': {'type': 'string', 'enum': ['blocking','training_change','error_fix']}},
          'required': ['title'], 'additionalProperties': False}},
     {'name': 'spawn_agents', 'description': 'Run independent subagents in this chat, including nested reviewers. Returns statuses and actual results. Readonly parents cannot grant write access.',
      'inputSchema': {'type': 'object', 'properties': {
@@ -170,6 +195,11 @@ TOOLS = [
 def call(run_id, parent_id, name, args):
     if research.participant_cancelled(run_id, parent_id):
         raise RuntimeError('Parent is no longer active')
+    if name == 'attach_card_cycle':
+        from koi.agent_chat import research_tools
+        if not _can_attach(run_id, parent_id):
+            raise ValueError('Только координатор чата может прикрепить цикл')
+        return research_tools.request(run_id, name, args, require_host=True)
     if name == 'create_card':
         from koi.agent_chat import research_tools
         if not _can_create(run_id, parent_id, args['board_id']):
@@ -178,9 +208,12 @@ def call(run_id, parent_id, name, args):
         board = next(b for b in project['boards'] if b['id'] == args['board_id'])
         card = board['cards'][-1]
         return {'board_id': board['id'], 'card_id': card['id'], 'column_id': card['column_id']}
+    if name == 'get_approval':
+        from koi.agent_chat import approvals
+        return approvals.status(run_id, args['permission_id'])
     if name == 'request_approval':
         from koi.agent_chat import approvals
-        return approvals.request(run_id, parent_id, args['title'], args.get('details', ''))
+        return approvals.request(run_id, parent_id, args['title'], args.get('details', ''), mode=args.get('mode', 'blocking'))
     if name == 'spawn_agents':
         return research_runtime.dispatch(run_id, args['tasks'], timeout=args.get('timeout', 300), parent_id=parent_id)
     if name == 'list_agents':
@@ -223,7 +256,12 @@ def rpc_response(run_id, parent_id, line):
         elif method == 'ping':
             result = {}
         elif method == 'tools/list':
-            result = {'tools': [*TOOLS, CREATE_CARD] if _can_create(run_id, parent_id) else TOOLS}
+            tools = list(TOOLS)
+            if _can_create(run_id, parent_id):
+                tools.append(CREATE_CARD)
+            if _can_attach(run_id, parent_id):
+                tools.append(ATTACH_CYCLE)
+            result = {'tools': tools}
         elif method == 'tools/call':
             try:
                 value = call(run_id, parent_id, params['name'], params.get('arguments', {}))

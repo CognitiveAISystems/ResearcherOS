@@ -29,6 +29,7 @@ from koi.adapters.agent_chat_queue import (
 )
 from koi.agent_chat.auto import try_auto_answer
 from koi.agent_chat.activity import delete as delete_agent_chat_activity, read as read_agent_chat_activity, record as record_agent_activity
+from koi.agent_chat import workflows
 from koi.agent_chat.runner import process_item
 from koi.agent_chat.settings import settings_snapshot
 from koi.adapters.settings_store import is_cursor_inbox_agent_mode
@@ -78,17 +79,20 @@ def _check_scope(project_id, board_id=None, card_id=None):
 
 
 @router.get("/agent-conversations")
-def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper", "literature_chat", "report", "canvas", "experiments"] | None = None, review_id: str | None = None, document_path: str | None = None, paper_slug: str | None = None):
+def get_conversations(project_id: str | None = None, board_id: str | None = None, card_id: str | None = None, kind: Literal["knowledge", "paper", "literature_chat", "report", "canvas", "experiments"] | None = None, review_id: str | None = None, document_path: str | None = None, paper_slug: str | None = None, include_git: bool = False, active_only: bool = False):
     if (board_id or card_id) and not project_id:
         raise HTTPException(400, "Project required")
     if project_id:
         _check_scope(project_id, board_id, card_id)
-    if not board_id and not card_id:
+    if not active_only and (include_git or (not board_id and not card_id)):
         from koi.adapters.project_mount import list_mounts
         conversations.ensure_git_chats(m.project_id for m in list_mounts()
                                        if not project_id or m.project_id == project_id)
-    return {"items": [row for row in conversations.list_conversations(project_id, board_id, card_id)
-                      if (kind is None or row.get("kind") == kind or (kind == "literature_chat" and row.get("kind") == "literature"))
+    rows = conversations.list_conversations(project_id, board_id, card_id, active_only=active_only)
+    if include_git and project_id and board_id:
+        rows.extend(r for r in conversations.list_conversations(project_id, active_only=active_only) if r.get("kind") == "git_sync")
+    return {"items": [row for row in rows
+                      if (include_git and project_id and row.get("kind") == "git_sync") or (kind is None or row.get("kind") == kind or (kind == "literature_chat" and row.get("kind") == "literature"))
                       and (review_id is None or (row.get("review_id") or row.get("literature_run_id")) == review_id)
                       and (document_path is None or document_path in row.get("knowledge_paths", []))
                       and (paper_slug is None or row.get("paper_slug") == paper_slug)]}
@@ -154,15 +158,22 @@ def get_conversation(cid: str):
     from koi.agent_chat.interrupt import live_for, reclaim_dead_turns
     reclaim_dead_turns(conversation_id=cid)
     row = _conversation(cid)
-    if row.get("kind") == "git_sync" and (row.get("git_panel") or {}).get("version") != 7:
+    if row.get("kind") == "git_sync":
         from koi.agent_chat import git_changes
         mount = git_changes.get_mount(row["project_id"])
         if mount and mount.git_sync_branch:
             try:
-                with git_changes.LOCK:
-                    state = git_changes.snapshot(mount)
-                    row.update(git_snapshot=state["token"], git_panel=state["panel"])
-                    conversations.update(cid, git_snapshot=state["token"], git_panel=state["panel"])
+                panel = row.get("git_panel") or {}
+                if panel.get("version") != git_changes.PANEL_VERSION or panel.get("ignore_stamp") != git_changes.ignore_stamp(mount):
+                    with git_changes.LOCK:
+                        state = git_changes.snapshot(mount)
+                        fields = dict(git_snapshot=state["token"], git_panel=state["panel"])
+                        if row.get("git_snapshot") != state["token"]:
+                            fields.update(git_proposal=None, git_actions=[], git_conflicts=None)
+                        elif panel.get("version") == git_changes.PANEL_VERSION:
+                            state["panel"]["plans"] = panel["plans"]
+                        row.update(fields)
+                        conversations.update(cid, **fields)
             except (RuntimeError, OSError, ValueError):
                 row["git_error"] = "Не удалось проверить состояние Git."
         else:
@@ -177,7 +188,30 @@ def get_conversation(cid: str):
     if consent:
         current_live = {**(current_live or {}), **consent}
     return {"conversation": row, "items": items, "live": current_live,
-            "participants": research.participants(cid)}
+            "participants": research.chat_participants(cid), "workflows": workflows.listing(cid)}
+
+
+@router.get("/agent-conversations/{cid}/workflows/{wid}/{number}")
+def workflow_history(cid: str, wid: str, number: int):
+    _conversation(cid)
+    try:
+        return workflows.history(cid, wid, number)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/agent-conversations/{cid}/workflows/{wid}")
+def workflow_control(cid: str, wid: str, body: dict):
+    _conversation(cid)
+    try:
+        return workflows.control(cid, wid, body.get("action"), body.get("number"), body.get("key", ""), body.get("minutes"))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _check_workflows(cid):
+    if any(f["state"] in ("active", "waiting", "paused", "draft") for f in workflows.listing(cid)):
+        raise HTTPException(409, "Сначала остановите циклы и закройте черновики в этом чате.")
 
 
 @router.get("/agent-conversations/{cid}/participants/{agent_id}")
@@ -185,7 +219,7 @@ def get_research_participant(cid: str, agent_id: str):
     from koi.agent_chat import research
     _conversation(cid)
     try:
-        return {"events": research.events(cid, agent_id)}
+        return {"events": research.chat_events(cid, agent_id)}
     except KeyError as exc:
         raise HTTPException(404, "Agent not found in this conversation") from exc
 
@@ -194,6 +228,7 @@ def get_research_participant(cid: str, agent_id: str):
 def delete_conversation(cid: str):
     if (conversations.find(cid) or {}).get("kind") == "git_sync":
         raise HTTPException(409, "Чат синхронизации закреплён за деревом.")
+    _check_workflows(cid)
     try:
         item_ids = conversations.delete(cid)
     except KeyError:
@@ -218,6 +253,7 @@ def mark_conversation_read(cid: str, body: ConversationReadBody):
 @router.patch("/agent-conversations/{cid}")
 @_locked
 def move_conversation(cid: str, body: ConversationScopeBody):
+    _check_workflows(cid)
     row = _conversation(cid)
     if row.get("kind") in ("paper", "report", "knowledge", "literature_chat", "canvas", "experiments"):
         raise HTTPException(409, "Чат привязан к сущности этого дерева.")
@@ -377,6 +413,8 @@ def get_agent_models(agent_id: str):
 @router.post("/agent-chat")
 @_locked
 def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> dict:
+    if workflows.LEGACY_WAKE.match(body.question):
+        raise HTTPException(410, "Используйте граф цикла в чате. Внешние будильники отключены.")
     _check_scope(body.project_id, getattr(body, "board_id", None), getattr(body, "card_id", None))
     if not body.project_id and not getattr(body, "conversation_id", None):
         raise HTTPException(400, "Chat required")

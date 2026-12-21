@@ -55,9 +55,17 @@ curl -s -X PUT "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/ca
   -H "Content-Type: application/json" -d '{"content": "<full Markdown report>"}'
 ```
 
+## Card report and run journal
+
+Follow the [report template](../koi-report-review/report-skeleton.en.md). Use §1 for purpose, §2 for metrics and criteria, §3 for design and milestones, then one section per experiment with plots, tables, examples and descriptions before conclusions. A retry alone does not create an experiment. Include resource metrics only when studying efficiency. Check completed milestones promptly, including missing user-requested tasks. Tell the user what happened, what comes next and any decision needed. Monitor shows current status.
+
+Maintain a separate technical journal for every run, including failed and local runs. Use experiments_command or python -m koi.experiments from the engine root. Check status PROJECT first. Register a new TensorBoard source with attach PROJECT --card CARD --name NAME --dir DIR or a run without a source once with begin PROJECT --card CARD --name NAME. Before each new execution, including a retry after failure, pass a fresh name and --attempt ID to attach or begin. Prefer a separate log folder. Save the returned journal ID. Reuse these identifiers only for monitoring and reconnecting to the same attempt. Never append a new attempt to an earlier journal. Append journal PROJECT --card CARD --run ID --actor ROLE --note TEXT per event. Use journal_entries instead when instructed by the workflow. Respect read-only mode. Never guess a run ID.
+
+Record purpose, revision, environment, settings, commands, changes, verified job IDs, times, states, resources, log references, failures, decisions, approvals, fixes, verification, outcome, artifacts and retries in koi-structure/run-journals/<ID>.jsonl. Keep raw logs separate. Exclude secrets. Keep execution history out of the card report and appendix. Preserve the registry, monitor and .run.md ingestion record.
+
 ### Monitor
 
-Use live_note and live_log for connections, queues, job IDs and states,
+Use the run journal for connections, queues, job IDs and states,
 debugging, commands and reviewer activity. Never duplicate that chronology
 in the report or appendix. Keep the setup, checklist, results, conclusions
 and necessary protocol limitations in the report. State missing results briefly.

@@ -617,6 +617,19 @@ def _process_item(item_id: str) -> bool:
             submit_answer(item_id, no_cursor_key_warning(), answer_kind="warning")
         return True
 
+    from koi.agent_chat import workflows
+    try:
+        reply = workflows.chat(item)
+    except AgentCancelled:
+        raise
+    except Exception as exc:
+        record(item_id, f"Ошибка подготовки графа: {type(exc).__name__}")
+        submit_answer(item_id, "Не удалось создать граф. Повторные действия не запланированы.", answer_kind="warning")
+        return True
+    if reply:
+        submit_answer(item_id, reply)
+        return True
+
     moved = None
     if item.get("purpose") == "run":
         from koi.projects.commands import start_card
@@ -647,6 +660,19 @@ def _process_item(item_id: str) -> bool:
     text = None
     try:
         prompt = _sdk_prompt(item_id)
+        if item.get('once_request'):
+            prompt += "\nПользователь выбрал разовое выполнение. Выполни один раз без цикла и расписания его исходную просьбу: " + item['once_request']
+        if item.get("card_id") and item.get("purpose") in ("agent", "run", "question"):
+            prompt += ("\n\nПосле действия сообщи в чат проверенный результат и чего ждёшь дальше. "
+                       "После отправки задания укажи ID и статус. Сразу отмечай выполненные крупные задачи "
+                       "в чеклисте раздела 3 отчёта. Если выполненную задачу просил пользователь, а пункта нет, "
+                       "добавь его с отметкой [x]. Не отмечай планы, частичные результаты и рутинные проверки.")
+        if general_chat or item.get("purpose") == "question":
+            prompt += "\n\n" + workflows.PROPOSE
+        if item.get('card_id') and not item.get('once_request'):
+            prompt += ("\nДля предложения цикла карточки сразу вызови mcp__researcheros__attach_card_cycle. Не запрашивай "
+                       "предварительного согласования. Верни description только после получения draft_id. "
+                       "При ошибке исправь запрос или сообщи причину. Не запускай действия до выбора в интерфейсе.")
         if item.get("purpose") == "run":
             prompt += ("\n\nКарточка уже в running. Первым сообщением до вызовов инструментов скажи, "
                        "что проверишь сначала и зачем. Перед каждой длительной операцией сообщай, "
@@ -721,9 +747,23 @@ def _process_item(item_id: str) -> bool:
             except (LookupError, ValueError, OSError) as exc:
                 record(item_id, f"Не удалось восстановить колонку карточки: {type(exc).__name__}.")
     if text:
+        attached = workflows.card_attachment(item)
+        if attached:
+            from koi.agent_chat.card_cycle import proposal_text
+            text = proposal_text(attached)
+        elif '<workflow_request>' in text:
+            try:
+                text = workflows.from_reply(item, text)
+            except AgentCancelled:
+                raise
+            except Exception as exc:
+                record(item_id, f"Ошибка подготовки графа: {type(exc).__name__}")
+                text = "Не удалось создать граф. Повторные действия не запланированы."
         progress = live.text(item_id)
-        if progress.strip().endswith(text.strip()):
+        if not attached and '<workflow_request>' not in progress and progress.strip().endswith(text.strip()):
             text = progress
+        if not attached and item.get('purpose') in ('agent', 'question', 'run'):
+            text = workflows.verified_proposal(item, text)
         if item.get("purpose") in ("report_grill", "grill_me"):
             text, _ = parse_reply(text)  # The interviewer never publishes writer output.
         record(item_id, f"Ответ получен от {backend or 'локального агента'}.")
