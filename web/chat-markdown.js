@@ -28,7 +28,20 @@ const chat = new Marked({
   },
 });
 
-export function formatAgentChatReply(text) {
+// Format saved cycle messages too, without rewriting the conversation.
+const sentences = new Intl.Segmenter("ru", { granularity: "sentence" });
+
+export function formatAgentChatReply(text, purpose) {
   if (!text?.trim()) return "";
+  if (purpose === "workflow_notice" && text.includes("?")) {
+    text = text.split("\n").map(line => {
+      if (!line.includes("?") || line.startsWith("```")) return line;
+      return Array.from(sentences.segment(line), ({segment}) => {
+        const question = segment.trim();
+        if (!question.endsWith("?") || question.startsWith("**") || question.startsWith("`")) return segment;
+        return `\n\n**${question}**\n\n`;
+      }).join("").trim();
+    }).join("\n");
+  }
   return `<div class="chat-markdown">${chat.parse(text).trim()}</div>`;
 }

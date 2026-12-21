@@ -1,3 +1,5 @@
+import { gitAreaIndex } from "./git-area-index.js";
+import { workflowAttachment } from "./workflows.js";
 import { formatAgentChatReply } from "./chat-markdown.js";
 import { activeVoiceRecording, initVoiceInput, readChatAttachment } from "./chat-input-tools.js";
 import { mountKnowledgeEditor } from "./knowledge-editor.js";
@@ -9329,12 +9331,13 @@ function renderAgentChatLog({ scrollToBottom = false } = {}) {
       }
       return (
         `<article class="agent-chat-thread${pending ? " is-pending" : ""}${isProcessing ? " is-processing" : ""}" data-id="${escapeHtml(item.id)}" data-answered-at="${escapeHtml(item.answered_at || "")}">` +
-        (item.purpose === "git_notice" ? "" : `<div class="agent-chat-q-row">` +
+        (item.purpose === "workflow_notice" ? `<strong>${escapeHtml(item.question)}</strong>` :
+         item.purpose === "git_notice" ? "" : `<div class="agent-chat-q-row">` +
         `<div class="agent-chat-q me2">${item.paper_slug ? formatPaperReferences(item.question, escapeHtml) : formatAgentChatReply(knowledgeTurn ? item.question.split(knowledgeChatMarker)[0] : item.question)}</div>` +
         agentChatDeliveryHtml(item) +
         `</div>`) +
         (item.attachments?.length ? `<ul class="agent-chat-attachments agent-chat-attachments--sent" aria-label="Вложения">${chatAttachmentNames(item.attachments, canvas).map(name => `<li><span>${escapeHtml(name)}</span></li>`).join("")}</ul>` : "") +
-        answerHtml +
+        answerHtml + workflowAttachment(mainConversations, item.id) +
         (pending && item.streaming ? agentChatTypingHtml(item) : "") +
         outsideChanges(item) + agentChatContextSuggestionsHtml(item) +
         (knowledgeTurn ? "" : agentChatCardLinkHtml(item, mainConversations?.row)) +

@@ -612,6 +612,8 @@ export const KoiApi = {
   reviewChange: (id, change, undo = false) => api(
     `/agent-chat/${encodeURIComponent(id)}/changes/${encodeURIComponent(change)}${undo ? "/undo" : ""}`,
     {method: undo ? "POST" : "GET"}),
+  workflowAction: (cid, wid, body) => api(`/agent-conversations/${encodeURIComponent(cid)}/workflows/${wid}`, {method: "POST", body: JSON.stringify(body)}),
+  workflowHistory: (cid, wid, number) => api(`/agent-conversations/${encodeURIComponent(cid)}/workflows/${wid}/${number}`),
   getConversation: id => api(`/agent-conversations/${encodeURIComponent(id)}`),
   markConversationRead: (id, answerId) => api(`/agent-conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ answer_id: answerId }) }),
   conversationActivity: id => api(`/agent-conversations/${encodeURIComponent(id)}/activity`),

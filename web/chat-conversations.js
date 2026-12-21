@@ -1,3 +1,7 @@
+import { gitAreaIndex } from "./git-area-index.js";
+import { agentAvatar } from "./agent-avatar.js";
+export { agentAvatar };
+import { syncWorkflows } from "./workflows.js";
 import { formatAgentChatReply } from "./chat-markdown.js";
 // Clean display-only Markdown links, including paths cut off by stored title limits.
 export function conversationDisplayTitle(title) {
@@ -25,6 +29,36 @@ function permissionDetailText(rawInput) {
   return "";
 }
 
+function gitLocalCount(panel) {
+  return panel?.areas && Object.values(panel.areas)
+    .reduce((count, files) => count + gitAreaIndex(files, false).local, 0);
+}
+
+function gitSummary(button, row) {
+  const panel = row.git_panel;
+  const en = document.documentElement.lang === "en";
+  button.classList.add("git-summary", "nt", "research-message-card");
+  button.classList.toggle("un", Boolean(row.unread));
+  const name = document.createElement("b");
+  name.className = "git-summary-name";
+  name.textContent = "Git";
+  button.append(name);
+  for (const [label, value] of [[en ? "Incoming" : "Входящие", panel?.behind],
+                               [en ? "Changed" : "Изменено", gitLocalCount(panel)]]) {
+    const stat = document.createElement("span");
+    const count = document.createElement("strong");
+    count.textContent = String(value ?? "—");
+    stat.append(label + " ", count);
+    button.append(stat);
+  }
+  const project = row.project_id ? " · " + row.project_id : "";
+  button.title = (en ? "Git sync" : "Синхронизация Git") + project + " · " +
+    [...button.children].slice(1).map(node => node.textContent).join(" · ");
+  if (row.git_fetch_failed) button.title += en ? " · Refresh failed" : " · Проверка не удалась";
+  button.setAttribute("aria-label", button.title);
+  return button;
+}
+
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -34,15 +68,6 @@ function icon(name) {
 }
 
 /* Conversation selection belongs to ResearcherOS, independently of ACP sessions. */
-// The original Figma layers from ResearchOS.html, composed in the same order.
-export function agentAvatar(index) {
-  const eyes = ["spark", "up", "eepy", "wise"];
-  const accessories = ["antenna", "leaf", "crown", "cat"];
-  const layers = [`acc-${accessories[(index + Math.floor(index / 4)) % 4]}`, "base", `eyes-${eyes[index % 4]}`];
-  return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">${layers.map((layer) =>
-    `<image href="icons/agents/${layer}.svg" width="100" height="100"/>`).join("")}</svg>`;
-}
-
 const messageDate = new Intl.DateTimeFormat("ru-RU", {
   day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
 });
@@ -470,6 +495,8 @@ export class ChatConversations {
   acceptsScope(scope) {
     if (this.notification && scope?.id === this.notification.id) return true;
     const context = this.main && this.contextScope;
+    if (context?.project_id && scope?.kind === "git_sync")
+      return context.project_id === scope.project_id;
     if (context?.paper_slug && scope?.paper_slug !== context.paper_slug) return false;
     if (context?.document_path && scope?.document_path !== context.document_path && !scope?.knowledge_paths?.includes(context.document_path)) return false;
     const kind = scope?.kind === "literature" ? "literature_chat" : scope?.kind;
@@ -552,7 +579,7 @@ export class ChatConversations {
       this.projectsLoadedAt = Date.now();
     }
     const data = await this.api.listConversations(this.main
-      ? this.contextScope || (this.currentProjectOnly && !this.renderNavigation ? { project_id: scope.project_id } : {}) : scope);
+      ? this.contextScope ? {...this.contextScope, include_git: true} : (this.currentProjectOnly && !this.renderNavigation ? { project_id: scope.project_id } : {}) : scope);
     if (epoch !== this.epoch || scopeKey !== JSON.stringify(this.scope())) return null;
     this.rows = data.items || [];
     this.rows = this.rows.filter(row => this.acceptsScope(row));
@@ -562,7 +589,7 @@ export class ChatConversations {
     if (!this.row && this.rows.length) {
       this.rememberDraft();
       const draft = this.drafts.get(this.draftKey());
-      this.row = this.rows[0];
+      this.row = this.contextScope ? this.rows.find(r => r.kind !== "git_sync") || null : this.rows[0];
       this.restoreDraft(draft);
     }
     if (this.row) {
@@ -570,11 +597,13 @@ export class ChatConversations {
       const detail = await this.api.getConversation(this.row.id);
       if (epoch !== this.epoch || scopeKey !== JSON.stringify(this.scope()) || detail.conversation.id !== this.row?.id || !this.acceptsScope(detail.conversation)) return null;
       this.row = detail.conversation;
-      this.renderParticipants(detail.participants || []);
+      this.regularParticipants = detail.participants || [];
       this.render(detail.live);
+      syncWorkflows(this, detail.workflows || []);
       return detail;
     }
-    this.renderParticipants([]);
+    this.regularParticipants = [];
+    syncWorkflows(this, []);
     this.render(null);
     return { items: [] };
   }
@@ -628,6 +657,7 @@ export class ChatConversations {
       this.selectedParticipant = id;
       this.participantHint.hidden = panel.hidden = !id;
       this.log.hidden = Boolean(id);
+      if (id) this.controls.querySelector('.conversation-new-reply')?.remove();
       if (this.input.form) this.input.form.inert = Boolean(id);
       this.syncSendButton();
     };
@@ -653,20 +683,28 @@ export class ChatConversations {
     this.participantHost.append(toolbar);
     const labels = {pending: 'Ожидает запуска', running: 'Работает', waiting: 'Ожидает',
       completed: 'Завершён', failed: 'Ошибка', cancelled: 'Остановлен', unknown: 'Состояние неизвестно'};
-    const ordered = [...rows.entries()].sort(([,a], [,b]) => Number(b.status === 'running') - Number(a.status === 'running'));
+    const priority = {running: 0, waiting: 1, pending: 2};
+    const ordered = [...rows.entries()].sort(([,a], [,b]) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3));
     for (const [index, row] of ordered) {
       const detail = document.createElement('details');
       detail.dataset.agentId = row.id;
       detail.dataset.status = row.status;
       const summary = document.createElement('summary');
       summary.setAttribute('aria-label', `${row.role}: ${labels[row.status] || row.status}`);
-      const avatar = agentAvatar(index);
+      const avatar = agentAvatar(row.avatarIndex ?? index);
       const label = document.createElement('span');
       label.className = 'research-agent-name'; label.textContent = row.role;
       const portrait = document.createElement('span'); portrait.className = 'research-agent-avatar';
       portrait.innerHTML = avatar;
+      if (row.events) {
+        const badge = document.createElement('span');
+        badge.className = 'wf-agent-badge';
+        badge.textContent = '↻';
+        badge.setAttribute('aria-hidden','true');
+        portrait.append(badge);
+      }
       summary.append(portrait, label);
-      summary.title = `${row.role}: ${labels[row.status] || row.status}`;
+      summary.title = (row.events ? row.task + " · " : "") + `${row.role}: ${labels[row.status] || row.status}`;
       const status = document.createElement('p');
       status.setAttribute('role', 'status');
       let link;
@@ -708,7 +746,7 @@ export class ChatConversations {
         }
         const current = () => cid === this.row?.id && detail.isConnected && detail.open && this.selectedParticipant === row.id;
         try {
-          const {events} = await this.api.participantActivity(cid, row.id);
+          const events = row.events ?? (await this.api.participantActivity(cid, row.id)).events;
           if (!current()) return;
           const signature = JSON.stringify(events);
           if (previous === signature) return;
@@ -717,7 +755,14 @@ export class ChatConversations {
           const follow = panel.scrollHeight - top - panel.clientHeight < 24;
           const messages = [];
           if (row.task) messages.push(participantMessage(row.task, 'task', null, true));
-          events.forEach((event, i) => messages.push(participantMessage(event.message, event.id ?? i, event.at)));
+          events.forEach((event, i) => {
+            if (!event.action) return messages.push(participantMessage(event.message, event.id ?? i, event.at));
+            const line = document.createElement('div');
+            line.className = 'wf-agent-action';
+            line.textContent = event.message;
+            line.title = new Date(event.at).toLocaleTimeString();
+            messages.push(line);
+          });
           if (row.result && row.result !== events.at(-1)?.message) messages.push(participantMessage(row.result, 'result'));
           if (!events.length && !row.result) {
             status.textContent = 'Событий пока нет.';
@@ -779,7 +824,7 @@ export class ChatConversations {
   scheduleRead() {
     const id = this.visibleReply(), cid = this.row?.id;
     const previous = this.controls.querySelector('.conversation-new-reply');
-    const offscreen = this.row?.unread && (!id || id !== this.row.latest_answer_id) && this.log && getComputedStyle(this.log).visibility === 'visible' && this.log.getBoundingClientRect().height > 0;
+    const offscreen = !this.selectedParticipant && this.row?.unread && (!id || id !== this.row.latest_answer_id) && this.log && getComputedStyle(this.log).visibility === 'visible' && this.log.getBoundingClientRect().height > 0;
     if (offscreen && !previous) {
       const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'btn conversation-new-reply';
       jump.textContent = 'Новый ответ ↓';
@@ -807,10 +852,30 @@ export class ChatConversations {
     this.live = live;
     this.syncSendButton();
     if (this.log) this.log.dataset.conversation = this.row?.id || '';
+    const bar = this.layout.querySelector("#git-chat-status");
+    if (bar) {
+      bar.hidden = this.row?.kind !== "git_sync";
+      if (!bar.hidden) {
+        const panel = this.row.git_panel;
+        const values = bar.querySelectorAll("strong");
+        const local = gitLocalCount(panel);
+        const unit = bar.querySelector("[data-file-unit]");
+        const plural = new Intl.PluralRules("ru").select(local);
+        const word = ({one: "файл", few: "файла"})[plural] || "файлов";
+        if (unit.textContent !== word) unit.textContent = word;
+        for (const [i, count] of [panel?.behind, panel?.ahead, local].entries()) {
+          const label = String(count ?? "—");
+          if (values[i].textContent !== label) values[i].textContent = label;
+          values[i].parentNode.classList.toggle("has-commits", count > 0);
+        }
+        bar.querySelector("small").hidden = !this.row.git_fetch_failed;
+        bar.title = "Коммиты · входящие каждые 10 минут · исходящие раз в час";
+      }
+    }
     const heading = this.layout.querySelector("[data-conversation-title]");
     const subtitle = this.layout.querySelector("[data-conversation-context]");
     const scope = this.row || this.contextScope;
-    if (heading) heading.textContent = this.titleForScope ? this.titleForScope(scope) : conversationDisplayTitle(this.row?.title) || "Новый чат";
+    if (heading) heading.textContent = this.notification && this.row?.title ? conversationDisplayTitle(this.row.title) : this.titleForScope ? this.titleForScope(scope) : conversationDisplayTitle(this.row?.title) || "Новый чат";
     if (subtitle) subtitle.textContent = this.main
       ? [scope?.project_id ? this.projectName(scope.project_id) : "Без проекта", scope?.card_id ? "Карточка" : scope?.board_id ? "Метод" : ""].filter(Boolean).join(" · ")
       : "Чат карточки";
@@ -1035,6 +1100,7 @@ export class ChatConversations {
     button.dataset.conversation = row.id; button.dataset.focusKey = row.id;
     button.draggable = !row.pending && !["git_sync", "paper"].includes(row.kind);
     button.setAttribute("aria-pressed", String(row.id === this.row?.id));
+    if (row.kind === 'git_sync') return gitSummary(button, row);
     button.classList.toggle('has-unread', Boolean(row.unread));
     button.classList.toggle('has-activity', Boolean(row.agent_active));
     button.title = [conversationDisplayTitle(row.title), this.status(row)].filter(Boolean).join(' · ');
@@ -1049,7 +1115,7 @@ export class ChatConversations {
     }
     button.append(icon(row.card_id ? "card" : "chat"), text);
     const dot = document.createElement('span'); dot.className = 'chat-status-dot'; dot.setAttribute('aria-hidden', 'true'); button.append(dot);
-    if (!this.api.deleteConversation || row.kind === "git_sync") return button;
+    if (!this.api.deleteConversation) return button;
     const wrapper = document.createElement('div'); wrapper.className = 'conversation-entry-row';
     const quick = document.documentElement.dataset.appVariant === 'quick';
     const trigger = quick ? button : document.createElement('button');
