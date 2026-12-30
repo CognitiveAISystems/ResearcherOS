@@ -28,9 +28,11 @@ before reading the report, editing files or starting experiments. If already
 running, continue from the actual checklist. Never reset completed work.
 
 ```bash
-curl -s -X PATCH "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PATCH "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>" \
   -H "Content-Type: application/json" -d '{"column_id": "running"}'
-curl -s "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report-path"
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report-path"
 ```
 
 Without the API, run `python -m koi.projects.structure_cli PROJECT_ID move_card '{"board_id":"BOARD","card_id":"CARD","column_id":"running"}'` from the engine root. Use `update_card` in the embedded chat. Never write project.md, reports/index.json or *.card.json directly. Edit report prose normally. Resolve reports/<method>/<card>.md via
@@ -51,7 +53,8 @@ Save directly to the mounted report or PUT the entire Markdown after each
 meaningful update, including each checked task and new results section.
 
 ```bash
-curl -s -X PUT "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PUT "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report" \
   -H "Content-Type: application/json" -d '{"content": "<full Markdown report>"}'
 ```
 

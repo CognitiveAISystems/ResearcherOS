@@ -1,4 +1,3 @@
-import time
 from types import SimpleNamespace
 import pytest
 from api.schemas import AgentChatBody
@@ -32,34 +31,19 @@ def turn(tmp_path, monkeypatch):
         yield queue.find_item(item["id"]), tree, repo
 
 
-def test_only_explicit_opencode_uses_trust(turn, monkeypatch):
-    item, tree, repo = turn
+def test_legacy_trust_flag_cannot_bypass_isolation(turn, monkeypatch):
+    item, _, repo = turn
     assert AgentChatBody(question="hello").trusted_opencode is False
     with pytest.raises(ValueError):
         AgentChatBody(question="hi", trusted_opencode="false")
-    for patch in (dict(trusted_opencode=False), dict(cli_agent="claude"), dict(cli_agent="codex")):
-        with trusted.watch({**item, **patch}):
-            assert not trusted.active()
-    def launch(cmd, prompt, **kwargs):
-        assert scope.command(cmd) is cmd
-        with pytest.raises(backend.AgentBackendError):
-            scope.command(list(cmd))
-        (tree / "mine.md").write_text("own")
-        (tree / "other.md").write_text("outside")
-        kwargs["on_event"]({"type": "text", "part": {"text": "OK"}})
-        return 0
-    monkeypatch.setattr(backend, "run_json", launch)
+    monkeypatch.setattr(backend, "_codex_bin", lambda: None)
+    monkeypatch.setattr(backend, "run_json", lambda *args, **kwargs: pytest.fail("Unscoped OpenCode launch"))
     with trusted.watch(item) as instructions:
-        assert "mine.md" in instructions and "другие проекты" in instructions
-        assert backend.run_opencode("hello", cwd=repo, allow_edits=True) == "OK"
-        for _ in range(100):
-            if trusted.summary(item["id"]):
-                break
-            time.sleep(.02)
-        assert [x["name"] for x in trusted.summary(item["id"])] == ["demo/other.md"]
-    assert not trusted.active()
-    with pytest.raises(backend.AgentBackendError):
-        scope.command(["opencode"])
+        assert "mine.md" in instructions
+        with pytest.raises(backend.AgentBackendError):
+            backend.run_opencode("hello", cwd=repo, allow_edits=True)
+        with pytest.raises(backend.AgentBackendError):
+            scope.command(["opencode"])
 
 
 @pytest.mark.parametrize("operation", ["created", "modified", "deleted"])
@@ -92,7 +76,6 @@ def test_later_edit_and_structural_files_are_preserved(turn):
         (tree / "project.md").write_text("tree")
         (tree / ".env").write_text("dummy")
         raise RuntimeError("cancel")
-    assert not trusted.active()
     item["status"] = "answered"
     rows = trusted.summary(item["id"])
     assert len(rows) == 2

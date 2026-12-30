@@ -1,6 +1,5 @@
-"""Opt-in OpenCode turns. Compare research files, never infer who changed them."""
+"""Change review for legacy OpenCode turns."""
 from contextlib import contextmanager
-from contextvars import ContextVar
 from difflib import unified_diff
 from hashlib import sha256
 import json
@@ -13,28 +12,9 @@ import threading
 from koi.adapters import agent_chat_activity, project_mount
 from koi.agent_chat import filesystem_scope as scope
 
-_turn = ContextVar("trusted_opencode", default=False)
-_command = ContextVar("trusted_command", default=None)
 _lock = threading.Lock()
 _LIMIT = 256 * 1024
 _INTERVAL = 2
-
-
-def active():
-    return _turn.get()
-
-
-@contextmanager
-def permit(argv):
-    token = _command.set(argv)
-    try:
-        yield
-    finally:
-        _command.reset(token)
-
-
-def permitted(argv):
-    return active() and argv is _command.get()
 
 
 def _file(item_id):
@@ -164,14 +144,12 @@ def watch(item):
     _save(path, [])
     worker = threading.Thread(target=poll, daemon=True)
     worker.start()
-    token = _turn.set(True)
     try:
         yield ("\n\n" + scope.edit_hint(chat) + " Другие материалы можно только читать. "
                "Структуру меняй только через инструменты ResearcherOS. "
                "Не изменяй другие проекты. Разрешённые пути для прямой записи материалов: "
                + json.dumps([str(p) for p in targets], ensure_ascii=False))
     finally:
-        _turn.reset(token)
         stop.set()
         worker.join()
         try:

@@ -51,7 +51,8 @@ description: >-
 3. Путь к отчёту:
 
 ```bash
-curl -s "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report-path"
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report-path"
 ```
 
 Или на диске: `projects/<id>/koi-structure/reports/<метод>/<карточка>.md` (см. `reports/index.json`).
@@ -95,7 +96,8 @@ curl -s "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<ca
 **Через API** (dev-сервер 8010):
 
 ```bash
-curl -s -X PATCH "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PATCH "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>" \
   -H "Content-Type: application/json" \
   -d '{"column_id": "running"}'
 ```
@@ -180,7 +182,8 @@ compute_cost: wall_h=<часы>; gpu_h=<часы>; n_gpus=<N>; until=<веха>;
 - **API**:
 
 ```bash
-curl -s -X PUT "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PUT "http://127.0.0.1:8010/projects/<project_id>/boards/<board_id>/cards/<card_id>/report" \
   -H "Content-Type: application/json" \
   -d '{"content": "<полный markdown отчёта>"}'
 ```

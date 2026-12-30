@@ -16,6 +16,8 @@ from typing import Any
 
 import uvicorn
 
+from api.local_access import LocalAPI, browser_token, new_token
+
 
 class DesktopServer:
     """In-process API and UI servers with explicit, graceful lifecycle."""
@@ -49,7 +51,7 @@ class DesktopServer:
         # Import only after the caller's environment is in place. Importing
         # api.main also initializes workspace adapters.
         try:
-            from api.main import app
+            from api.main import application
             from api.web_proxy import KoiWebHandler
 
             api_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -60,8 +62,10 @@ class DesktopServer:
             self._api_socket = api_socket
             api_host, api_port = api_socket.getsockname()[:2]
 
+            api_token = new_token()
+            self.session_token = browser_token(api_token)
             config = uvicorn.Config(
-                app,
+                LocalAPI(application, api_token),
                 host=api_host,
                 port=api_port,
                 log_config=None,
@@ -76,10 +80,15 @@ class DesktopServer:
             )
             self._api_thread.start()
 
-            KoiWebHandler.api_host = api_host
-            KoiWebHandler.api_port = api_port
+            class DesktopWebHandler(KoiWebHandler):
+                pass
+
+            DesktopWebHandler.api_host = api_host
+            DesktopWebHandler.api_port = api_port
+            DesktopWebHandler.api_token = api_token
+            DesktopWebHandler.session_token = self.session_token
             self.web_server = ThreadingHTTPServer(
-                (self.host, self.requested_port), KoiWebHandler
+                (self.host, self.requested_port), DesktopWebHandler
             )
             self.web_server.daemon_threads = True
             self._web_thread = threading.Thread(

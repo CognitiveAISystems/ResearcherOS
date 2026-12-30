@@ -377,6 +377,8 @@ def get_agent_models(agent_id: str):
 @router.post("/agent-chat")
 @_locked
 def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> dict:
+    if getattr(body, "trusted_opencode", False) is True:
+        raise HTTPException(403, "Trusted OpenCode is disabled")
     _check_scope(body.project_id, getattr(body, "board_id", None), getattr(body, "card_id", None))
     if not body.project_id and not getattr(body, "conversation_id", None):
         raise HTTPException(400, "Chat required")
@@ -429,8 +431,6 @@ def post_agent_chat(body: AgentChatBody, background_tasks: BackgroundTasks) -> d
             report_markdown=getattr(body, "report_markdown", ""),
             cli_agent=cli_agent,
             cli_model=cli_model,
-            **({"trusted_opencode": True} if getattr(body, "trusted_opencode", False) is True
-               and cid and body.project_id and cli_agent == "opencode" and not git_chat else {}),
             **{k: getattr(body, k) for k in ("codex_profile", "codex_effort") if cli_agent == "codex" and getattr(body, k, None)},
             **({"attachments": files} if files else {}),
             **({"conversation_id": cid} if cid else {}),

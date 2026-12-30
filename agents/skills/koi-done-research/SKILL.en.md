@@ -67,7 +67,8 @@ If the appropriate question is already — **refresh** his (same `id`), Don't cr
 API (dev-server 8010):
 
 ```bash
-curl -s -X PATCH "http://127.0.0.1:8010/projects/<project_id>/nodes/<method_id>" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PATCH "http://127.0.0.1:8010/projects/<project_id>/nodes/<method_id>" \
   -H "Content-Type: application/json" \
   -d '{"research_questions": [ ...all questions of the method, including the new/renewed... ]}'
 ```

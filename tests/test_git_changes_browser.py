@@ -17,7 +17,7 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
 
 
-async def smoke(url, mount, remote):
+async def smoke(url, session_token, mount, remote):
     from playwright.async_api import async_playwright
     from koi.agent_chat import git_changes as changes
     before = git(mount.repo_root, "rev-parse", "HEAD")
@@ -28,6 +28,10 @@ async def smoke(url, mount, remote):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.route("https://**/*", lambda route: route.abort())
+        await page.context.add_cookies([{
+            "name": "researcheros_local_session", "value": session_token, "url": url + "api/",
+            "httpOnly": True, "sameSite": "Strict",
+        }])
         await page.goto(url + "?desktop=1", wait_until="networkidle")
         report = mount.koi_root / "reports" / "check.md"
         report.parent.mkdir(exist_ok=True)
@@ -188,7 +192,7 @@ git_sync_branch: koi/research
         from koi.desktop.server import DesktopServer
         server = DesktopServer()
         try:
-            asyncio.run(smoke(server.start(), mount, remote))
+            asyncio.run(smoke(server.start(), server.session_token, mount, remote))
             print('PASS: done trigger, short tree notice, stale approval, selected push, full pull, no legacy lists, both themes')
         finally:
             server.stop()

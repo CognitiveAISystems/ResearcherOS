@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.projects import reports as report_commands
 from koi.core.models import ExperimentCard, KanbanBoard, Project
 

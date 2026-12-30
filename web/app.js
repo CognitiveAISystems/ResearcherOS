@@ -3,7 +3,7 @@ import { activeVoiceRecording, initVoiceInput, readChatAttachment } from "./chat
 import { mountKnowledgeEditor } from "./knowledge-editor.js";
 import { mountKnowledgeDashboard } from "./knowledge-dashboard.js";
 import { uploadKnowledgeDocument } from "./knowledge-upload.js";
-import { bindModelSettings, codexOptions, trustOpenCode } from "./chat-model-settings.js";
+import { bindModelSettings, codexOptions } from "./chat-model-settings.js";
 import { layoutDraftTree } from "./lab-draft-layout.js";
 import { organizer, commitCanvas } from "./lab-organizer.js";
 import { openGlossary } from "./glossary.js";
@@ -3973,7 +3973,7 @@ async function sendReportInterview(event) {
     if (identity !== reportIdentity()) return;
     const cliAgent = chatCliAgent("report-interview");
     const cliModel = chatCliModel("report-interview");
-    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: cliAgent, cli_model: cliModel, ...codexOptions(cliAgent, cliModel), trusted_opencode: trustOpenCode(cliAgent) });
+    await KoiApi.sendAgentQuestion({ conversation_id: conversation.id, project_id: reportWriteProjectId(), board_id: state.reportBoardId, card_id: state.reportCardId, research_scope: researchScope || undefined, purpose: command.purpose, question: command.question, report_markdown: document.getElementById("card-report-editor").value, cli_agent: cliAgent, cli_model: cliModel, ...codexOptions(cliAgent, cliModel) });
     if (identity !== reportIdentity()) return;
     input.value = command.purpose === "grill_me" ? "/grill-me " : "";
     input.setSelectionRange(input.value.length, input.value.length);
@@ -9609,7 +9609,6 @@ function renderCliTrigger(select) {
   const label = cliModelLabels.get(`${select.value}\n${model}`);
   button.disabled = select.disabled;
   button.textContent = agent ? agent.textContent + (!select.modelSettings && model ? ` · ${label || model}` : "") : "Нет доступных";
-  if (trustOpenCode(select.value)) button.textContent += document.documentElement.lang === "en" ? " · Trusted" : " · Доверенный";
   button.title = agent ? `Агент: ${agent.textContent}${select.modelSettings ? "" : `. Модель: ${model || "по умолчанию"}`}` : "Нет доступных агентов";
   if (select.modelSettings) {
     select.modelSettings.disabled = select.disabled;
@@ -9905,7 +9904,6 @@ async function submitAgentQuestion(e) {
       cli_agent: chatCliAgent(),
       cli_model: chatCliModel(),
       ...codexOptions(chatCliAgent(), chatCliModel()),
-      trusted_opencode: trustOpenCode(chatCliAgent()),
       ...(attachments.length ? {attachments} : {}),
     });
     if (!res?.item?.id) throw new Error("Сервер не подтвердил отправку. Попробуйте ещё раз.");

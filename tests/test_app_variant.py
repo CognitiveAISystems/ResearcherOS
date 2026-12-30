@@ -2,7 +2,7 @@
 from fastapi.testclient import TestClient
 import pytest
 
-from api.main import app
+from api.main import application as app
 from koi.adapters import settings_store
 from koi.agent_chat.settings import settings_snapshot
 

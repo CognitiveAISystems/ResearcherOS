@@ -6,6 +6,7 @@ const path = require('node:path');
 let server = null;
 let mainWindow = null;
 let serverUrl = null;
+let localAccess = null;
 let quitting = false;
 
 function serverCommand() {
@@ -82,7 +83,9 @@ function startServer() {
       for (const line of lines) {
         try {
           const message = JSON.parse(line);
-          if (typeof message.url === 'string' && message.url.startsWith('http://127.0.0.1:')) {
+          if (/^http:\/\/127\.0\.0\.1:\d+\/$/.test(message.url)
+              && /^[a-f0-9]{64}$/.test(message.session_token)) {
+            localAccess = message;
             ready = true;
             clearTimeout(timeout);
             resolve(message.url);
@@ -121,8 +124,16 @@ function finishSmokeTest(code) {
   server.kill('SIGTERM');
 }
 
-function createWindow(url) {
+async function createWindow(url) {
   serverUrl = url.replace(/\/$/, '');
+  await session.defaultSession.cookies.set({
+    url: `${serverUrl}/api`,
+    name: 'researcheros_local_session',
+    value: localAccess.session_token,
+    path: '/api',
+    httpOnly: true,
+    sameSite: 'strict',
+  });
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -157,8 +168,15 @@ function createWindow(url) {
     const smokeTimeout = setTimeout(() => finishSmokeTest(1), 60000);
     mainWindow.webContents.once('did-finish-load', async () => {
       clearTimeout(smokeTimeout);
-      const title = await mainWindow.webContents.getTitle();
-      finishSmokeTest(title && /Research(?:er)?OS/i.test(title) ? 0 : 1);
+      try {
+        const title = mainWindow.webContents.getTitle();
+        const apiReady = await mainWindow.webContents.executeJavaScript(
+          "fetch('/api/openapi.json').then(response => response.ok)"
+        );
+        finishSmokeTest(title && /Research(?:er)?OS/i.test(title) && apiReady ? 0 : 1);
+      } catch {
+        finishSmokeTest(1);
+      }
     });
     mainWindow.webContents.once('did-fail-load', () => { clearTimeout(smokeTimeout); finishSmokeTest(1); });
   }
@@ -234,7 +252,7 @@ app.whenReady().then(async () => {
         (permission === 'media' && details?.mediaType === 'audio')
       );
     });
-    createWindow(await startServer());
+    await createWindow(await startServer());
   } catch (error) {
     if (process.env.RESEARCHOS_SMOKE_TEST === '1') {
       console.error(error);
@@ -246,8 +264,8 @@ app.whenReady().then(async () => {
   }
 });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && serverUrl) createWindow(serverUrl);
+app.on('activate', async () => {
+  if (BrowserWindow.getAllWindows().length === 0 && serverUrl) await createWindow(serverUrl);
 });
 app.on('before-quit', () => {
   quitting = true;

@@ -17,21 +17,38 @@ ENV_FILE="$KOI_ROOT/.env"
 
 mkdir -p "$RUN_DIR" "$LOG_DIR"
 
-# Load private keys/env (gitignored). Every variable in .env is exported
-# and inherited by the API, web server and agent worker.
-if [[ -f "$ENV_FILE" ]]; then
+# Used by both loopback listeners. Keep the token itself out of process environments.
+export RESEARCHOS_LOCAL_TOKEN_FILE="$RUN_DIR/local-api-token"
+
+load_settings() {
+  [[ -f "$ENV_FILE" ]] || return 0
   chmod 600 "$ENV_FILE" 2>/dev/null || true
-  # shellcheck disable=SC1090
-  set -a && source "$ENV_FILE" && set +a
-fi
+  local key value
+  while IFS= read -r -d '' key; do
+    [[ -n "$key" ]] || return 0
+    IFS= read -r -d '' value || break
+    export "$key=$value"
+  done < <("$(_python_for_venv)" -I "$KOI_ROOT/koi/adapters/env_file.py" "$ENV_FILE")
+  return 1
+}
+
+local_access() {
+  "$(_python_for_venv)" -I "$KOI_ROOT/api/local_access.py" "$@" "$RESEARCHOS_LOCAL_TOKEN_FILE"
+}
 
 port_busy() {
   lsof -ti:"$1" >/dev/null 2>&1
 }
 
+_secured_listener() {
+  local port="$1" health="$2" protected="$3"
+  curl -sf "http://127.0.0.1:$port$health" >/dev/null 2>&1 \
+    && [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$protected")" == 403 ]]
+}
+
 health_ok() {
-  curl -sf "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1 \
-    && curl -sf "http://127.0.0.1:${WEB_PORT}/api/health" >/dev/null 2>&1
+  _secured_listener "$API_PORT" /health /openapi.json \
+    && _secured_listener "$WEB_PORT" /api/health /api/openapi.json
 }
 
 diagnose_health() {
@@ -97,7 +114,7 @@ ensure_venv() {
 }
 
 start_api() {
-  if curl -sf "http://127.0.0.1:${API_PORT}/health" >/dev/null 2>&1; then
+  if _secured_listener "$API_PORT" /health /openapi.json; then
     return 0
   fi
   stop_pid_file "$API_PID" "$API_PORT"
@@ -117,7 +134,7 @@ start_api() {
 }
 
 start_web() {
-  if curl -sf "http://127.0.0.1:${WEB_PORT}/api/health" >/dev/null 2>&1; then
+  if _secured_listener "$WEB_PORT" /api/health /api/openapi.json; then
     return 0
   fi
   stop_pid_file "$WEB_PID" "$WEB_PORT"
@@ -266,6 +283,8 @@ stop_pid_file() {
 }
 
 cmd_start() {
+  load_settings
+  local_access init
   if [[ -x "$KOI_ROOT/scripts/koi-install-tectonic.sh" ]]; then
     "$KOI_ROOT/scripts/koi-install-tectonic.sh" || true
   fi
@@ -276,8 +295,8 @@ cmd_start() {
   for _ in $(seq 1 30); do
     if health_ok; then
       echo "KOI running"
-      echo "  UI:  http://127.0.0.1:${WEB_PORT}/"
-      echo "  API: http://127.0.0.1:${API_PORT}/ (docs: /docs)"
+      echo "  UI:  http://127.0.0.1:${WEB_PORT}/ (user: researcheros, password: $0 token)"
+      echo "  API: http://127.0.0.1:${API_PORT}/ (local Bearer authorization)"
       if [[ "$(agent_chat_mode)" == "cursor_inbox" ]]; then
         echo "  Chat inbox:     .run/logs/agent-chat-watch.log (AGENT_CHAT_WAKE)"
         echo "  Literature inbox: .run/logs/related-work-watch.log (RELATED_WORK_WAKE)"
@@ -304,6 +323,7 @@ cmd_stop() {
     kill "$pid" 2>/dev/null || true
     rm -f "$WORKER_PID"
   fi
+  rm -f "$RESEARCHOS_LOCAL_TOKEN_FILE"
   echo "KOI stopped"
 }
 
@@ -326,9 +346,10 @@ case "${1:-}" in
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  token) local_access token ;;
   restart) cmd_restart ;;
   *)
-    echo "Usage: $0 {start|stop|status|restart}"
+    echo "Usage: $0 {start|stop|status|restart|token}"
     exit 1
     ;;
 esac

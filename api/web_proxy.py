@@ -9,14 +9,21 @@ Also serves ResearchOS widgets:
 from __future__ import annotations
 
 import argparse
+from base64 import b64encode
 import http.client
 import mimetypes
 import select
 import socket
 import sys
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+from api.local_access import (
+    COOKIE_NAME, allowed_source,
+    browser_token, configured_token, matches,
+)
 
 ENGINE_ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ENGINE_ROOT / "web"
@@ -28,9 +35,49 @@ WIDGETS_PREFIX = "/widgets/"
 class KoiWebHandler(SimpleHTTPRequestHandler):
     api_host = "127.0.0.1"
     api_port = 8010
+    api_token = ""
+    session_token = ""
+    manual_login = ""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT.resolve()), **kwargs)
+
+    def _local_source(self) -> bool:
+        hosts = self.headers.get_all("Host", [])
+        origins = self.headers.get_all("Origin", [])
+        fetch_sites = self.headers.get_all("Sec-Fetch-Site", [])
+        return len(hosts) == 1 and len(origins) <= 1 and len(fetch_sites) <= 1 and allowed_source(
+            hosts[0], self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site"),
+            self.server.server_port,
+        )
+
+    def _session_authorized(self) -> bool:
+        try:
+            cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return False
+        cookie = cookies.get(COOKIE_NAME)
+        return bool(cookie and matches(cookie.value, self.session_token))
+
+    def _check_page_access(self) -> bool:
+        if not self._local_source():
+            self.send_error(403, "Invalid ResearcherOS origin")
+            return False
+        if self.manual_login and not matches(self.headers.get("Authorization", ""), self.manual_login):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="ResearcherOS local"')
+            self.end_headers()
+            return False
+        return True
+
+    def _upstream_headers(self) -> dict[str, str]:
+        removed = {"host", "content-length", "cookie", "authorization", "origin", "sec-fetch-site"}
+        if not self._is_websocket():
+            removed.add("connection")
+        headers = {key: value for key, value in self.headers.items() if key.lower() not in removed}
+        if self.api_token:
+            headers["Authorization"] = f"Bearer {self.api_token}"
+        return headers
 
     def send_head(self):
         # The same URL can select another UI after a mode switch. A timestamp
@@ -42,6 +89,9 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         if not (self.path == API_PREFIX or self.path.startswith(f"{API_PREFIX}/")):
             self.send_header("Cache-Control", "no-store")
+            # Cache the manually entered credential for API and WebSocket requests.
+            if self._local_source() and matches(self.headers.get("Authorization", ""), self.manual_login):
+                self.send_header("Set-Cookie", f"{COOKIE_NAME}={self.session_token}; Path=/api; HttpOnly; SameSite=Strict")
         super().end_headers()
 
     def log_message(self, fmt, *args):
@@ -77,9 +127,7 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
             return
 
         request = [f"{self.command} {upstream_path} HTTP/1.1", f"Host: {self.api_host}:{self.api_port}"]
-        for key, value in self.headers.items():
-            if key.lower() == "host":
-                continue
+        for key, value in self._upstream_headers().items():
             request.append(f"{key}: {value}")
         request.append("")
         request.append("")
@@ -109,6 +157,15 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
                 pass
 
     def _proxy_api(self) -> None:
+        if not self._local_source():
+            self.send_error(403, "Invalid ResearcherOS origin")
+            return
+        if not (
+            (self.command == "GET" and self.path == "/api/health" and not self._is_websocket())
+            or self._session_authorized()
+        ):
+            self.send_error(403, "ResearcherOS local authorization required")
+            return
         if self._is_websocket():
             self._proxy_websocket()
             return
@@ -117,12 +174,7 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
         content_length = int(self.headers.get("Content-Length", "0") or 0)
         body = self.rfile.read(content_length) if content_length else None
 
-        headers = {}
-        for key, value in self.headers.items():
-            lower = key.lower()
-            if lower in {"host", "connection", "content-length"}:
-                continue
-            headers[key] = value
+        headers = self._upstream_headers()
 
         timeout = 280 if upstream_path.split("?", 1)[0] == "/desktop/onboarding/interview/reply" else 120
         conn = http.client.HTTPConnection(self.api_host, self.api_port, timeout=timeout)
@@ -213,6 +265,8 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
         if self.path == API_PREFIX or self.path.startswith(f"{API_PREFIX}/"):
             self._proxy_api()
             return
+        if not self._check_page_access():
+            return
         if self._serve_widget():
             return
         super().do_GET()
@@ -221,22 +275,14 @@ class KoiWebHandler(SimpleHTTPRequestHandler):
         if self.path == API_PREFIX or self.path.startswith(f"{API_PREFIX}/"):
             self._proxy_api()
             return
+        if not self._check_page_access():
+            return
         if self._serve_widget():
             return
         super().do_HEAD()
 
     def do_OPTIONS(self) -> None:
-        if self.path == API_PREFIX or self.path.startswith(f"{API_PREFIX}/"):
-            self.send_response(204)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-            self.send_header(
-                "Access-Control-Allow-Headers",
-                "Content-Type, Authorization",
-            )
-            self.end_headers()
-            return
-        super().do_OPTIONS()
+        self.send_error(403, "Cross-origin ResearcherOS requests are disabled")
 
     def do_POST(self) -> None:
         if self.path == API_PREFIX or self.path.startswith(f"{API_PREFIX}/"):
@@ -273,6 +319,12 @@ def main() -> None:
 
     KoiWebHandler.api_host = args.api_host
     KoiWebHandler.api_port = args.api_port
+    KoiWebHandler.api_token = configured_token()
+    KoiWebHandler.session_token = browser_token(KoiWebHandler.api_token)
+    if not KoiWebHandler.api_token:
+        parser.error("Set RESEARCHOS_LOCAL_TOKEN_FILE or use scripts/koi-serve.sh")
+    credentials = b64encode(f"researcheros:{KoiWebHandler.session_token}".encode("ascii")).decode("ascii")
+    KoiWebHandler.manual_login = f"Basic {credentials}"
 
     server = ThreadingHTTPServer((args.host, args.port), KoiWebHandler)
     sys.stderr.write(

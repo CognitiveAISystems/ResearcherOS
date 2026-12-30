@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.literature import review_sets as literature_commands
 from koi.core.models import Project
 from koi.literature import (

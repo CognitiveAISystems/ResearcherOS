@@ -579,14 +579,8 @@ export function createPaperCollabClient({
     }
     closing = false;
     const params = { peer: peerId, user: localUserName(), actor: "human" };
-    const primary = KoiApi.paperCollabWsUrl(projectId, slug, params);
-    const fallback = KoiApi.paperCollabWsFallbackUrl(projectId, slug, params);
-    let opened;
-    try {
-      opened = await openSocket(primary);
-    } catch {
-      opened = await openSocket(fallback);
-    }
+    const url = KoiApi.paperCollabWsUrl(projectId, slug, params);
+    const opened = await openSocket(url);
     socket = opened.ws;
     connected = true;
     socket.addEventListener("message", (event) => {

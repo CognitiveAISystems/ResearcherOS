@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.paper.collaboration.document import CollabDocument
 from koi.paper.collaboration.fs_bridge import FilesystemBridge
 from koi.paper.collaboration.ids import document_id, room_id

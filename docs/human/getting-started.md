@@ -102,24 +102,31 @@ ResearchOS — это «Agile для науки». Вместо «решение
 
 ## 2. Запуск и вход
 
-Стандартный способ (личная машина): `scripts/koi-serve.sh start` — поднимет API на
-8010 и UI на 8080, дальше открыть http://localhost:8080.
-
-**На theme-5090** порты 8010/8080 заняты чужим инстансом, поэтому свой поднимаем вручную:
+Desktop-приложение само открывает авторизованную локальную сессию. При запуске из терминала откройте http://127.0.0.1:8080 и введите логин `researcheros` и токен из второй команды.
 
 ```bash
-# на сервере, из корня репо
-source .venv/bin/activate
-nohup .venv/bin/uvicorn api.main:app --host 127.0.0.1 --port 8011 > ~/.cockpit-jobs/koi-api-8011.log 2>&1 < /dev/null &
-( cd web && nohup python3 -m http.server 8081 --bind 127.0.0.1 > ~/.cockpit-jobs/koi-web-8081.log 2>&1 < /dev/null & )
-curl -sf http://127.0.0.1:8011/health    # → {"status":"ok",...}
+./scripts/koi-serve.sh start
+./scripts/koi-serve.sh token
 ```
 
-С локального компа — туннель (UI ходит на API строго через локальный порт 8010):
+После остановки или перезапуска сервера получите новый токен. Клиенты, которые обращаются напрямую к API на порту 8010, используют заголовок `Authorization: Bearer …` со значением из `.run/local-api-token`. Схема для таких клиентов доступна в `/openapi.json`.
+
+**На theme-5090** порты 8010/8080 заняты чужим инстансом. Запустите отдельные API и веб-прокси на свободных портах, оставив доступ через loopback.
 
 ```bash
-ssh -N -L 8090:127.0.0.1:8081 -L 8010:127.0.0.1:8011 theme-5090
-# UI: http://localhost:8090    API-сваггер: http://localhost:8010/docs
+# На сервере из корня репозитория
+mkdir -p .run ~/.cockpit-jobs
+export RESEARCHOS_LOCAL_TOKEN_FILE="$PWD/.run/theme-api-token"
+.venv/bin/python -m api.local_access init "$RESEARCHOS_LOCAL_TOKEN_FILE"
+nohup .venv/bin/uvicorn api.main:app --host 127.0.0.1 --port 8011 > ~/.cockpit-jobs/koi-api-8011.log 2>&1 &
+nohup .venv/bin/python -m api.web_proxy --port 8081 --api-port 8011 > ~/.cockpit-jobs/koi-web-8081.log 2>&1 &
+.venv/bin/python -m api.local_access token "$RESEARCHOS_LOCAL_TOKEN_FILE"
+```
+
+На локальном компьютере запустите туннель, откройте http://127.0.0.1:8081 и введите логин `researcheros` и напечатанный сервером токен. UI и API доступны через один порт веб-прокси.
+
+```bash
+ssh -N -L 8081:127.0.0.1:8081 theme-5090
 ```
 
 ## 3. Словарь: из чего всё состоит

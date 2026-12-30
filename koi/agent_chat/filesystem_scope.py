@@ -207,8 +207,7 @@ def command(argv):
     scope = _active.get()
     if scope is None:
         return argv
-    from koi.agent_chat.trusted import permitted
-    if permitted(argv) or (sys.platform == "win32" and argv is _windows_codex.get()):
+    if sys.platform == "win32" and argv is _windows_codex.get():
         return argv
     protected, targets = scope
     if sys.platform == "darwin":

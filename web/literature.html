@@ -2,6 +2,7 @@
 <html lang="ru" data-theme="light">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ResearcherOS — RelatedWork</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -10,12 +11,7 @@
   <link rel="stylesheet" href="styles.css?v=20261101-report-answer1" />
   <link rel="stylesheet" href="app-shell.css" />
   <link rel="stylesheet" href="research-tools.css" />
-  <script>
-    (function () {
-      var embedded = window.parent !== window && new URLSearchParams(location.search).has("embedded");
-      document.documentElement.classList.toggle("embedded-literature", embedded);
-    })();
-  </script>
+  <script src="literature-embed.js"></script>
 <link rel="stylesheet" href="cli-install-dialog.css" />
   <script type="module" src="cli-install-start.js"></script>
   <link rel="stylesheet" href="language.css" />
@@ -329,8 +325,8 @@
     </section>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@upsetjs/venn.js@2.0.0/build/venn.min.js"></script>
+  <script src="vendor/d3-7.9.0.min.js"></script>
+  <script src="vendor/venn-2.0.0.min.js"></script>
   <script type="module" src="literature.js?v=20261213-model"></script>
   <script type="module" src="tooltips.js"></script>
   <script src="english.js"></script>

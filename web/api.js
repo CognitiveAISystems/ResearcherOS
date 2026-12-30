@@ -1,6 +1,6 @@
 import { installedAgentStatus } from "./cli-install-dialog.js";
 
-/** API base URL: same port via /api proxy (koi_web_proxy.py), else direct :8010. */
+/** Local UI and API share the authenticated loopback proxy. */
 export function apiBase() {
   if (typeof window !== "undefined" && window.__KOI_API_BASE__) {
     return new URL(String(window.__KOI_API_BASE__), window.location.origin)
@@ -10,20 +10,7 @@ export function apiBase() {
   if (typeof window !== "undefined" && window.__HUB__) {
     return window.location.origin;
   }
-  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("desktop") === "1") {
-    return `${window.location.origin}/api`;
-  }
-  if (typeof window !== "undefined" && window.researchOSDesktop) {
-    return `${window.location.origin}/api`;
-  }
-  if (typeof window === "undefined" || !window.location?.hostname) {
-    return "http://127.0.0.1:8010";
-  }
-  const { protocol, hostname, port } = window.location;
-  if (port === "8080" || port === "" || port === "80") {
-    return `${protocol}//${hostname}${port ? `:${port}` : ""}/api`;
-  }
-  return `${protocol}//${hostname}:8010`;
+  return typeof window === "undefined" ? "http://127.0.0.1:8080/api" : `${window.location.origin}/api`;
 }
 
 export const API_BASE = apiBase();
@@ -461,32 +448,6 @@ export const KoiApi = {
       )
     ).toString();
     return `${wsBase}/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/collab${
-      query ? `?${query}` : ""
-    }`;
-  },
-  paperCollabWsFallbackUrl: (projectId, slug = "default", params = {}) => {
-    if (typeof window === "undefined" || !window.location?.hostname) {
-      return "";
-    }
-    if (window.researchOSDesktop) {
-      const query = new URLSearchParams(
-        Object.fromEntries(
-          Object.entries(params).filter(([, value]) => value != null && value !== "")
-        )
-      ).toString();
-      const wsBase = apiBase().replace(/^http/i, "ws");
-      return `${wsBase}/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/collab${
-        query ? `?${query}` : ""
-      }`;
-    }
-    const { protocol, hostname } = window.location;
-    const wsProto = protocol === "https:" ? "wss:" : "ws:";
-    const query = new URLSearchParams(
-      Object.fromEntries(
-        Object.entries(params).filter(([, value]) => value != null && value !== "")
-      )
-    ).toString();
-    return `${wsProto}//${hostname}:8010/projects/${encodeURIComponent(projectId)}/papers/${encodeURIComponent(slug)}/collab${
       query ? `?${query}` : ""
     }`;
   },

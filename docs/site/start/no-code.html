@@ -52,7 +52,7 @@ cd ReseachOS
           <pre><code>python -m koi.projects.install_cli install my_idea \
   --create --title "Моя исследовательская проблема"
 ./scripts/koi-serve.sh restart
-# http://127.0.0.1:8080</code></pre>
+./scripts/koi-serve.sh token</code></pre>
         </div>
         <p>На диске появится:</p>
         <div class="example">
@@ -65,8 +65,8 @@ my_idea/projectcode/          ← место под код</code></pre>
     <h2>В интерфейсе</h2>
     <ol class="steps">
       <li>
-        Откройте <a href="http://127.0.0.1:8080">http://127.0.0.1:8080</a>,
-        в списке проектов — <strong>+ Новый проект</strong>: название, описание,
+        Откройте <code>http://127.0.0.1:8080</code> и введите логин <code>researcheros</code> и токен из <code>./scripts/koi-serve.sh token</code>.
+        В списке проектов выберите <strong>+ Новый проект</strong>: название, описание,
         короткий латинский ярлык и программу.
       </li>
       <li>

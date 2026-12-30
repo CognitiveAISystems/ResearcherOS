@@ -1,6 +1,6 @@
 # KOI HTTP API
 
-Тонкий слой над `koi/`. Точка входа: `api.main:app`.
+Тонкий слой над `koi/`. Точка входа: `api.main:app`. Desktop авторизует своё окно автоматически. При запуске через `scripts/koi-serve.sh` браузер запрашивает логин `researcheros` и пароль из `scripts/koi-serve.sh token`. При ручном запуске укажите `RESEARCHOS_LOCAL_TOKEN_FILE` с ключом, созданным через `python -m api.local_access init <путь>`. Прямые запросы к API используют `Authorization: Bearer <ключ>`. `GET /health` доступен на loopback без ключа.
 
 ```
 api/

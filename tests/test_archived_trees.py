@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.adapters import desktop_workspace
 
 

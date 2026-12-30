@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.projects import commands as project_commands
 from koi.core.models import KanbanBoard, Project
 

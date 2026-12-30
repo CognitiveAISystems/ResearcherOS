@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from api.main import app
+from api.main import application as app
 from api.routers import paper as paper_router
 from api.routers import collaboration as collab_router
 from koi.paper import edit_tasks, comment_agent

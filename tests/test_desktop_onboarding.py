@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.adapters.desktop_onboarding import (
     connect_git_project,
     inspect_existing_projects,

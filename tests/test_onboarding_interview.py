@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.adapters import onboarding_interview as interview, project_mount
 from koi.adapters.workspace import reset_workspace_cache
 from koi.core.md_io import parse_project_md

@@ -66,7 +66,8 @@ alone leaves the question pending. Use one of these alternatives.
 ```bash
 KOI/.venv/bin/python -m koi.agent_chat.cli answer <queue_id> "Answer text"
 KOI/.venv/bin/python -m koi.agent_chat.cli answer <queue_id> -f /tmp/answer.md
-curl -s -X PATCH "http://127.0.0.1:8010/agent-chat/<queue_id>" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PATCH "http://127.0.0.1:8010/agent-chat/<queue_id>" \
   -H "Content-Type: application/json" -d '{"answer": "Answer text"}'
 ```
 

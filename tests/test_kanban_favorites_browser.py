@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-async def smoke(url: str) -> None:
+async def smoke(url: str, session_token: str) -> None:
     from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
@@ -21,6 +21,10 @@ async def smoke(url: str) -> None:
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.route("https://**/*", lambda route: route.abort())
+        await page.context.add_cookies([{
+            "name": "researcheros_local_session", "value": session_token, "url": url + "api/",
+            "httpOnly": True, "sameSite": "Strict",
+        }])
         await page.goto(url + "?desktop=1", wait_until="domcontentloaded")
 
         async def open_board():
@@ -218,7 +222,7 @@ title: Проверка избранного
         from koi.desktop.server import DesktopServer
         server = DesktopServer()
         try:
-            asyncio.run(smoke(server.start()))
+            asyncio.run(smoke(server.start(), server.session_token))
             saved = (research / 'project.md').read_text()
             assert '#7e8600' in saved
             assert 'custom' in saved and '#123456' in saved

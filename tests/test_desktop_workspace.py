@@ -8,7 +8,7 @@ from threading import Event, Thread, current_thread
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from koi.adapters import desktop_workspace, project_mount
 from koi.adapters.workspace import reset_workspace_cache
 

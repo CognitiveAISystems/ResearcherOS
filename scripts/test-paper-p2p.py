@@ -25,6 +25,9 @@ from typing import Any
 
 ENGINE_ROOT = Path(__file__).resolve().parents[1]
 VENV_PYTHON = ENGINE_ROOT / ".venv" / "bin" / "python"
+sys.path.insert(0, str(ENGINE_ROOT))
+
+from api.local_access import TOKEN_FILE_ENV, browser_token, new_token
 
 
 def free_ports(count: int) -> list[int]:
@@ -159,6 +162,7 @@ async def browser_test(
     *,
     web_a: int,
     web_b: int,
+    session_token: str,
     project_a: str,
     project_b: str,
     slug: str,
@@ -213,8 +217,9 @@ async def browser_test(
             raise RuntimeError(
                 "Chromium is unavailable. Run: ./.venv/bin/playwright install chromium"
             ) from exc
-        page_a = await browser.new_page()
-        page_b = await browser.new_page()
+        credentials = {"username": "researcheros", "password": session_token}
+        page_a = await browser.new_page(http_credentials=credentials)
+        page_b = await browser.new_page(http_credentials=credentials)
         page_a.on("pageerror", lambda exc: errors.append(f"A: {exc}"))
         page_b.on("pageerror", lambda exc: errors.append(f"B: {exc}"))
         try:
@@ -384,7 +389,13 @@ def main() -> int:
 
         signal_port, api_a, api_b, web_a, web_b = free_ports(5)
         secret = "disposable-p2p-test-secret"
+        local_token = new_token()
+        token_file = temp / "local-api-token"
+        token_file.write_text(local_token, encoding="ascii")
+        token_file.chmod(0o600)
+        local_access_env = {TOKEN_FILE_ENV: str(token_file)}
         common = {
+            **local_access_env,
             "KOI_SCAN_ROOTS": str(temp),
             "KOI_COLLAB_SIGNALING_URL": os.environ.get(
                 "KOI_P2P_TEST_SIGNALING_URL",
@@ -436,6 +447,7 @@ def main() -> int:
                     "127.0.0.1",
                     "--api-port",
                     str(api_a),
+                    env=local_access_env,
                 )
             )
             processes.append(
@@ -451,6 +463,7 @@ def main() -> int:
                     "127.0.0.1",
                     "--api-port",
                     str(api_b),
+                    env=local_access_env,
                 )
             )
             wait_http(f"http://127.0.0.1:{signal_port}/health", processes)
@@ -462,6 +475,7 @@ def main() -> int:
                 browser_test(
                     web_a=web_a,
                     web_b=web_b,
+                    session_token=browser_token(local_token),
                     project_a=project_a,
                     project_b=project_b,
                     slug=args.slug,

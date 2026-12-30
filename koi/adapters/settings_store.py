@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 
+from koi.adapters.env_file import is_single_line, parse_env_text
 from koi.adapters.workspace import get_workspace
 
 _ws = get_workspace()
@@ -19,27 +20,6 @@ AGENT_CHAT_MODES = frozenset(
     {AGENT_CHAT_MODE_API, AGENT_CHAT_MODE_CURSOR_IDE, AGENT_CHAT_MODE_CURSOR_INBOX, AGENT_CHAT_MODE_LOCAL}
 )
 CURSOR_API_KEY_URL = "https://cursor.com/dashboard/integrations"
-
-
-def parse_env_text(text: str) -> dict[str, str]:
-    """Разобрать строки KEY=VALUE из файла настроек KOI/.env."""
-    values: dict[str, str] = {}
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("export "):
-            stripped = stripped[7:].strip()
-        if "=" not in stripped:
-            continue
-        key, _, value = stripped.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if value and value[0] in "\"'" and value[-1] == value[0]:
-            value = value[1:-1]
-        if key:
-            values[key] = value
-    return values
 
 
 def load_env_file() -> None:
@@ -122,6 +102,8 @@ def set_agent_chat_mode(mode: str) -> None:
 
 def _write_env_var(key: str, value: str | None) -> None:
     """Write or remove one KEY=value line in KOI/.env."""
+    if not is_single_line(value or ""):
+        raise ValueError("Settings values must fit on one line")
     value = (value or "").strip()
     lines: list[str] = []
     found = False
@@ -129,17 +111,19 @@ def _write_env_var(key: str, value: str | None) -> None:
         if re.match(rf"^\s*(?:export\s+)?{re.escape(key)}\s*=", line):
             found = True
             if value:
-                lines.append(f"{key}={value}")
+                lines.append(f'{key}="{value}"')
             continue
         lines.append(line)
     if value and not found:
         if lines and lines[-1].strip():
             lines.append("")
-        lines.append(f"{key}={value}")
+        lines.append(f'{key}="{value}"')
     ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
     if lines:
-        ENV_PATH.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-        ENV_PATH.chmod(0o600)
+        fd = os.open(ENV_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            ENV_PATH.chmod(0o600)
+            file.write("\n".join(lines).rstrip() + "\n")
     elif ENV_PATH.exists():
         ENV_PATH.unlink()
     if value:
@@ -150,4 +134,4 @@ def _write_env_var(key: str, value: str | None) -> None:
 
 def set_cursor_api_key(value: str | None) -> None:
     """Write or remove CURSOR_API_KEY in KOI/.env and update os.environ."""
-    _write_env_var(ENV_KEY, (value or "").strip() or None)
+    _write_env_var(ENV_KEY, value)

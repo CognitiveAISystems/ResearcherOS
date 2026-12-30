@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from api.main import app
+from api.main import application as app
 from api.routers import voice
 
 

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Optional, Literal
+from typing import Annotated, Optional, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from koi.core.models import EdgeType, NodeType, ResearchQuestionCertainty
+from koi.adapters.env_file import is_single_line
 
 
 class CreateProjectBody(BaseModel):
@@ -260,8 +261,17 @@ class AgentChatAnswerBody(BaseModel):
     answer: str = Field(min_length=1)
 
 
+def _validate_cursor_key(value: str) -> str:
+    if not is_single_line(value):
+        raise ValueError("Cursor API key must fit on one line")
+    return value
+
+
+CursorKey = Annotated[str, AfterValidator(_validate_cursor_key)]
+
+
 class CursorApiKeyBody(BaseModel):
-    cursor_api_key: str = ""
+    cursor_api_key: CursorKey = ""
 
 
 class AgentChatSettingsBody(BaseModel):
@@ -270,7 +280,7 @@ class AgentChatSettingsBody(BaseModel):
     chat_list_main_width: Optional[int] = Field(default=None, ge=160, le=440)
     chat_list_card_width: Optional[int] = Field(default=None, ge=160, le=440)
     agent_chat_mode: Optional[str] = None
-    cursor_api_key: Optional[str] = None
+    cursor_api_key: Optional[CursorKey] = None
 
 
 class InboxConfiguredBody(BaseModel):

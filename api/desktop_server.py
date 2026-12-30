@@ -52,7 +52,10 @@ def main() -> int:
     signal.signal(signal.SIGINT, request_stop)
     try:
         url = server.start()
-        print(json.dumps({"url": url}), flush=True)
+        print(json.dumps({
+            "url": url,
+            "session_token": server.session_token,
+        }), flush=True)
         stopped.wait()
         return 0
     except Exception as exc:

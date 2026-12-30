@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from playwright.async_api import async_playwright
-async def smoke(url):
+async def smoke(url, session_token):
     async with async_playwright() as p:
         browser=await p.chromium.launch()
         page=await browser.new_page(viewport={'width':1440,'height':900})
@@ -11,6 +11,10 @@ async def smoke(url):
         page.on('pageerror',lambda e:(errors.append(str(e)),print('PAGE ERROR:',str(e),flush=True)))
         await page.route('https://**/*',lambda route:route.abort())
         page.set_default_timeout(10000)
+        await page.context.add_cookies([{
+            "name": "researcheros_local_session", "value": session_token, "url": url + "api/",
+            "httpOnly": True, "sameSite": "Strict",
+        }])
         await page.goto(url+'?desktop=1',wait_until='networkidle')
         assert not await page.locator('.projects-drawer').is_visible()
         assert await page.locator('[data-chat-project-toggle="global"]').get_attribute('aria-expanded') == 'false'
@@ -316,7 +320,7 @@ def check():
         conversations.create('demo',title='Проверка чатов')
         from koi.desktop.server import DesktopServer
         server=DesktopServer()
-        try: asyncio.run(smoke(server.start()))
+        try: asyncio.run(smoke(server.start(), server.session_token))
         finally: server.stop()
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-// Run: RESEARCHOS_TEST_URL=http://127.0.0.1:<port>/ electron verify-ui.cjs
+// Run with RESEARCHOS_TEST_URL and RESEARCHOS_TEST_SESSION_TOKEN from the desktop server.
 // Uses an existing workspace; does not archive projects or modify research data.
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
@@ -8,7 +8,14 @@ app.whenReady().then(async () => {
   window.webContents.on('console-message', (event) => {
     if (event.message?.includes('ResearcherOS init failed:')) errors.push(event.message);
   });
-  await window.loadURL(new URL('?desktop=1', process.env.RESEARCHOS_TEST_URL).href);
+  const url = new URL('?desktop=1', process.env.RESEARCHOS_TEST_URL);
+  await window.webContents.session.cookies.set({
+    url: new URL('/api', url).href,
+    name: 'researcheros_local_session',
+    value: process.env.RESEARCHOS_TEST_SESSION_TOKEN,
+    path: '/api', httpOnly: true, sameSite: 'strict',
+  });
+  await window.loadURL(url.href);
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
     const state = await window.webContents.executeJavaScript(`({

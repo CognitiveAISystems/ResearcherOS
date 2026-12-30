@@ -132,7 +132,8 @@ KOI/.venv/bin/python -m koi.agent_chat.cli answer <queue_id> -f /tmp/answer.md
 Или API:
 
 ```bash
-curl -s -X PATCH "http://127.0.0.1:8010/agent-chat/<queue_id>" \
+printf 'Authorization: Bearer %s\n' "$(cat .run/local-api-token)" | \
+  curl -fsS -H @- -X PATCH "http://127.0.0.1:8010/agent-chat/<queue_id>" \
   -H "Content-Type: application/json" \
   -d '{"answer": "Текст ответа…"}'
 ```

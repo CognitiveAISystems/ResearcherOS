@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+
+from api.local_access import LocalAPI, configured_token
 
 from api.routers import agents, collaboration, composites, glossary, cursor, desktop, knowledge, library, meta, pages, paper, programs, projects, review, sync, voice, widgets
 
-app = FastAPI(
+application = FastAPI(
     title="KOI API",
     description="Agile for Science — hypothesis tree + kanban, persisted as Markdown",
     version="0.3.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    docs_url=None,
+    redoc_url=None,
 )
 
 for router in (
@@ -39,10 +35,10 @@ for router in (
     sync.router,
     widgets.router,
 ):
-    app.include_router(router)
+    application.include_router(router)
 
 
-@app.on_event("startup")
+@application.on_event("startup")
 def _startup() -> None:
     from koi.adapters.project_discovery_watch import start_project_discovery_watch
     from koi.adapters.project_install import repair_installed_research_links
@@ -64,7 +60,7 @@ def _startup() -> None:
     resume_pending()
 
 
-@app.on_event("shutdown")
+@application.on_event("shutdown")
 def _shutdown() -> None:
     from koi.agent_chat.interrupt import interrupt_open_turns
 
@@ -81,3 +77,6 @@ def _shutdown() -> None:
     from koi.paper.collaboration.session import shutdown_all_sessions
 
     shutdown_all_sessions()
+
+
+app = LocalAPI(application, configured_token())
